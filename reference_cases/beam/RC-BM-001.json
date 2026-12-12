@@ -1,0 +1,37 @@
+{
+  "id": "RC-BM-001",
+  "referenceVersion": "1.1.0",
+  "engineVersion": "1.1.0",
+  "is456Edition": "2000",
+  "lastVerified": "2026-07-01",
+  "title": "Singly-reinforced rectangular beam \u2014 flexure design",
+  "clause": "IS 456:2000 Annex G Cl. G-1.1",
+  "source": "Closed-form quadratic; round-trip verified",
+  "inputs": {
+    "b_mm": 250,
+    "D_mm": 500,
+    "cover_mm": 40,
+    "mainBarDia_mm": 20,
+    "fck_MPa": 25,
+    "fy_MPa": 415,
+    "Mu_kNm": 90
+  },
+  "intermediates": {
+    "d_mm": 450.0,
+    "xu_max_mm": 216.0,
+    "xu_max_d_ratio": 0.48,
+    "Mu_lim_kNm": 174.61,
+    "isDoubly": false,
+    "xu_at_Ast_req_mm": 97.713,
+    "lever_arm_z_mm": 408.961,
+    "Mu_roundtrip_kNm": 89.9117
+  },
+  "expected_outputs": {
+    "isDoubly": false,
+    "ast1_mm2": 608.9298
+  },
+  "tolerances": {
+    "astRequired_pct": 0.01
+  },
+  "notes": "xu_max uses 0.48 (IS 456 Fe415 rounded value). Mu roundtrip must reproduce 90 kN\u00b7m within 0.5%."
+}

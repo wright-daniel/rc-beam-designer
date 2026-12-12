@@ -1,0 +1,41 @@
+{
+  "id": "RC-BM-002",
+  "referenceVersion": "1.1.0",
+  "engineVersion": "1.1.0",
+  "is456Edition": "2000",
+  "lastVerified": "2026-07-01",
+  "title": "Doubly-reinforced rectangular beam \u2014 flexure design",
+  "clause": "IS 456:2000 Annex G Cl. G-1.2",
+  "source": "Corrected hand-calc (V&V manual VV-BM-002 had Mu_lim arithmetic error; correct Mu_lim\u2248313 kN\u00b7m)",
+  "inputs": {
+    "b_mm": 300,
+    "D_mm": 600,
+    "cover_mm": 40,
+    "mainBarDia_mm": 20,
+    "dPrime_mm": 50,
+    "fck_MPa": 25,
+    "fy_MPa": 415,
+    "Mu_kNm": 320
+  },
+  "intermediates": {
+    "d_mm": 550,
+    "xu_max_mm": 264.0,
+    "Mu_lim_kNm": 313.005,
+    "Mu2_kNm": 6.995,
+    "ast1_mm2": 1974.242,
+    "fsc_MPa": 353.3636,
+    "fcc_MPa": 11.175,
+    "asc_req_mm2": 40.8854,
+    "ast2_mm2": 38.7496
+  },
+  "expected_outputs": {
+    "astTotal_mm2": 2012.9914,
+    "asc_mm2": 40.8854,
+    "isDoubly": true
+  },
+  "tolerances": {
+    "astTotal_pct": 0.1,
+    "asc_pct": 0.5
+  },
+  "notes": "Manual VV-BM-002 stated Mu_lim=249.0 (error); correct\u2248313.0 kN\u00b7m. fsc may be <0.87fy if compression steel has not yielded (IS 456 Annex G check applied)."
+}

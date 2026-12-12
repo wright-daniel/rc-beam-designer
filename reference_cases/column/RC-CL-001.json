@@ -1,0 +1,36 @@
+{
+  "id": "RC-CL-001",
+  "referenceVersion": "1.1.0",
+  "engineVersion": "1.1.0",
+  "is456Edition": "2000",
+  "lastVerified": "2026-07-01",
+  "title": "Short tied column \u2014 axial capacity design (net concrete area)",
+  "clause": "IS 456:2000 Cl. 39.3: Pu=0.4\u00b7fck\u00b7Ac+0.67\u00b7fy\u00b7Asc, Ac=Ag\u2212Asc",
+  "source": "Engine output; Cl.39.3 gross-area defect corrected in this release",
+  "inputs": {
+    "b_mm": 400,
+    "D_mm": 400,
+    "Pu_kN": 2200,
+    "fck_MPa": 25,
+    "fy_MPa": 415,
+    "cover_mm": 40,
+    "barDia_mm": 20
+  },
+  "intermediates": {
+    "Ag_mm2": 160000,
+    "Ast_required_mm2": 2238.3884,
+    "Ac_net_mm2": 157761.6116,
+    "p_pct": 1.399,
+    "Pu_roundtrip_kN": 2200.0
+  },
+  "expected_outputs": {
+    "astRequired_mm2": 2238.3884,
+    "loadCapacity_status": "SAFE",
+    "loadCapacity_provided_kN": 2200.0
+  },
+  "tolerances": {
+    "astRequired_pct": 0.001,
+    "Pu_roundtrip_pct": 0.001
+  },
+  "notes": "Round-trip must reproduce Pu=2200 exactly. Old gross-area formula gave ~1% shortfall at this p%. Both inverse-solve and forward capacity gate corrected."
+}

@@ -1,0 +1,268 @@
+# RCDesignSuite — Release Notes
+
+---
+
+## Version 1.1.0
+
+*Engineering correctness release. Three substantive IS 456 defects corrected,
+architecture strengthened for traceability, verification pipeline expanded.*
+
+---
+
+### Engineering Corrections
+
+#### 1. Two-way slab long-span moment coefficient table (Critical)
+
+**File:** `database.py` — `_SLAB_COEFF_TABLES["simply_supported"]["ayPos"]`
+
+**Defect:** The `ayPos` (long-span positive moment coefficient) row for
+simply-supported four-edge panels was populated with values from the
+restrained-panel decline pattern instead of the correct Rankine-Grashoff
+closed form for corners-free-to-lift panels
+(`αy = (1/8)·r²/(1+r⁴)`, IS 456 Annex D).
+
+**Impact:** Long-span (y-direction) reinforcement was silently under-designed
+for every simply-supported two-way slab. Error grew monotonically with panel
+aspect ratio: 14% at ly/lx = 1.1, reaching 52% at ly/lx = 2.0.
+The x-direction coefficients were correct throughout.
+
+**Fix:** `ayPos` row replaced with the Rankine-Grashoff formula evaluated at
+each table λ-point. Agreement with the exact closed form is now within 0.1–1.4%
+across the full λ = 1.0–2.0 range, consistent with the existing `axPos` row.
+
+**Clause:** IS 456:2000 Annex D, Table 27.
+
+---
+
+#### 2. Column axial capacity — gross vs. net concrete area (High)
+
+**File:** `column_design.py` — `_design_column`, `_design_spiral_column`,
+`_run_column_checks` (load capacity verdict gate)
+
+**Defect:** Three separate locations computed the IS 456 Cl. 39.3 capacity
+formula using gross section area `Ag` instead of net concrete area
+`Ac = Ag − Ast`, contrary to the literal clause definition.
+
+- **Inverse-solve** (`_design_column`, `_design_spiral_column`): denominator
+  was `0.67·fy / 1000`, which omits the concrete contribution to the steel
+  area. Correct denominator per algebraic rearrangement of
+  `Pu = 0.4·fck·Ag + (0.67·fy − 0.4·fck)·Ast` is
+  `(0.67·fy − 0.4·fck) / 1000`. Result: steel area was systematically
+  under-designed by 0.7% at p = 0.8% growing to 2.3% at p = 6.0% (always
+  in the unsafe direction).
+
+- **Capacity check gate** (`loadCapacity`): concrete contribution used
+  `0.4·fck·Ag`, double-counting the area occupied by steel. Result: reported
+  capacity was consistently overstated — the SAFE/UNSAFE verdict gate could
+  pass a section that genuinely exceeded its true net capacity.
+
+**Fix:** All three locations corrected to use net concrete area. The inverse
+solve remains fully analytical (no iteration required; the rearranged formula
+is linear in `Ast`). Round-trip consistency verified: solving for `Ast` given
+`Pu`, then computing `Pu` from that `Ast` via the corrected formula, reproduces
+the original `Pu` to within floating-point precision across 2,000 randomized
+cases spanning fck 20–40, fy 415/500, sections 230–600 mm, p 0.8–6.0%.
+
+**Clause:** IS 456:2000 Cl. 39.3.
+
+---
+
+#### 3. Footing plan-area sizing — factored vs. service load (High)
+
+**File:** `footing_design.py`, `validation.py`, `main.py`
+
+**Defect — precisely characterised:**
+
+The formula `required_area_mm2 = (load × 1000) / sbc` was and remains
+dimensionally correct throughout (`load` in kN × 1000 → N, divided by
+`sbc` in N/mm², gives mm²). **No unit conversion error was present.**
+
+The actual defect was that the wrong *quantity* was supplied as `load`:
+the code used the factored ultimate load `Pu` (e.g. 1500 kN) where the
+unfactored service load `P_service` (e.g. 1100 kN) was required.
+IS 456 Cl. 34.1 is unambiguous: footing plan area is sized from the
+service load; the safe bearing capacity (SBC) is itself a service-level
+allowable. Using `Pu` in place of `P_service` overestimates the required
+plan area by the load factor, approximately 30–31% in area for a
+load factor of 1.5, or roughly 15% in each linear dimension.
+
+**Traced arithmetic (example: P_column = 1000 kN, SW 10%, SBC = 0.15 N/mm²):**
+
+```
+service_load = 1000 × 1.10 = 1100 kN
+
+Correct:   A = (1100 × 1000) / 0.15 = 7,333,333 mm²  →  2800 mm × 2800 mm
+Old code:  A = (1500 × 1000) / 0.15 = 10,000,000 mm² →  3200 mm × 3200 mm  (+30.6% area)
+```
+
+The 85 mm absurdity that would result from omitting the `× 1000` never
+existed in the codebase and is not part of this correction.
+
+**Fix:** The API was redesigned to accept separate service and ultimate loads
+explicitly (Stage 1/2 interface):
+
+```python
+design_footing(
+    serviceLoad=1000,      # kN  — column service load (for sizing, IS 456 Cl. 34.1)
+    ultimateLoad=1500,     # kN  — factored load (for flexure, shear, punching)
+    selfWeightPct=10,      # %   — footing + soil self-weight allowance (Mode A)
+    serviceIncludes=False, # bool — if True, serviceLoad already includes self-weight (Mode B)
+    sbc=0.15, fck=25, ...
+)
+```
+
+Bearing pressure check (Check 1) now compares the *service* bearing pressure
+against SBC. Flexure, one-way shear, and punching shear checks continue to
+use the *ultimate* bearing pressure. Both values are now explicit in the
+structured result object.
+
+**Backward compatibility:** The legacy single-field `pu` input is retained.
+When used, service load is estimated as `Pu / 1.5` and an amber advisory is
+attached to the result. Existing call sites continue to work without
+modification.
+
+**Result object:** Structured `loads` / `sizing` / `structural` groups added
+alongside flat keys, enabling GUI, report, and V&V tooling to inspect
+intermediate calculation states rather than only final outputs.
+
+**Clause:** IS 456:2000 Cl. 34.1 (sizing), Cl. 34.2.3 (flexure),
+Cl. 34.2.4 (shear).
+
+---
+
+### Numerical Robustness
+
+#### 4. Floating-point boundary fragility in column capacity verdict
+
+**File:** `column_design.py` — `loadCapacity` check
+
+**Defect:** The SAFE/UNSAFE verdict used a strict `>=` floating-point
+comparison. When demand and capacity were mathematically equal but differed by
+rounding noise (~10⁻¹³), the section was incorrectly reported as UNSAFE.
+Observed in approximately 1.2% of cases where `Pu` was set to exactly the
+section's theoretical capacity.
+
+**Fix:** Comparison changed to `total_capacity >= Pu * (1 − 10⁻⁹)`, a
+tolerance of 0.0000001% — structurally indistinguishable from exact equality
+but robust to floating-point rounding noise. Found by randomized property
+testing; not detectable by deterministic benchmark cases alone.
+
+---
+
+### Verification Pipeline
+
+#### 5. Gold-standard reference case library added
+
+**Files:** `reference_cases/`, `verify_reference_cases.py`
+
+Eight IS 456-traceable reference design cases added across all five implemented
+modules (Beam, Slab, Column, Footing, Slender Column). Each case records:
+
+- Inputs
+- Intermediate calculation values (d, xu_max, Mu_lim, bearing pressures, etc.)
+- Expected outputs with per-field tolerances
+- IS 456 clause reference
+- Source note explaining how the expected value was derived
+
+The runner (`verify_reference_cases.py`) verifies every field against the live
+engine and exits non-zero on any divergence. Added as S9 in the stress suite.
+
+Cases: RC-BM-001, RC-BM-002, RC-BM-003, RC-SL-001, RC-SL-002, RC-CL-001,
+RC-CL-002, RC-FT-001.
+
+#### 6. Footing benchmark suite re-mined
+
+**File:** `benchmark_footing.py`
+
+All 14 fixture inputs migrated from the legacy `pu` API to the new two-load
+API (`serviceLoad + ultimateLoad + serviceIncludes=True`). `mine_governing_cases`
+updated to use the same API. All representative cases re-mined against the
+corrected engine. Governing path coverage verified: all 7 paths (bearingPressure,
+oneWayShear, punchingShear, flexure, minimumSteel, developmentLength,
+barSpacing) confirmed with at least one SAFE and one UNSAFE or DETAILING
+REQUIRED case each.
+
+---
+
+### Documentation Corrections (V&V Manual)
+
+The following errors were identified in the bundled V&V manual worked examples
+during the verification campaign. The engine behaviour was correct in both
+cases; the manual values were wrong.
+
+| Case       | Field    | Manual value | Correct value | Error    |
+|------------|----------|-------------|---------------|----------|
+| VV-BM-002  | Mu,lim   | 249.0 kN·m  | ~312.5 kN·m   | Arithmetic error in final multiplication |
+| VV-SL-002  | αx coeff | 0.072       | ~0.0887       | Incorrect table row; αy=0.056 in the same case was correct |
+
+---
+
+### Verification Summary
+
+| Suite | Result |
+|---|---|
+| S0 Module Integration | 6/6 |
+| S1 Input Validation | 18/18 |
+| S2 Boundary Value Analysis | 4/4 |
+| S3 Stress / Extremes | 10/10 |
+| S4 Numerical Stability | 6/6 |
+| S5 Engineering Consistency | 5/5 |
+| S6 IS 456 Benchmarks | 4/4 |
+| S7 Regression (1,128 + 245 + 106 frozen tests) | 3/3 |
+| S8 Rule Routing | 3/3 |
+| S9 Gold-Standard Reference Cases | 1/1 |
+| **Total** | **60/60** |
+
+Randomized property testing: 2,000 column round-trip cases (fck 20–40,
+fy 415/500, sections 230–600 mm, p 0.8–6.0%). 2,000 verdict-gate cases.
+All passed.
+
+---
+
+### Engineering Change Log (by impact)
+
+| Version | Engineering Change | IS 456 Clause | Verification Evidence |
+|---|---|---|---|
+| 1.1.0 | Corrected simply-supported two-way slab `ayPos` coefficients — were copy-pasted from restrained-panel table, error grew to 52% at ly/lx=2.0 | Annex D, Table 27 | RC-SL-002; stress suite S6; manual VV-SL-002 (manual αx also corrected in notes) |
+| 1.1.0 | Corrected column axial capacity to use net concrete area `Ac = Ag−Ast` per Cl. 39.3 — gross-area bias 0.7–2.3% unsafe; affected inverse-solve, spiral path, and SAFE/UNSAFE verdict gate | Cl. 39.3 | RC-CL-001; 2,000-case randomized round-trip; 2,000-case verdict-gate sweep |
+| 1.1.0 | Corrected footing plan-area sizing to use unfactored service load — code used factored `Pu`, oversizing plan area ~31% | Cl. 34.1 | RC-FT-001; benchmark_footing 15/15; manual VV-FT-001 |
+| 1.1.0 | Fixed floating-point boundary fragility in column capacity verdict gate — strict `>=` comparison failed ~1.2% of exact-boundary cases | Cl. 39.3 | 2,000-case randomized verdict-gate sweep |
+
+---
+
+### Audit Consistency Note — Footing Defect
+
+Two different characterisations of the footing defect appeared during the
+verification campaign: one described it as a **unit conversion error**
+(load in kN treated as N, producing an absurdly small footing), and another
+described it as **using factored load instead of service load** (~31% oversize).
+
+The code was examined line-by-line to resolve this before freezing the baseline.
+The unit conversion `load (kN) × 1000 → N, divided by sbc (N/mm²)` was correct
+throughout — no absurd-footing defect existed. The sole defect was the
+wrong load *quantity*: `Pu` (factored) used where `P_service` (unfactored)
+was required. The traced arithmetic above documents this precisely.
+The release notes reflect the defect that was actually present in the code.
+
+---
+
+### Files Changed
+
+| File | Change |
+|---|---|
+| `database.py` | Corrected `simply_supported` `ayPos` slab coefficient table |
+| `column_design.py` | Corrected Cl. 39.3 net-area formula (3 locations); float verdict fix |
+| `footing_design.py` | New two-load API; structured result object; backward-compat legacy path |
+| `validation.py` | New footing validation supporting `serviceLoad`/`ultimateLoad`/`selfWeightPct` |
+| `main.py` | Footing tab: two load fields, self-weight %, Mode B checkbox, estimate toggle |
+| `benchmark_footing.py` | Fixture migration to new API; mine function updated; all cases re-mined |
+| `stress_test.py` | S7 count updated (1122→1128); S9 added |
+| `verify_reference_cases.py` | New: gold-standard reference case runner |
+| `reference_cases/` | New: 8 IS 456-traceable reference design JSON files |
+| `regression_sweep.py` | Fixed stale 3-arg `compute_minimum_eccentricity` call; corrected additive-key comparator |
+
+---
+
+*V&V campaign conducted using RCDesignSuite_VV_Manual.docx,*
+*RCDesignSuite_VV_Manual_Part2.docx, RCDesignSuite_VV_Manual_AppendixC.docx,*
+*and RCDesignSuite_VV_Manual_Vol2.docx.*

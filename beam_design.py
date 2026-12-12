@@ -1,0 +1,989 @@
+"""
+beam_design.py
+Beam Design Module per IS 456:2000
+Handles singly and doubly reinforced beam design.
+Direct port of server/core/beamDesign.ts
+"""
+
+import math
+
+from database import (
+    get_xu_max_ratio,
+    get_compression_steel_stress,
+    interpolate_tau_c,
+    get_tau_c_max,
+    get_development_length,
+    get_development_length_compression,
+    get_modification_factor_compression,
+)
+from constants import BEAM_BASIC_SPAN_DEPTH_RATIO
+from validation import validate_beam_input
+from reinforcement_optimizer import select_beam_bars, select_beam_bars_with_layers
+from schema import standardize_result
+
+
+def design_beam(input_dict):
+    """input_dict keys: b, D, cover, mainBarDia, fck, fy, mu, dPrime (optional)"""
+    validation = validate_beam_input(input_dict)
+    if not validation.is_valid:
+        messages = ", ".join(e.message for e in validation.errors)
+        raise ValueError(f"Validation failed: {messages}")
+
+    b = input_dict["b"]
+    D = input_dict["D"]
+    cover = input_dict["cover"]
+    main_bar_dia = input_dict["mainBarDia"]
+    fck = input_dict["fck"]
+    fy = input_dict["fy"]
+    mu = input_dict["mu"]
+
+    # Step 1: Effective Depth
+    d = D - cover - main_bar_dia / 2
+
+    # Step 2: xu_max and Mu_lim
+    xu_max_ratio = get_xu_max_ratio(fy)
+    xu_max = xu_max_ratio * d
+
+    mu_lim = (0.36 * fck * b * xu_max * (d - 0.42 * xu_max)) / 10**6
+
+    # Step 3: Determine if singly or doubly reinforced
+    if mu <= mu_lim:
+        result = _design_singly_reinforced_beam(input_dict, d, mu_lim, xu_max)
+    else:
+        result = _design_doubly_reinforced_beam(input_dict, d, mu_lim, xu_max)
+
+    # Step 4: Reinforcement Detailing / Auto Bar Selection (Phase B gap from
+    # the beam-design audit). Flexural design alone produces a required
+    # steel AREA (e.g. "Ast = 504.9 mm^2") which nobody actually constructs;
+    # this converts that into a real, practical bar combination (e.g.
+    # "2Y20") using the existing reinforcement_optimizer engine, and adds
+    # "provided >= required" checks for both tension and (if applicable)
+    # compression steel.
+    result = _design_detailing(input_dict, result)
+
+    # Step 5: Shear Design (Priority 1 gap identified in the beam-design
+    # audit: flexural design alone is incomplete per IS 456 -- every beam
+    # also needs a shear check / stirrup design). Only runs if the caller
+    # supplied a factored shear force Vu; otherwise the beam result is
+    # returned exactly as before, unchanged.
+    vu = input_dict.get("vu")
+    if vu:
+        result = _design_shear(input_dict, result, vu)
+
+    # Step 5b: Development Length (Phase C of the beam-design audit). Same
+    # philosophy as the slab module: a simplified straight-length + standard
+    # bend anchorage check against Ld. If it can't be confirmed, the status
+    # is "DETAILING REQUIRED" (resolved on site by hooks/bends/anchorage/
+    # support extension) -- never a structural "UNSAFE"/FAIL, since the beam
+    # itself is not unsafe, only its anchorage detail needs engineer review.
+    result = _design_development_length(input_dict, result)
+
+    # Step 5c: Deflection / Serviceability (Phase D of the beam-design
+    # audit). IS 456 Cl. 23.2 -- span/effective-depth check with modification
+    # factors for tension steel (and compression steel for doubly reinforced
+    # sections). Only runs if the caller supplied a span; otherwise the beam
+    # result is returned exactly as before (flexure/shear/detailing only),
+    # same optional-input convention as Vu for shear. Unlike development
+    # length, a deflection failure IS a genuine serviceability FAIL and does
+    # affect the overall verdict (Phase D9).
+    span = input_dict.get("span")
+    if span:
+        result = _design_deflection(input_dict, result, span)
+
+    # Step 6: Consolidated Detailing Summary -- pulls bar notations, shear
+    # notation (if computed), and section geometry into a single block, the
+    # same pattern used for slabs.
+    result = _build_detailing_summary(input_dict, result)
+
+    # Step 7 (Sprint 2A): Utilization metrics. Pure derived ratios from
+    # demand/capacity values already computed above -- no new engineering
+    # calculations, just dividing one existing number by another so the
+    # summary card can answer "how much of the section am I using?"
+    # Moment utilization is always computable (mu and muLim always exist).
+    # Shear utilization is only meaningful if shear was actually run (Vu
+    # supplied); it reports the stress ratio tau_v / tau_c,max, which is
+    # exactly what shearSectionAdequacy already compares -- there is no
+    # separate "shear capacity in kN" computed anywhere in this module, so
+    # utilization is expressed the same way the underlying check is, not
+    # as an invented force-based capacity.
+    mu = input_dict["mu"]
+    result["momentUtilization"] = {
+        "demand": mu,
+        "capacity": result["muLim"],
+        "ratio": (mu / result["muLim"]) if result["muLim"] else None,
+    }
+    shear = result.get("shear")
+    if shear and shear.get("tauCMax"):
+        result["shearUtilization"] = {
+            "demand": shear["tauV"],
+            "capacity": shear["tauCMax"],
+            "ratio": shear["tauV"] / shear["tauCMax"],
+        }
+    else:
+        result["shearUtilization"] = None
+
+    # Step 8 (Sprint 2B item 1): per-category verdict breakdown, computed
+    # once at the end against the final, complete checks dict (every
+    # pipeline stage above may add checks and re-run _compute_verdict on
+    # its own subset; this reads the fully-assembled result instead of
+    # duplicating that per-stage logic).
+    result["verdictBreakdown"] = _build_verdict_breakdown(result["checks"])
+
+    # Phase D: add the six common schema keys (additive -- no existing keys removed)
+    standardize_result(result, "beam")
+
+    return result
+
+
+def _design_singly_reinforced_beam(input_dict, d, mu_lim, xu_max):
+    fck = input_dict["fck"]
+    fy = input_dict["fy"]
+    mu = input_dict["mu"]
+    b = input_dict["b"]
+
+    ast = (
+        (0.5 * fck / fy)
+        * (1 - math.sqrt(1 - (4.6 * mu * 10**6) / (fck * b * d**2)))
+        * b
+        * d
+    )
+
+    result = {
+        "isDoubly": False,
+        "d": d,
+        "muLim": mu_lim,
+        "xuMax": xu_max,
+        "ast1": ast,
+        "ast2": 0,
+        "astTotal": ast,
+        "asc": 0,
+        "esc": 0,
+        "fcc": 0,
+        "fsc": 0,
+        "checks": {},
+        "verdict": "SAFE",
+    }
+
+    return _run_beam_checks(input_dict, result)
+
+
+def _design_doubly_reinforced_beam(input_dict, d, mu_lim, xu_max):
+    fck = input_dict["fck"]
+    fy = input_dict["fy"]
+    mu = input_dict["mu"]
+
+    # M1 = Mu_lim, M2 = Mu - Mu_lim
+    m1 = mu_lim
+    m2 = mu - mu_lim
+
+    # Ast1 for balanced section
+    ast1 = (m1 * 10**6) / (0.87 * fy * (d - 0.42 * xu_max))
+
+    # Calculate strain in compression steel
+    d_prime = input_dict.get("dPrime") or 40
+    esc = (0.0035 * (xu_max - d_prime)) / xu_max
+
+    # Calculate stress in concrete at compression steel level
+    fcc = _calculate_fcc(fck, esc)
+
+    # Calculate stress in compression steel
+    fsc = get_compression_steel_stress(fy, d_prime / d)
+
+    # Compression Steel Asc
+    asc = (m2 * 10**6) / ((fsc - fcc) * (d - d_prime))
+
+    # Ast2 additional tension steel
+    ast2 = (asc * (fsc - fcc)) / (0.87 * fy)
+
+    result = {
+        "isDoubly": True,
+        "d": d,
+        "muLim": mu_lim,
+        "xuMax": xu_max,
+        "ast1": ast1,
+        "ast2": ast2,
+        "astTotal": ast1 + ast2,
+        "asc": asc,
+        "esc": esc,
+        "fcc": fcc,
+        "fsc": fsc,
+        "checks": {},
+        "verdict": "SAFE",
+    }
+
+    return _run_beam_checks(input_dict, result)
+
+
+def _calculate_fcc(fck, esc):
+    if esc < 0.002:
+        return 0.447 * fck * (2 * (esc / 0.002) - (esc / 0.002) ** 2)
+    elif esc <= 0.0035:
+        return 0.447 * fck
+    else:
+        return 0.447 * fck
+
+
+_SHEAR_CHECK_KEYS = {"shearSectionAdequacy", "shearReinforcementSpacing", "shearMaxSpacing"}
+_SERVICEABILITY_CHECK_KEYS = {"deflection"}
+_DEV_LENGTH_CHECK_KEYS = {"developmentLengthTension", "developmentLengthCompression"}
+
+
+_FLEXURAL_CHECK_KEYS = {
+    "neutralAxis", "minimumSteel", "maximumSteel", "compressionSteel",
+    "providedTensionSteel", "providedCompressionSteel",
+}
+_DETAILING_CHECK_KEYS = {"effectiveDepthTension", "effectiveDepthCompression"}
+
+
+def _build_verdict_breakdown(checks):
+    """Sprint 2B item 1: a per-category SAFE/DETAILING REQUIRED/UNSAFE summary so the
+    verdict reads as "what's actually fine vs what needs a look" instead
+    of one combined verdict + one sentence. Pure aggregation, same
+    category key-sets _compute_verdict already uses for its reason text
+    (plus Detailing for the effective-depth-review checks, which aren't
+    part of that reason text today) -- no new engineering judgement, just
+    a finer-grained read of statuses already computed elsewhere.
+
+    Each category only appears if at least one check in that category
+    actually ran (e.g. Shear is omitted entirely if no Vu was supplied,
+    Serviceability if no span was supplied) -- a category that never ran
+    is not the same as a category that passed, and showing "SAFE" for a
+    check that was never evaluated would be a fabricated claim.
+    """
+    categories = [
+        ("Flexural Capacity", _FLEXURAL_CHECK_KEYS),
+        ("Shear Capacity", _SHEAR_CHECK_KEYS),
+        ("Serviceability", _SERVICEABILITY_CHECK_KEYS),
+        ("Development Length", _DEV_LENGTH_CHECK_KEYS),
+        ("Detailing (Effective Depth)", _DETAILING_CHECK_KEYS),
+    ]
+    breakdown = []
+    for label, keys in categories:
+        relevant = [checks[k] for k in keys if k in checks]
+        if not relevant:
+            continue  # category never ran for this beam -- omit, don't fabricate
+        statuses = {c["status"] for c in relevant}
+        if "UNSAFE" in statuses:
+            breakdown.append({"label": label, "status": "UNSAFE"})
+        elif "DETAILING REQUIRED" in statuses:
+            breakdown.append({"label": label, "status": "DETAILING REQUIRED"})
+        elif "NOT EVALUATED" in statuses and statuses == {"NOT EVALUATED"}:
+            breakdown.append({"label": label, "status": "NOT EVALUATED"})
+        else:
+            breakdown.append({"label": label, "status": "SAFE"})
+    return breakdown
+
+
+def _compute_verdict(checks):
+    """Derive a single overall verdict + one-sentence reason from the
+    per-check statuses already computed elsewhere in this module.
+
+    This is pure aggregation over existing check results -- it introduces
+    no new engineering calculations, just a clearer summary of pass/fail
+    information that already exists on each check dict.
+
+    Priority: UNSAFE (genuine structural/serviceability failure) outranks
+    DETAILING REQUIRED (anchorage/constructability needs engineer review,
+    never treated as a hard UNSAFE elsewhere in this module) outranks SAFE.
+    """
+    unsafe_areas = set()
+    detailing_areas = set()
+
+    for key, check in checks.items():
+        status = check.get("status")
+        if status == "UNSAFE":
+            if key in _SHEAR_CHECK_KEYS:
+                unsafe_areas.add("shear")
+            elif key in _SERVICEABILITY_CHECK_KEYS:
+                unsafe_areas.add("deflection")
+            else:
+                unsafe_areas.add("flexure")
+        elif status == "DETAILING REQUIRED":
+            if key in _DEV_LENGTH_CHECK_KEYS:
+                detailing_areas.add("development length")
+            else:
+                detailing_areas.add("bar arrangement")
+
+    if unsafe_areas:
+        labels = {"flexure": "flexural", "shear": "shear", "deflection": "deflection"}
+        ordered = [labels[a] for a in ("flexure", "shear", "deflection") if a in unsafe_areas]
+        if len(ordered) == 1 and ordered[0] == "deflection":
+            reason = "Beam fails the deflection (serviceability) limit."
+        elif len(ordered) <= 2:
+            reason = f"Section fails {' and '.join(ordered)} capacity."
+        else:
+            reason = f"Section fails {', '.join(ordered[:-1])}, and {ordered[-1]} capacity."
+        return "UNSAFE", reason
+
+    if detailing_areas:
+        if detailing_areas == {"development length"}:
+            reason = "Development length / anchorage requires detailing review."
+        elif detailing_areas == {"bar arrangement"}:
+            reason = "Reinforcement does not fit as a single practical bar group; detailing review required."
+        else:
+            reason = "Bar arrangement and development length both require detailing review."
+        return "DETAILING REQUIRED", reason
+
+    return "SAFE", "All strength and serviceability checks satisfied."
+
+
+def _run_beam_checks(input_dict, result):
+    b = input_dict["b"]
+    fy = input_dict["fy"]
+    checks = {}
+
+    # 1. Neutral Axis Check
+    checks["neutralAxis"] = {
+        "name": "Neutral Axis (xu <= xu_max)",
+        "shortName": "Neutral Axis",
+        "required": result["xuMax"],
+        "provided": result["xuMax"],
+        "status": "SAFE",
+    }
+
+    # 2. Minimum Steel Check (IS 456:2000 Cl. 26.5.1.1(b))
+    # Ast,min / (b*d) >= 0.85 / fy  =>  Ast,min = 0.85 * b * d / fy
+    # NOTE: previous formula used (0.85/100)*b*d, i.e. treated 0.85 as a
+    # percentage instead of dividing by fy. That overstated Ast,min by a
+    # factor of fy/100 (e.g. ~4.15x for Fe415), producing values like
+    # 1185.75 mm^2 for a 300x500 Fe415 beam instead of the correct ~286 mm^2.
+    ast_min = (0.85 * b * result["d"]) / fy
+    checks["minimumSteel"] = {
+        "name": "Minimum Steel",
+        "shortName": "Minimum Steel",
+        "required": ast_min,
+        "provided": result["astTotal"],
+        "status": "SAFE" if result["astTotal"] >= ast_min else "UNSAFE",
+    }
+
+    # 3. Maximum Steel Check (IS 456:2000 Cl. 26.5.1.1(a))
+    # Ast,max = 0.04 * b * D, using the OVERALL depth D -- not the effective
+    # depth d. The previous formula used result["d"] (effective depth),
+    # understating Ast,max (e.g. 5580 mm^2 instead of 6000 mm^2 for a
+    # 300x500 beam with d=465mm), which could wrongly flag adequately
+    # designed sections as exceeding the maximum steel limit.
+    D = input_dict["D"]
+    ast_max = (4 / 100) * b * D
+    checks["maximumSteel"] = {
+        "name": "Maximum Steel",
+        "shortName": "Maximum Steel",
+        "required": ast_max,
+        "provided": result["astTotal"],
+        "status": "SAFE" if result["astTotal"] <= ast_max else "UNSAFE",
+    }
+
+    # 4. Compression Steel Check (if doubly reinforced)
+    # NOTE: previously this compared the calculated Asc against an arbitrary
+    # 0.4%*b*d "minimum" that has no basis for doubly-reinforced design under
+    # IS 456 (there is no such mandatory minimum compression steel clause).
+    # That produced nonsensical UNSAFE results, e.g. flagging a correctly
+    # calculated Asc ~180 mm^2 as unsafe against a fabricated 558 mm^2
+    # threshold. Asc here IS the required compression steel from the section
+    # design (Step in _design_doubly_reinforced_beam) -- the check should
+    # confirm the design produced a valid (positive, finite) value, since
+    # there is nothing else to validate it against at this stage. The real
+    # constructability check happens later when actual bars are selected by
+    # the bar optimizer and compared against this required Asc.
+    if result["isDoubly"]:
+        asc_required = result["asc"]
+        checks["compressionSteel"] = {
+            "name": "Compression Steel (required, to be matched by selected bars)",
+            "shortName": "Compression Steel",
+            "required": asc_required,
+            "provided": asc_required,
+            "status": "SAFE" if asc_required > 0 and math.isfinite(asc_required) else "UNSAFE",
+        }
+
+    result["checks"] = checks
+    result["verdict"], result["verdictReason"] = _compute_verdict(checks)
+
+    return result
+
+
+def _design_shear(input_dict, result, vu):
+    """IS 456:2000 Cl. 40 -- Shear design and stirrup spacing.
+
+    This is the Priority-1 gap flagged in the beam-design audit: flexural
+    design alone (Ast/Asc) leaves a beam structurally incomplete. Vu is
+    optional -- if the caller doesn't supply a factored shear force, beam
+    design behaves exactly as before (flexure only).
+    """
+    b = input_dict["b"]
+    fck = input_dict["fck"]
+    fy = input_dict["fy"]
+    d = result["d"]
+
+    # pt for the Table 19 tau_c lookup is based on the tension steel actually
+    # provided at the section (astTotal from the flexural design above) --
+    # this is the steel that's continuous through the support/critical
+    # section and resists shear-induced tension, per Cl. 40.2.1.
+    pt = (100 * result["astTotal"]) / (b * d)
+
+    tau_v = (vu * 1000) / (b * d)  # Vu (kN) -> N, then N/mm^2
+    tau_c = interpolate_tau_c(fck, pt)
+    tau_c_max = get_tau_c_max(fck)
+
+    stirrup_dia = input_dict.get("stirrupDia") or 8
+    legs = input_dict.get("stirrupLegs") or 2
+    asv = legs * (math.pi / 4) * stirrup_dia**2
+
+    max_spacing_clause = min(0.75 * d, 300)  # IS 456 Cl. 26.5.1.5
+
+    shear = {
+        "vu": vu,
+        "tauV": tau_v,
+        "tauC": tau_c,
+        "tauCMax": tau_c_max,
+        "pt": pt,
+        "stirrupDia": stirrup_dia,
+        "legs": legs,
+        "asv": asv,
+        "maxSpacingClause": max_spacing_clause,
+    }
+
+    checks = result["checks"]
+
+    # Section adequacy: if tau_v exceeds tau_c,max, no amount of stirrup
+    # reinforcement can make the section safe -- b or D must be increased.
+    checks["shearSectionAdequacy"] = {
+        "name": "Shear Section Adequacy (\u03c4v \u2264 \u03c4c,max -- Cl. 40.2.3)",
+        "shortName": "Shear Adequacy",
+        "required": tau_c_max,
+        "provided": tau_v,
+        "status": "SAFE" if tau_v <= tau_c_max else "UNSAFE",
+    }
+
+    if tau_v > tau_c_max:
+        shear["designBasis"] = "SECTION INADEQUATE"
+        shear["spacingRequired"] = None
+        shear["spacingAdopted"] = None
+        shear["notation"] = "Increase beam width/depth -- stirrups alone cannot resolve this"
+        result["shear"] = shear
+        result["verdict"], result["verdictReason"] = _compute_verdict(checks)
+        return result
+
+    # Minimum shear reinforcement spacing, required everywhere regardless of
+    # whether tau_v > tau_c (IS 456 Cl. 26.5.1.6): Asv / (b * Sv) >= 0.4/(0.87 fy)
+    sv_min = (asv * 0.87 * fy) / (0.4 * b)
+
+    if tau_v <= tau_c:
+        sv_required = sv_min
+        shear["designBasis"] = "Minimum shear reinforcement governs (\u03c4v \u2264 \u03c4c)"
+    else:
+        vus = (tau_v - tau_c) * b * d  # N, balance of shear concrete can't carry
+        sv_calc = (0.87 * fy * asv * d) / vus
+        sv_required = min(sv_calc, sv_min)
+        shear["vus"] = vus / 1000  # kN, reported for transparency
+        shear["designBasis"] = "Designed shear reinforcement governs (\u03c4v > \u03c4c)"
+
+    sv_required = min(sv_required, max_spacing_clause)
+    # Round down to a practical 10mm increment a site engineer would mark out.
+    sv_adopted = max(math.floor(sv_required / 10) * 10, 50)
+
+    shear["spacingRequired"] = sv_required
+    shear["spacingAdopted"] = sv_adopted
+    shear["notation"] = f"{legs}-legged {int(stirrup_dia)}mm dia stirrups @ {int(sv_adopted)} mm c/c"
+
+    checks["shearReinforcementSpacing"] = {
+        "name": "Shear Reinforcement Spacing (Cl. 40.4 / Cl. 26.5.1.6)",
+        "shortName": "Stirrup Spacing",
+        "required": sv_required,
+        "provided": sv_adopted,
+        "status": "SAFE" if sv_adopted <= sv_required else "UNSAFE",
+    }
+    checks["shearMaxSpacing"] = {
+        "name": "Max Stirrup Spacing (lesser of 0.75d or 300mm -- Cl. 26.5.1.5)",
+        "shortName": "Max Stirrup Spacing",
+        "required": max_spacing_clause,
+        "provided": sv_adopted,
+        "status": "SAFE" if sv_adopted <= max_spacing_clause else "UNSAFE",
+    }
+
+    result["shear"] = shear
+    result["checks"] = checks
+    result["verdict"], result["verdictReason"] = _compute_verdict(checks)
+
+    return result
+
+
+def _design_development_length(input_dict, result):
+    """IS 456:2000 Cl. 26.2.1 -- Development length check for the bottom
+    tension bars and (for doubly reinforced beams) the top compression
+    bars, reusing get_development_length() exactly as in the slab module.
+
+    Simplified check: straight length available at the support (support
+    width - cover) + standard 90-degree bend/hook anchorage value (8 x bar
+    dia per Cl. 26.2.2.1), compared against Ld. This does not capture every
+    IS 456 anchorage provision (continuation into adjacent spans, specific
+    support conditions, etc) -- it's the same simplified approach already
+    used for slabs. A shortfall is reported as "DETAILING REQUIRED", not
+    "UNSAFE": the beam itself is structurally fine, but the anchorage detail
+    needs an engineer's review (hook, bend, or support extension).
+    """
+    fck = input_dict["fck"]
+    fy = input_dict["fy"]
+    cover = input_dict["cover"]
+    support_width = input_dict.get("supportWidth") or 230
+    straight_length = support_width - cover
+
+    checks = result["checks"]
+
+    # Use the actual bar diameter selected by the detailing step (the bars
+    # that will really be placed, including multi-layer arrangements) where
+    # available; if no constructible arrangement was found at all, Ld can't
+    # be meaningfully evaluated yet -- report that plainly instead of
+    # guessing with the input mainBarDia (Phase C fix: don't compute Ld
+    # against an arrangement that was never actually selected).
+    tension_bars = result.get("tensionBars")
+    if not (tension_bars and tension_bars.get("fits")):
+        checks["developmentLengthTension"] = {
+            "name": "Development Length - Bottom Tension Bars",
+            "shortName": "Dev Length (Bottom)",
+            "required": None,
+            "provided": None,
+            "status": "DETAILING REQUIRED",
+            "note": "Final bar arrangement not yet resolved (see Provided Tension Steel above) -- "
+                    "development length cannot be evaluated until tension steel is detailed.",
+        }
+    else:
+        bottom_dia = tension_bars["diameter"]
+        ld_tension = get_development_length(fck, fy, bottom_dia)
+        bend_anchorage_tension = 8 * bottom_dia
+        available_ld_tension = straight_length + bend_anchorage_tension
+
+        dev_tension = {
+            "name": "Development Length (Simplified) - Bottom Tension Bars",
+            "shortName": "Dev Length (Bottom)",
+            "required": ld_tension,
+            "provided": available_ld_tension,
+            "status": "SAFE" if available_ld_tension >= ld_tension else "DETAILING REQUIRED",
+            "breakdown": {
+                "supportWidth": support_width,
+                "cover": cover,
+                "straightLength": straight_length,
+                "barDia": bottom_dia,
+                "bendAnchorageValue": bend_anchorage_tension,
+                "totalAvailable": available_ld_tension,
+            },
+            "note": "Engineering detailing review required if Ld is not achieved by this simplified check.",
+        }
+        if straight_length < ld_tension:
+            dev_tension["message"] = (
+                f"Straight length alone ({straight_length:.0f} mm) is insufficient; "
+                f"a 90-degree bend/hook (anchorage value {bend_anchorage_tension:.0f} mm) "
+                "is assumed to make up the balance. Detail accordingly."
+            )
+        checks["developmentLengthTension"] = dev_tension
+
+    if result["isDoubly"]:
+        compression_bars = result.get("compressionBars")
+        if not (compression_bars and compression_bars.get("fits")):
+            checks["developmentLengthCompression"] = {
+                "name": "Development Length - Top Compression Bars",
+                "shortName": "Dev Length (Top)",
+                "required": None,
+                "provided": None,
+                "status": "DETAILING REQUIRED",
+                "note": "Final bar arrangement not yet resolved (see Provided Compression Steel "
+                        "above) -- development length cannot be evaluated until compression "
+                        "steel is detailed.",
+            }
+        else:
+            top_dia = compression_bars["diameter"]
+
+            # Hooks/bends are not considered effective anchorage for bars in
+            # compression (Cl. 26.2.2.1 anchorage-value-of-bends provision
+            # applies to bars in tension only), so no bend credit is added here
+            # -- only the straight length counts. IS 456 Cl. 26.2.3.4 permits
+            # a reduction in Ld for compression bars (design bond stress for
+            # compression is 25% higher than tension), applied here via
+            # get_development_length_compression() -- Phase C "Option B",
+            # replacing the previous conservative unreduced-Ld placeholder.
+            ld_compression = get_development_length_compression(fck, fy, top_dia)
+            available_ld_compression = straight_length
+
+            dev_compression = {
+                "name": "Development Length (Simplified) - Top Compression Bars",
+                "shortName": "Dev Length (Top)",
+                "required": ld_compression,
+                "provided": available_ld_compression,
+                "status": "SAFE" if available_ld_compression >= ld_compression else "DETAILING REQUIRED",
+                "breakdown": {
+                    "supportWidth": support_width,
+                    "cover": cover,
+                    "straightLength": straight_length,
+                    "barDia": top_dia,
+                    "bendAnchorageValue": 0,
+                    "reductionFactor": "0.8x (Cl. 26.2.3.4 compression bond stress)",
+                    "totalAvailable": available_ld_compression,
+                },
+                "note": (
+                    "Bends/hooks are not credited as anchorage for compression bars "
+                    "(Cl. 26.2.2.1 applies to tension bars). Required Ld already reflects "
+                    "the 20% reduction permitted for compression bars (Cl. 26.2.3.4). "
+                    "Engineering detailing review required if Ld is not achieved by this "
+                    "simplified check."
+                ),
+            }
+            if straight_length < ld_compression:
+                dev_compression["message"] = (
+                    f"Straight length available ({straight_length:.0f} mm) is less than "
+                    f"required Ld ({ld_compression:.0f} mm). Extend the support/anchorage "
+                    "or detail per IS 456 Cl. 26.2.3."
+                )
+            checks["developmentLengthCompression"] = dev_compression
+
+    result["checks"] = checks
+    # DETAILING REQUIRED does not count as a structural FAIL -- consistent
+    # with every other detailing-only check in this module and the slab
+    # module's development length convention.
+    result["verdict"], result["verdictReason"] = _compute_verdict(checks)
+
+    return result
+
+
+def _design_deflection(input_dict, result, span):
+    """IS 456:2000 Cl. 23.2 -- Beam deflection / serviceability check
+    (Phase D of the beam-design audit), mirroring the slab module's
+    deflection check pattern but for beams specifically:
+
+      Allowable L/d = Basic ratio x Mt x Mc
+
+    where:
+      - Basic ratio is 20 (simply supported), 26 (continuous), or 7
+        (cantilever) per Cl. 23.2.1.
+      - Mt is the modification factor for tension reinforcement (Fig. 4),
+        computed with the same closed-form fs/pt formula already validated
+        in slab_design.py (Cl. 23.2.1(b)/(c)):
+            fs = 0.58 * fy * (Ast,required / Ast,provided)
+            Mt = min(2.0, 1 / (0.225 + 0.00322*fs + 0.625*log10(pt)))
+        pt and fs are based on the steel actually PROVIDED by the detailing
+        step (Step 4/_design_detailing), since that is what the as-built
+        section will have -- not the bare required-area figure.
+      - Mc is the modification factor for compression reinforcement
+        (Fig. 5), applied only for doubly reinforced beams, looked up from
+        get_modification_factor_compression() by pc (% compression steel
+        provided). Mc = 1.0 (no benefit) for singly reinforced beams.
+
+    Unlike development length, an UNSAFE deflection result IS a genuine
+    serviceability failure and is allowed to flip the overall verdict to
+    FAIL (Phase D9) -- a beam that satisfies flexure/shear/detailing but
+    deflects excessively is not an acceptable design.
+
+    If the tension bar arrangement hasn't been resolved (DETAILING
+    REQUIRED at Step 4), the deflection check is reported as NOT EVALUATED
+    rather than computed against an undefined section, same philosophy as
+    the development-length skip in _design_development_length().
+    """
+    b = input_dict["b"]
+    support_type = input_dict.get("supportType") or "simply_supported"
+    d = result["d"]
+    checks = result["checks"]
+
+    tension_bars = result.get("tensionBars")
+    if not (tension_bars and tension_bars.get("fits")):
+        checks["deflection"] = {
+            "name": "Deflection (L/d)",
+            "shortName": "Deflection",
+            "required": None,
+            "provided": None,
+            "status": "NOT EVALUATED",
+            "note": "Final tension bar arrangement not yet resolved (see Provided Tension "
+                    "Steel above) -- deflection cannot be evaluated until tension steel is "
+                    "detailed.",
+        }
+        result["checks"] = checks
+        return result
+
+    fy = input_dict["fy"]
+    ast_required = result["astTotal"]
+    ast_provided = tension_bars["totalArea"]
+
+    pt = (100 * ast_provided) / (b * d)
+    fs = 0.58 * fy * (ast_required / ast_provided)
+    mt = min(2.0, 1 / (0.225 + 0.00322 * fs + 0.625 * math.log10(pt))) if pt > 0 else 2.0
+
+    mc = 1.0
+    pc = 0.0
+    if result["isDoubly"]:
+        compression_bars = result.get("compressionBars")
+        if compression_bars and compression_bars.get("fits"):
+            asc_provided = compression_bars["totalArea"]
+            pc = (100 * asc_provided) / (b * d)
+            mc = get_modification_factor_compression(pc)
+        # If compression bars aren't resolved yet, Mc conservatively stays
+        # at 1.0 (no compression-steel benefit credited) rather than being
+        # skipped outright -- the tension-side deflection check is still
+        # meaningful and worth reporting even if the compression detailing
+        # is still pending review elsewhere in the results.
+
+    basic_ratio = BEAM_BASIC_SPAN_DEPTH_RATIO.get(support_type, BEAM_BASIC_SPAN_DEPTH_RATIO["simply_supported"])
+    allowable_ld = basic_ratio * mt * mc
+    actual_ld = (span * 1000) / d
+
+    deflection_check = {
+        "name": "Deflection (L/d)",
+        "shortName": "Deflection",
+        "required": allowable_ld,
+        "provided": actual_ld,
+        "status": "SAFE" if actual_ld <= allowable_ld else "UNSAFE",
+        "breakdown": {
+            "span": span,
+            "supportType": support_type,
+            "basicRatio": basic_ratio,
+            "pt": pt,
+            "fs": fs,
+            "modificationFactorTension": mt,
+            "modificationFactorCompression": mc,
+            "pc": pc,
+            "allowableLd": allowable_ld,
+            "actualLd": actual_ld,
+        },
+    }
+
+    # Deflection recommendation engine (Phase D6), same approach as the slab
+    # module: back-calculate the minimum effective depth that would satisfy
+    # the L/d limit at the CURRENT modification factors, then convert to an
+    # overall depth D and round up to a practical 5mm increment. Since Mt
+    # depends weakly on pt/fs (which shift slightly at a different depth),
+    # this is a good starting point to re-check rather than an exact final
+    # answer -- flagged explicitly in the recommendation text.
+    if actual_ld > allowable_ld:
+        main_bar_dia = input_dict["mainBarDia"]
+        cover = input_dict["cover"]
+        d_required = (span * 1000) / allowable_ld
+        new_overall_depth = d_required + cover + main_bar_dia / 2
+        new_overall_depth = math.ceil(new_overall_depth / 5) * 5
+        deflection_check["recommendation"] = (
+            f"Recommended starting depth (recheck after redesign): increase beam overall "
+            f"depth from {input_dict['D']:.0f} mm to {new_overall_depth:.0f} mm to satisfy "
+            "the deflection (L/d) limit. (Note: the allowable L/d depends on pt/fs/pc at "
+            "the final depth -- rerun the full design once the depth is updated.)"
+        )
+        deflection_check["recommendedOverallDepth"] = new_overall_depth
+
+    checks["deflection"] = deflection_check
+    result["checks"] = checks
+
+    # Phase D9: deflection UNSAFE is a real serviceability failure and DOES
+    # affect the overall verdict -- unlike DETAILING REQUIRED / NOT EVALUATED
+    # statuses elsewhere in this module, which are detailing-review flags,
+    # not structural failures.
+    result["verdict"], result["verdictReason"] = _compute_verdict(checks)
+
+    return result
+
+
+def _design_detailing(input_dict, result):
+    """Phase B/D of the beam-design audit: convert required steel AREAS
+    into practical, constructable bar combinations -- trying a single layer
+    first, then automatically falling back to 2 and 3 layers (Phase D
+    multi-layer engine) before reporting DETAILING REQUIRED. Adds
+    provided-vs-required checks for the bars actually selected, plus an
+    effective-depth review flag when multi-layer stacking reduces the
+    steel centroid depth below what the flexural design assumed.
+    """
+    b = input_dict["b"]
+    D = input_dict["D"]
+    cover = input_dict["cover"]
+    # Bars sit inside the stirrup cage, so the stirrup diameter (default 8mm
+    # even if shear design with an explicit Vu wasn't requested) reduces the
+    # width available for the tension/compression bars.
+    stirrup_dia = input_dict.get("stirrupDia") or 8
+
+    checks = result["checks"]
+
+    tension_selection = select_beam_bars_with_layers(result["astTotal"], b, D, cover, stirrup_dia)
+    result["tensionBars"] = tension_selection
+    _add_provided_steel_check(checks, "providedTensionSteel", "Provided Tension Steel", "Tension Steel",
+                               result["astTotal"], tension_selection)
+    _add_effective_depth_check(checks, "effectiveDepthTension", "Tension", result["d"], tension_selection)
+
+    if result["isDoubly"]:
+        compression_selection = select_beam_bars_with_layers(result["asc"], b, D, cover, stirrup_dia)
+        result["compressionBars"] = compression_selection
+        _add_provided_steel_check(checks, "providedCompressionSteel", "Provided Compression Steel", "Compression Steel",
+                                   result["asc"], compression_selection)
+        _add_effective_depth_check(checks, "effectiveDepthCompression", "Compression",
+                                    input_dict.get("dPrime") or 40, compression_selection,
+                                    is_compression=True)
+        # The old "compressionSteel" check (confirming the calculated Asc
+        # design value is a valid positive number) is now superseded by the
+        # provided-vs-required check above, which is the constructable,
+        # actionable version. Keep it out of the checks table to avoid two
+        # entries describing the same compression steel.
+        checks.pop("compressionSteel", None)
+
+    result["checks"] = checks
+    # DETAILING REQUIRED (bars don't physically fit) is not counted as a hard
+    # structural FAIL -- same convention used for slab development length --
+    # but is surfaced clearly so the engineer revisits section width/bar size.
+    result["verdict"], result["verdictReason"] = _compute_verdict(checks)
+
+    return result
+
+
+def _add_provided_steel_check(checks, key, label, short_label, required_area, selection):
+    if selection["fits"]:
+        layer_note = f" ({selection['layerCount']} layer{'s' if selection['layerCount'] > 1 else ''})" \
+            if selection["layerCount"] > 1 else ""
+        checks[key] = {
+            "name": f"{label} ({selection['notation']}{layer_note})",
+            "shortName": short_label,
+            "required": required_area,
+            "provided": selection["totalArea"],
+            "status": "SAFE" if selection["totalArea"] >= required_area else "UNSAFE",
+        }
+    else:
+        # "provided" is None rather than 0 here -- this is NOT a structural
+        # failure with zero steel; it means no arrangement up to 3 layers was
+        # found by this tool. The GUI renders None as a plain-text note
+        # instead of "0.00" so this isn't misread as "no steel provided".
+        checks[key] = {
+            "name": label,
+            "shortName": short_label,
+            "required": required_area,
+            "provided": None,
+            "status": "DETAILING REQUIRED",
+            "message": "No constructible bar arrangement (up to 3 layers) found -- review section size.",
+            "note": selection["note"],
+        }
+
+
+def _add_effective_depth_check(checks, key, label, assumed_depth, selection, is_compression=False):
+    """Phase D4: when bars are stacked in more than one layer, the steel
+    centroid sits further from the extreme fibre than the single-layer
+    depth the flexural design assumed. This flags that for engineer review
+    rather than silently recomputing capacity (Phase D5, not yet
+    implemented -- see module docstring in reinforcement_optimizer.py).
+    """
+    if not selection["fits"] or selection["layerCount"] <= 1:
+        return  # single layer matches the assumed depth exactly; nothing to flag
+
+    provided_depth = selection["effectiveDepthProvided"]
+    diff = provided_depth - assumed_depth
+    # Interpretation first, numbers second (matches the Engineering Notes
+    # convention used elsewhere -- see build_beam_notes): lead with what it
+    # means for the engineer, then give the supporting figures, rather than
+    # opening on "Design d = ... Actual d = ...".
+    if diff < 0:
+        headline = (
+            f"Actual effective depth is {abs(diff):.0f} mm less than the design "
+            "assumption. Moment capacity reduction should be considered."
+        )
+    elif diff > 0:
+        headline = (
+            f"Actual effective depth is {diff:.0f} mm more than the design "
+            "assumption. Moment capacity is unaffected or slightly improved, but the "
+            "design has not been automatically re-verified against this depth."
+        )
+    else:
+        headline = "Actual effective depth matches the design assumption exactly."
+    checks[key] = {
+        "name": f"Effective Depth Review - {label} Steel (multi-layer centroid)",
+        "shortName": f"Eff. Depth ({label})",
+        "required": assumed_depth,
+        "provided": provided_depth,
+        # Always flagged for review rather than SAFE/UNSAFE: tension layers
+        # shift the centroid one direction, compression layers the other,
+        # and full moment-capacity re-verification against the actual
+        # provided depth is deferred (see module docstring). This check's
+        # job is to surface the deviation, not to silently bless it.
+        "status": "DETAILING REQUIRED",
+        "note": (
+            f"{headline} (Design d = {assumed_depth:.0f} mm, Actual d = "
+            f"{provided_depth:.0f} mm, multi-layer reinforcement.) The flexural design "
+            "above assumed a single-layer depth and has not been automatically "
+            "re-verified against this actual centroid (planned future enhancement); "
+            "confirm adequacy manually, particularly for doubly reinforced or heavily "
+            "loaded sections."
+        ),
+    }
+
+
+def _build_detailing_summary(input_dict, result):
+    """Consolidated, site-drawing-ready summary block (mirrors the slab
+    module's detailingSummary pattern)."""
+    beam_type = "Doubly reinforced" if result["isDoubly"] else "Singly reinforced"
+
+    bottom = result.get("tensionBars", {})
+    bottom_notation = bottom["notation"] if bottom.get("fits") else "DETAILING REQUIRED (no arrangement found up to 3 layers)"
+    bottom_provided = bottom["totalArea"] if bottom.get("fits") else None
+
+    summary = {
+        "beamType": beam_type,
+        "width": input_dict["b"],
+        "overallDepth": input_dict["D"],
+        "effectiveDepth": result["d"],
+        "bottomSteel": {
+            "notation": bottom_notation,
+            "required": result["astTotal"],
+            "provided": bottom_provided,
+        },
+    }
+    if bottom.get("fits") and bottom["layerCount"] > 1:
+        summary["bottomSteel"]["layerCount"] = bottom["layerCount"]
+        summary["bottomSteel"]["effectiveDepthProvided"] = bottom["effectiveDepthProvided"]
+    if not bottom.get("fits"):
+        summary["bottomSteel"]["note"] = bottom.get("note")
+
+    if result["isDoubly"]:
+        top = result.get("compressionBars", {})
+        top_notation = top["notation"] if top.get("fits") else "DETAILING REQUIRED (no arrangement found up to 3 layers)"
+        top_provided = top["totalArea"] if top.get("fits") else None
+        summary["topSteel"] = {
+            "notation": top_notation,
+            "required": result["asc"],
+            "provided": top_provided,
+        }
+        if top.get("fits") and top["layerCount"] > 1:
+            summary["topSteel"]["layerCount"] = top["layerCount"]
+            summary["topSteel"]["effectiveDepthProvided"] = top["effectiveDepthProvided"]
+        if not top.get("fits"):
+            summary["topSteel"]["note"] = top.get("note")
+
+    if result.get("shear"):
+        summary["stirrups"] = {
+            "notation": result["shear"]["notation"],
+        }
+
+    if result["checks"].get("developmentLengthTension"):
+        dl = result["checks"]["developmentLengthTension"]
+        # B2 (Phase 1): include the headline Required/Available Ld figures
+        # (not just the breakdown contributors) so the UI can lead with
+        # "Required Ld / Available Ld" before the supporting geometry,
+        # instead of only ever exposing the contributor list with no
+        # top-line numbers to read first.
+        summary["developmentLength"] = {
+            "status": dl["status"], "requiredLd": dl.get("required"), "availableLd": dl.get("provided"),
+            **dl.get("breakdown", {}),
+        }
+    if result["checks"].get("developmentLengthCompression"):
+        dlc = result["checks"]["developmentLengthCompression"]
+        summary["developmentLengthCompression"] = {
+            "status": dlc["status"], "requiredLd": dlc.get("required"), "availableLd": dlc.get("provided"),
+            **dlc.get("breakdown", {}),
+        }
+
+    # Phase D7: Serviceability Summary Block, only present when a span was
+    # supplied (deflection check is optional, same convention as shear/Vu).
+    if result["checks"].get("deflection"):
+        defl = result["checks"]["deflection"]
+        serviceability = {"status": defl["status"]}
+        if defl.get("breakdown"):
+            bd = defl["breakdown"]
+            serviceability.update({
+                "span": bd["span"],
+                "supportType": bd["supportType"],
+                "actualLd": bd["actualLd"],
+                "basicLimit": bd["basicRatio"],
+                "modificationFactorTension": bd["modificationFactorTension"],
+                "modificationFactorCompression": bd["modificationFactorCompression"],
+                "allowableLd": bd["allowableLd"],
+            })
+        if defl.get("recommendation"):
+            serviceability["recommendation"] = defl["recommendation"]
+        summary["serviceability"] = serviceability
+
+    result["detailingSummary"] = summary
+    return result

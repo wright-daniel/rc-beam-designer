@@ -1,0 +1,22 @@
+<svg viewBox="0 0 355 390" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif">
+<rect width="100%" height="100%" fill="white"/>
+<rect x="40" y="40" width="115.0" height="250.0" fill="none" stroke="black" stroke-width="2"/>
+<rect x="52.5" y="52.5" width="90.0" height="225.0" fill="none" stroke="gray" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="52.5" y="52.5" width="90.0" height="225.0" fill="none" stroke="steelblue" stroke-width="1.5"/>
+<circle cx="62.8" cy="267.2" r="6.2" fill="black"/>
+<circle cx="75.2" cy="267.2" r="6.2" fill="black"/>
+<circle cx="87.8" cy="267.2" r="6.2" fill="black"/>
+<circle cx="100.2" cy="267.2" r="6.2" fill="black"/>
+<circle cx="112.8" cy="267.2" r="6.2" fill="black"/>
+<circle cx="125.2" cy="267.2" r="6.2" fill="black"/>
+<circle cx="137.8" cy="267.2" r="6.2" fill="black"/>
+<circle cx="150.2" cy="267.2" r="6.2" fill="black"/>
+<circle cx="162.8" cy="267.2" r="6.2" fill="black"/>
+<circle cx="175.2" cy="267.2" r="6.2" fill="black"/>
+<text x="40" y="14" font-size="12" fill="darkorange">Reinforcement (10-25Ø) does not fit in a single row at this width — shown at minimum spacing; actual detailing may require multiple layers (not shown).</text>
+<text x="175.0" y="60" font-size="13">b = 230 mm</text>
+<text x="175.0" y="78" font-size="13">D = 500 mm</text>
+<text x="175.0" y="96" font-size="13">cover = 25 mm</text>
+<text x="175.0" y="114" font-size="13">Main bars: 10-25Ø</text>
+<text x="175.0" y="132" font-size="13">Stirrups: 2-legged 8mm dia stirrups @ 150 mm c/c</text>
+</svg>

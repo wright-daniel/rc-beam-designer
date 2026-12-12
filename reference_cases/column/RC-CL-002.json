@@ -1,0 +1,36 @@
+{
+  "id": "RC-CL-002",
+  "referenceVersion": "1.1.0",
+  "engineVersion": "1.1.0",
+  "is456Edition": "2000",
+  "lastVerified": "2026-07-01",
+  "title": "Slender column \u2014 additional moments Cl. 39.7.1",
+  "clause": "IS 456:2000 Cl. 39.7.1: Madd=Pu\u00b7D\u00b7(Le/D)\u00b2/2000",
+  "source": "Engine output; independently verified by direct formula substitution",
+  "inputs": {
+    "Pu_kN": 1000,
+    "lex_mm": 6000,
+    "ley_mm": 6000,
+    "b_mm": 300,
+    "D_mm": 500
+  },
+  "intermediates": {
+    "le_D_ratio_major": 12.0,
+    "le_b_ratio_minor": 20.0,
+    "eadd_x_mm": 36.0,
+    "eadd_y_mm": 60.0,
+    "Madd_x_formula_kNm": 36.0,
+    "Madd_y_formula_kNm": 60.0
+  },
+  "expected_outputs": {
+    "addMomentX_kNm": 36.0,
+    "addMomentY_kNm": 60.0,
+    "isLong": true,
+    "governingAxis": "minor"
+  },
+  "tolerances": {
+    "addMomentX_pct": 0.001,
+    "addMomentY_pct": 0.001
+  },
+  "notes": "le/D=12.0 exactly \u2192 isLong=True (boundary inclusive). Major: 36.0 kN\u00b7m. Minor: 60.0 kN\u00b7m. Both exact per formula."
+}

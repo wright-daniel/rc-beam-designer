@@ -1,0 +1,42 @@
+{
+  "id": "RC-SL-001",
+  "referenceVersion": "1.1.0",
+  "engineVersion": "1.1.0",
+  "is456Edition": "2000",
+  "lastVerified": "2026-07-01",
+  "title": "One-way slab \u2014 flexure and shear",
+  "clause": "IS 456:2000 Cl. 24, 22.2, 26.5.2",
+  "source": "Engine output; DL=6.0 kN/m\u00b2 via floorFinish=2.25+selfWeight 3.75",
+  "inputs": {
+    "lx_m": 3.5,
+    "ly_m": 8.0,
+    "slabDepth_mm": 150,
+    "cover_mm": 20,
+    "mainBarDia_mm": 10,
+    "distBarDia_mm": 8,
+    "fck_MPa": 25,
+    "fy_MPa": 415,
+    "liveLoad_kNm2": 3.0,
+    "floorFinish_kNm2": 2.25,
+    "supportType": "simply_supported",
+    "supportWidth_mm": 230
+  },
+  "intermediates": {
+    "effectiveDepth_mm": 125.0,
+    "effectiveSpan_m": 3.625,
+    "selfWeight_kNm2": 3.75,
+    "factoredLoad_kNm2": 13.5,
+    "Mu_kNm_per_m": 22.1748,
+    "Vu_kN_per_m": 24.4688
+  },
+  "expected_outputs": {
+    "astRequired_mm2_per_m": 528.7079,
+    "mainSpacingAdopted_mm": 125,
+    "astProvided_mm2_per_m": 628.3185,
+    "distAstProvided_mm2_per_m": 182.7836
+  },
+  "tolerances": {
+    "astRequired_pct": 0.1
+  },
+  "notes": "Ast from exact closed-form quadratic. SP-16 chart gives ~5.4% higher (chart-reading imprecision). Engine value is the more precise."
+}

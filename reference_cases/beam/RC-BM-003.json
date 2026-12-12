@@ -1,0 +1,27 @@
+{
+  "id": "RC-BM-003",
+  "referenceVersion": "1.1.0",
+  "engineVersion": "1.1.0",
+  "is456Edition": "2000",
+  "lastVerified": "2026-07-01",
+  "title": "Development length \u2014 20mm deformed bar, M25/Fe415",
+  "clause": "IS 456:2000 Cl. 26.2.1: Ld = \u03c6\u00b7\u03c3s/(4\u00b7\u03c4bd)",
+  "source": "Engine output; verified against manual VV-BD-001 (<0.01% diff)",
+  "inputs": {
+    "fck_MPa": 25,
+    "fy_MPa": 415,
+    "barDia_mm": 20
+  },
+  "intermediates": {
+    "sigma_s_MPa": 361.05,
+    "tau_bd_Nmm2": 1.92,
+    "Ld_formula_mm": 940.2344
+  },
+  "expected_outputs": {
+    "Ld_mm": 805.9152
+  },
+  "tolerances": {
+    "Ld_pct": 0.01
+  },
+  "notes": "tau_bd=1.2 N/mm\u00b2 (IS 456 Table 26, M25) \u00d7 1.6 (deformed bars). Manual confirmed 805.9 mm."
+}

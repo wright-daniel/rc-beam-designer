@@ -1,0 +1,46 @@
+{
+  "id": "RC-FT-001",
+  "referenceVersion": "1.1.0",
+  "engineVersion": "1.1.0",
+  "is456Edition": "2000",
+  "lastVerified": "2026-07-01",
+  "title": "Isolated square footing \u2014 IS 456-compliant two-load design",
+  "clause": "IS 456:2000 Cl.34.1 (sizing: service), Cl.34.2.3 (flexure: ult), Cl.34.2.4 (shear: ult)",
+  "source": "Engine output; footing load-separation fix applied in this release",
+  "inputs": {
+    "serviceLoad_kN": 1000,
+    "ultimateLoad_kN": 1500,
+    "selfWeightPct": 10,
+    "serviceIncludes": false,
+    "sbc_Nmm2": 0.15,
+    "fck_MPa": 25,
+    "fy_MPa": 415,
+    "cover_mm": 75,
+    "barDia_mm": 16,
+    "columnB_mm": 400,
+    "columnD_mm": 400
+  },
+  "intermediates": {
+    "serviceLoadTotal_kN": 1100.0,
+    "requiredAreaM2": 7.3333,
+    "selectedLength_mm": 2800,
+    "bearingPressureService_Nmm2": 0.140306,
+    "bearingPressureUlt_Nmm2": 0.191327,
+    "overhang_mm": 1200.0,
+    "momentMu_kNm": 385.7143,
+    "effectiveDepth_mm": 467.0
+  },
+  "expected_outputs": {
+    "length_mm": 2800,
+    "width_mm": 2800,
+    "depth_mm": 550,
+    "astRequired_mm2": 2359.4228,
+    "verdict": "SAFE",
+    "bearingPressure_status": "SAFE"
+  },
+  "tolerances": {
+    "length_mm_exact": true,
+    "astRequired_pct": 0.1
+  },
+  "notes": "Old single-pu API sized from Pu=1500 \u2192 3200mm (31% oversized). Corrected: service=1100kN \u2192 2800mm. Bearing check uses service pressure vs SBC; structural checks use ultimate."
+}
