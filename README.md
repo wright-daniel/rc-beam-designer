@@ -1,5 +1,12 @@
 # RC Design Suite — Python Desktop Edition
 
+> **Preliminary design tool.** Results follow simplified IS 456:2000
+> procedures and must be checked and signed off by a qualified structural
+> engineer before construction. See §7.
+
+Licensed under the **GNU Affero General Public License v3.0** (see
+`LICENSE`). Commercial licences are available from the copyright holder.
+
 A standalone Python/Tkinter desktop port of the reinforced-concrete design
 calculators from the **RC Design Suite** web app (originally a TypeScript/
 React + Node.js project). This package gives you a single-window GUI with

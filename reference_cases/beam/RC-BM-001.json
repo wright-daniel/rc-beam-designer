@@ -1,9 +1,9 @@
 {
   "id": "RC-BM-001",
-  "referenceVersion": "1.1.0",
-  "engineVersion": "1.1.0",
+  "referenceVersion": "1.2.0",
+  "engineVersion": "1.2.0-dev",
   "is456Edition": "2000",
-  "lastVerified": "2026-07-01",
+  "lastVerified": "2026-12-12",
   "title": "Singly-reinforced rectangular beam \u2014 flexure design",
   "clause": "IS 456:2000 Annex G Cl. G-1.1",
   "source": "Closed-form quadratic; round-trip verified",
@@ -14,24 +14,25 @@
     "mainBarDia_mm": 20,
     "fck_MPa": 25,
     "fy_MPa": 415,
-    "Mu_kNm": 90
+    "Mu_kNm": 90,
+    "stirrupDia_mm": 8
   },
   "intermediates": {
-    "d_mm": 450.0,
-    "xu_max_mm": 216.0,
+    "d_mm": 442.0,
+    "xu_max_mm": 212.16,
     "xu_max_d_ratio": 0.48,
-    "Mu_lim_kNm": 174.61,
+    "Mu_lim_kNm": 168.457,
     "isDoubly": false,
-    "xu_at_Ast_req_mm": 97.713,
-    "lever_arm_z_mm": 408.961,
-    "Mu_roundtrip_kNm": 89.9117
+    "xu_at_Ast_req_mm": 99.883,
+    "lever_arm_z_mm": 400.049,
+    "Mu_roundtrip_kNm": 89.9057
   },
   "expected_outputs": {
     "isDoubly": false,
-    "ast1_mm2": 608.9298
+    "ast1_mm2": 622.4527
   },
   "tolerances": {
     "astRequired_pct": 0.01
   },
-  "notes": "xu_max uses 0.48 (IS 456 Fe415 rounded value). Mu roundtrip must reproduce 90 kN\u00b7m within 0.5%."
+  "notes": "xu_max uses 0.48 (IS 456 Fe415 rounded value). Mu roundtrip must reproduce 90 kN\u00b7m within 0.5%. v1.2.0: d = D - cover - stirrup - bar/2 (nominal cover is to the stirrup, IS 456 Cl. 26.4.1); was 450 mm without the 8 mm stirrup."
 }

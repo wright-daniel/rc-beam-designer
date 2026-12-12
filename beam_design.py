@@ -38,7 +38,12 @@ def design_beam(input_dict):
     mu = input_dict["mu"]
 
     # Step 1: Effective Depth
-    d = D - cover - main_bar_dia / 2
+    # IS 456 Cl. 26.4.1: nominal cover is measured to the outermost steel,
+    # which in a beam is the stirrup. The main bar centroid therefore sits at
+    # cover + stirrup dia + bar dia/2 from the face. (Previously the stirrup
+    # was left out, overstating d by the stirrup diameter -- unsafe side.)
+    stirrup_dia = input_dict.get("stirrupDia") or 8
+    d = D - cover - stirrup_dia - main_bar_dia / 2
 
     # Step 2: xu_max and Mu_lim
     xu_max_ratio = get_xu_max_ratio(fy)
@@ -60,6 +65,13 @@ def design_beam(input_dict):
     # "provided >= required" checks for both tension and (if applicable)
     # compression steel.
     result = _design_detailing(input_dict, result)
+
+    # Step 4b: Re-verify flexure with the bars actually provided, at the
+    # effective depth they actually sit at (single or multi-layer). This
+    # replaces the old "always SAFE" neutral-axis placeholder and the
+    # multi-layer "review manually" flag with real checks: actual xu vs
+    # xu,max (Cl. 38.1) and moment of resistance Mu,R >= Mu.
+    result = _verify_provided_section(input_dict, result)
 
     # Step 5: Shear Design (Priority 1 gap identified in the beam-design
     # audit: flexural design alone is incomplete per IS 456 -- every beam
@@ -229,7 +241,7 @@ _DEV_LENGTH_CHECK_KEYS = {"developmentLengthTension", "developmentLengthCompress
 
 
 _FLEXURAL_CHECK_KEYS = {
-    "neutralAxis", "minimumSteel", "maximumSteel", "compressionSteel",
+    "neutralAxis", "momentCapacity", "minimumSteel", "maximumSteel", "compressionSteel",
     "providedTensionSteel", "providedCompressionSteel",
 }
 _DETAILING_CHECK_KEYS = {"effectiveDepthTension", "effectiveDepthCompression"}
@@ -332,13 +344,23 @@ def _run_beam_checks(input_dict, result):
     fy = input_dict["fy"]
     checks = {}
 
-    # 1. Neutral Axis Check
+    # 1. Neutral Axis Check (design stage, from the REQUIRED steel).
+    # Singly reinforced: xu from force equilibrium 0.36 fck b xu = 0.87 fy Ast.
+    # Doubly reinforced: the section is designed at the balanced depth, so
+    # xu = xu_max by construction. Once bars are selected this check is
+    # replaced by the provided-steel version in _verify_provided_section().
+    fck = input_dict["fck"]
+    if result["isDoubly"]:
+        xu = result["xuMax"]
+    else:
+        xu = (0.87 * fy * result["astTotal"]) / (0.36 * fck * b)
+    result["xu"] = xu
     checks["neutralAxis"] = {
-        "name": "Neutral Axis (xu <= xu_max)",
+        "name": "Neutral Axis (xu \u2264 xu,max -- Cl. 38.1)",
         "shortName": "Neutral Axis",
         "required": result["xuMax"],
-        "provided": result["xuMax"],
-        "status": "SAFE",
+        "provided": xu,
+        "status": "SAFE" if xu <= result["xuMax"] * (1 + 1e-9) else "UNSAFE",
     }
 
     # 2. Minimum Steel Check (IS 456:2000 Cl. 26.5.1.1(b))
@@ -427,6 +449,12 @@ def _design_shear(input_dict, result, vu):
     legs = input_dict.get("stirrupLegs") or 2
     asv = legs * (math.pi / 4) * stirrup_dia**2
 
+    # IS 456 Cl. 40.4 (and Cl. 26.5.1.6): the characteristic strength of
+    # stirrup steel used in design shall not exceed 415 N/mm^2. Stirrups may
+    # be a different grade from the main bars (optional "stirrupFy" input,
+    # defaulting to the main-bar grade), but the design value is capped.
+    fyv = min(input_dict.get("stirrupFy") or fy, 415)
+
     max_spacing_clause = min(0.75 * d, 300)  # IS 456 Cl. 26.5.1.5
 
     shear = {
@@ -438,6 +466,7 @@ def _design_shear(input_dict, result, vu):
         "stirrupDia": stirrup_dia,
         "legs": legs,
         "asv": asv,
+        "fyv": fyv,
         "maxSpacingClause": max_spacing_clause,
     }
 
@@ -464,14 +493,14 @@ def _design_shear(input_dict, result, vu):
 
     # Minimum shear reinforcement spacing, required everywhere regardless of
     # whether tau_v > tau_c (IS 456 Cl. 26.5.1.6): Asv / (b * Sv) >= 0.4/(0.87 fy)
-    sv_min = (asv * 0.87 * fy) / (0.4 * b)
+    sv_min = (asv * 0.87 * fyv) / (0.4 * b)
 
     if tau_v <= tau_c:
         sv_required = sv_min
         shear["designBasis"] = "Minimum shear reinforcement governs (\u03c4v \u2264 \u03c4c)"
     else:
         vus = (tau_v - tau_c) * b * d  # N, balance of shear concrete can't carry
-        sv_calc = (0.87 * fy * asv * d) / vus
+        sv_calc = (0.87 * fyv * asv * d) / vus
         sv_required = min(sv_calc, sv_min)
         shear["vus"] = vus / 1000  # kN, reported for transparency
         shear["designBasis"] = "Designed shear reinforcement governs (\u03c4v > \u03c4c)"
@@ -794,6 +823,8 @@ def _design_detailing(input_dict, result):
     checks = result["checks"]
 
     tension_selection = select_beam_bars_with_layers(result["astTotal"], b, D, cover, stirrup_dia)
+    if not result["isDoubly"]:
+        tension_selection = _prefer_under_reinforced(input_dict, tension_selection, stirrup_dia)
     result["tensionBars"] = tension_selection
     _add_provided_steel_check(checks, "providedTensionSteel", "Provided Tension Steel", "Tension Steel",
                                result["astTotal"], tension_selection)
@@ -820,6 +851,155 @@ def _design_detailing(input_dict, result):
     # but is surfaced clearly so the engineer revisits section width/bar size.
     result["verdict"], result["verdictReason"] = _compute_verdict(checks)
 
+    return result
+
+
+def _prefer_under_reinforced(input_dict, selection, stirrup_dia):
+    """The bar optimizer ranks single-layer options by fewest bars, which can
+    pick a few large bars whose area overshoots the balanced (limiting)
+    steel and makes a singly reinforced section over-reinforced
+    (xu > xu,max, Cl. 38.1). Where that happens, take the first of its own
+    alternatives that keeps the section under-reinforced. If none does, the
+    original choice is kept and the neutral-axis check reports it.
+    """
+    if not selection.get("fits") or selection.get("layerCount") != 1:
+        return selection
+    b = input_dict["b"]
+    D = input_dict["D"]
+    cover = input_dict["cover"]
+    fck = input_dict["fck"]
+    fy = input_dict["fy"]
+
+    def ast_limit(dia):
+        d = D - cover - stirrup_dia - dia / 2
+        return 0.36 * fck * b * get_xu_max_ratio(fy) * d / (0.87 * fy)
+
+    if selection["totalArea"] <= ast_limit(selection["diameter"]):
+        return selection
+    for alt in selection.get("alternatives") or []:
+        if selection["astRequired"] <= alt["totalArea"] <= ast_limit(alt["diameter"]):
+            chosen = dict(selection)
+            chosen.update(
+                layers=[{"count": alt["count"], "diameter": alt["diameter"], "totalArea": alt["totalArea"]}],
+                totalArea=alt["totalArea"],
+                notation=alt["notation"],
+                diameter=alt["diameter"],
+                alternatives=[a for a in selection["alternatives"] if a is not alt],
+                selectionNote=(
+                    f"{alt['notation']} chosen over {selection['notation']}: the fewer, larger "
+                    "bars would make the section over-reinforced (xu > xu,max)."
+                ),
+            )
+            return chosen
+    return selection
+
+
+def _verify_provided_section(input_dict, result):
+    """Re-check flexure against the bars actually selected by the detailing
+    step, at the effective depth those bars actually sit at.
+
+    - Tension steel: Ast,prov at d,prov (multi-layer centroid when stacked,
+      otherwise D - cover - stirrup - bar/2 for the bar actually chosen).
+    - Compression steel (doubly reinforced): Asc,prov at d',prov.
+    - Neutral axis from force equilibrium (IS 456 Cl. 38.1):
+          0.36 fck b xu = 0.87 fy Ast,prov - (fsc - fcc) Asc,prov
+      and xu must not exceed xu,max (under-reinforced requirement).
+    - Moment of resistance:
+          Mu,R = 0.36 fck b xu (d - 0.42 xu) + (fsc - fcc) Asc (d - d')
+      with xu capped at xu,max (steel beyond the balanced amount adds no
+      usable capacity), and Mu,R must be >= Mu.
+
+    If the tension bars could not be arranged, nothing is re-verified here
+    (the provided-steel check already reports DETAILING REQUIRED).
+    """
+    tension = result.get("tensionBars")
+    if not (tension and tension.get("fits")):
+        return result
+
+    b = input_dict["b"]
+    D = input_dict["D"]
+    cover = input_dict["cover"]
+    fck = input_dict["fck"]
+    fy = input_dict["fy"]
+    mu = input_dict["mu"]
+    stirrup_dia = input_dict.get("stirrupDia") or 8
+    checks = result["checks"]
+
+    d_prov = tension.get("effectiveDepthProvided") or (
+        D - cover - stirrup_dia - tension["diameter"] / 2
+    )
+    ast_prov = tension["totalArea"]
+
+    asc_prov = 0.0
+    d_prime = 0.0
+    fsc = fcc = 0.0
+    if result["isDoubly"]:
+        comp = result.get("compressionBars")
+        if comp and comp.get("fits"):
+            asc_prov = comp["totalArea"]
+            if comp.get("effectiveDepthProvided"):
+                d_prime = D - comp["effectiveDepthProvided"]
+            else:
+                d_prime = cover + stirrup_dia + comp["diameter"] / 2
+            xu_max_tmp = get_xu_max_ratio(fy) * d_prov
+            esc = 0.0035 * (xu_max_tmp - d_prime) / xu_max_tmp
+            fcc = _calculate_fcc(fck, esc)
+            fsc = get_compression_steel_stress(fy, d_prime / d_prov)
+
+    xu_max = get_xu_max_ratio(fy) * d_prov
+    xu = (0.87 * fy * ast_prov - (fsc - fcc) * asc_prov) / (0.36 * fck * b)
+    xu = max(xu, 0.0)
+    xu_eff = min(xu, xu_max)
+    mu_r = (
+        0.36 * fck * b * xu_eff * (d_prov - 0.42 * xu_eff)
+        + (fsc - fcc) * asc_prov * (d_prov - d_prime)
+    ) / 10**6
+
+    result["providedSection"] = {
+        "dProvided": d_prov,
+        "astProvided": ast_prov,
+        "ascProvided": asc_prov,
+        "dPrimeProvided": d_prime if asc_prov else None,
+        "xu": xu,
+        "xuMax": xu_max,
+        "muR": mu_r,
+    }
+
+    checks["neutralAxis"] = {
+        "name": "Neutral Axis, provided steel (xu \u2264 xu,max -- Cl. 38.1)",
+        "shortName": "Neutral Axis",
+        "required": xu_max,
+        "provided": xu,
+        "status": "SAFE" if xu <= xu_max * (1 + 1e-9) else "UNSAFE",
+    }
+    if xu > xu_max:
+        checks["neutralAxis"]["note"] = (
+            "Provided steel makes the section over-reinforced (xu > xu,max). Reduce "
+            "tension steel, add compression steel, or increase the section."
+        )
+
+    checks["momentCapacity"] = {
+        "name": "Moment of Resistance, provided steel (Mu \u2264 Mu,R)",
+        "shortName": "Moment Capacity",
+        "required": mu,
+        "provided": mu_r,
+        "status": "SAFE" if mu <= mu_r * (1 + 1e-9) else "UNSAFE",
+        "note": f"Checked at actual effective depth d = {d_prov:.0f} mm.",
+    }
+
+    # Multi-layer effective-depth reviews are now resolved by the capacity
+    # check above rather than left for manual review.
+    for key in ("effectiveDepthTension", "effectiveDepthCompression"):
+        if key in checks:
+            checks[key]["status"] = checks["momentCapacity"]["status"]
+            checks[key]["note"] = (
+                checks[key]["note"].split(" The flexural design above")[0]
+                + " Flexural capacity has been re-verified at the actual depth "
+                "(see Moment of Resistance check)."
+            )
+
+    result["checks"] = checks
+    result["verdict"], result["verdictReason"] = _compute_verdict(checks)
     return result
 
 
