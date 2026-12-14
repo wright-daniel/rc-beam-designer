@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  test:
+  engine-and-api:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,10 +16,26 @@ jobs:
       - name: Install
         run: |
           sudo apt-get update && sudo apt-get install -y python3-tk xvfb
-          pip install pytest
-      - name: Unit tests
+          pip install -r requirements-dev.txt
+      - name: Unit and API tests
         run: xvfb-run -a python -m pytest -q
       - name: Gold-standard reference cases
         run: python verify_reference_cases.py
       - name: Stress, schema and optimizer suites
         run: python stress_test.py
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

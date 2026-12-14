@@ -18,6 +18,14 @@ locally.
 
 ---
 
+## 0. Web app (new)
+
+A browser version of the beam designer lives in `api/` (FastAPI) and
+`web/` (React). See `web/README.md` to run it. The desktop app below still
+works unchanged.
+
+---
+
 ## 1. Running it directly (no build needed)
 
 If you have Python 3.9+ installed on Windows:

@@ -1,0 +1,302 @@
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { ApiError, designBeam } from './api'
+import type { BeamInput, BeamResponse, Check, Status } from './api'
+import './App.css'
+
+const BARS = [8, 10, 12, 16, 20, 25, 32]
+const CONCRETE = [15, 20, 25, 30, 35, 40, 45, 50]
+const STEEL = [250, 415, 500, 550]
+
+type Form = Record<string, string>
+
+const DEFAULTS: Form = {
+  b: '230', D: '450', cover: '25', mainBarDia: '16', fck: '25', fy: '500', mu: '95',
+  vu: '80', stirrupDia: '8', stirrupLegs: '2', stirrupFy: '',
+  span: '5', supportType: 'simply_supported', supportWidth: '230', dPrime: '',
+}
+
+const STATUS_LABEL: Record<Status, string> = {
+  SAFE: 'Safe',
+  UNSAFE: 'Unsafe',
+  'DETAILING REQUIRED': 'Detailing required',
+  'NOT EVALUATED': 'Not evaluated',
+}
+
+function statusClass(s: Status) {
+  return s === 'SAFE' ? 'ok' : s === 'UNSAFE' ? 'bad' : s === 'DETAILING REQUIRED' ? 'warn' : 'muted'
+}
+
+function fmt(n: number | null | undefined, digits = 1) {
+  if (n === null || n === undefined || Number.isNaN(n)) return '—'
+  return n.toLocaleString('en-IN', { maximumFractionDigits: digits, minimumFractionDigits: 0 })
+}
+
+function toInput(f: Form): BeamInput {
+  const num = (k: string) => (f[k] === '' ? undefined : Number(f[k]))
+  const input: BeamInput = {
+    b: Number(f.b), D: Number(f.D), cover: Number(f.cover), mainBarDia: Number(f.mainBarDia),
+    fck: Number(f.fck), fy: Number(f.fy), mu: Number(f.mu),
+    vu: num('vu'), stirrupDia: num('stirrupDia'), stirrupLegs: num('stirrupLegs'), stirrupFy: num('stirrupFy'),
+    span: num('span'), supportWidth: num('supportWidth'), dPrime: num('dPrime'),
+  }
+  if (input.span !== undefined) input.supportType = f.supportType as BeamInput['supportType']
+  return input
+}
+
+function NumberField(props: {
+  name: string; label: string; unit: string; form: Form; set: (k: string, v: string) => void
+  error?: string; optional?: boolean; hint?: string
+}) {
+  const { name, label, unit, form, set, error, optional, hint } = props
+  return (
+    <label className={`field ${error ? 'has-error' : ''}`}>
+      <span className="field-label">
+        {label} {optional && <em>optional</em>}
+      </span>
+      <span className="field-input">
+        <input
+          type="number" inputMode="decimal" step="any" name={name} value={form[name]}
+          onChange={(e) => set(name, e.target.value)} required={!optional}
+        />
+        <span className="unit">{unit}</span>
+      </span>
+      {hint && !error && <span className="hint">{hint}</span>}
+      {error && <span className="error-text">{error}</span>}
+    </label>
+  )
+}
+
+function SelectField(props: {
+  name: string; label: string; options: (number | string)[]; form: Form; set: (k: string, v: string) => void
+  render?: (o: number | string) => string; unit?: string; allowBlank?: string; error?: string
+}) {
+  const { name, label, options, form, set, render, unit, allowBlank, error } = props
+  return (
+    <label className={`field ${error ? 'has-error' : ''}`}>
+      <span className="field-label">{label}</span>
+      <span className="field-input">
+        <select name={name} value={form[name]} onChange={(e) => set(name, e.target.value)}>
+          {allowBlank !== undefined && <option value="">{allowBlank}</option>}
+          {options.map((o) => (
+            <option key={o} value={String(o)}>{render ? render(o) : String(o)}</option>
+          ))}
+        </select>
+        {unit && <span className="unit">{unit}</span>}
+      </span>
+      {error && <span className="error-text">{error}</span>}
+    </label>
+  )
+}
+
+function Badge({ status }: { status: Status }) {
+  return <span className={`badge ${statusClass(status)}`}>{STATUS_LABEL[status] ?? status}</span>
+}
+
+function ChecksTable({ checks }: { checks: Record<string, Check> }) {
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Check</th><th className="num">Required</th><th className="num">Provided</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          {Object.entries(checks).map(([key, c]) => (
+            <tr key={key}>
+              <td>
+                <div>{c.name}</div>
+                {(c.note || c.message || c.recommendation) && (
+                  <div className="row-note">{c.recommendation ?? c.message ?? c.note}</div>
+                )}
+              </td>
+              <td className="num">{fmt(c.required, 2)} <span className="unit">{c.unit}</span></td>
+              <td className="num">{fmt(c.provided, 2)} <span className="unit">{c.unit}</span></td>
+              <td><Badge status={c.status} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function Results({ data }: { data: BeamResponse }) {
+  const r = data.result
+  const ps = r.providedSection
+  const utilisation = ps && ps.muR ? (data.input.mu / ps.muR) * 100 : null
+  return (
+    <div className="results">
+      <section className={`verdict ${statusClass(r.verdict)}`}>
+        <div className="verdict-title">{STATUS_LABEL[r.verdict]}</div>
+        <div>{r.verdictReason}</div>
+        <div className="chips">
+          {r.verdictBreakdown.map((v) => (
+            <span key={v.label} className={`chip ${statusClass(v.status)}`}>{v.label}</span>
+          ))}
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>Design summary</h2>
+        <dl className="summary">
+          <div><dt>Section</dt><dd>{data.input.b} × {data.input.D} mm, {r.isDoubly ? 'doubly' : 'singly'} reinforced</dd></div>
+          <div><dt>Bottom bars</dt><dd>{r.tensionBars?.notation ?? 'No arrangement found'}</dd></div>
+          <div><dt>Top bars</dt><dd>{r.isDoubly ? (r.compressionBars?.notation ?? 'No arrangement found') : 'Nominal hanger bars'}</dd></div>
+          <div><dt>Stirrups</dt><dd>{r.shear?.notation ?? 'Not designed (no Vu given)'}</dd></div>
+          <div><dt>Ast required / provided</dt><dd>{fmt(r.astTotal, 0)} / {fmt(r.tensionBars?.totalArea, 0)} mm²</dd></div>
+          <div><dt>Effective depth</dt><dd>{fmt(ps?.dProvided ?? r.d, 0)} mm</dd></div>
+          <div><dt>Moment Mu / Mu,R</dt><dd>{fmt(data.input.mu)} / {fmt(ps?.muR)} kN·m{utilisation !== null && ` (${fmt(utilisation, 0)}% used)`}</dd></div>
+          <div><dt>Neutral axis xu / xu,max</dt><dd>{fmt(ps?.xu ?? r.xu, 0)} / {fmt(ps?.xuMax ?? r.xuMax, 0)} mm</dd></div>
+        </dl>
+        {r.tensionBars?.selectionNote && <p className="row-note">{r.tensionBars.selectionNote}</p>}
+      </section>
+
+      {data.svg && (
+        <section className="card">
+          <h2>Cross-section</h2>
+          <img
+            className="section-svg" alt="Beam cross-section showing bars and stirrups"
+            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.svg)}`}
+          />
+        </section>
+      )}
+
+      <section className="card">
+        <h2>IS 456 checks</h2>
+        <ChecksTable checks={r.checks} />
+      </section>
+
+      {data.recommendations.length > 0 && (
+        <section className="card">
+          <h2>What to change</h2>
+          {data.recommendations.map((rec, i) => (
+            <div key={i} className="rec">
+              <div className="rec-title"><Badge status={rec.status} /> {rec.title}</div>
+              {rec.detail && <p>{rec.detail}</p>}
+              {rec.actions && (
+                <ul>{rec.actions.map(([text, prio], j) => <li key={j}>{text} <span className="prio">{prio}</span></li>)}</ul>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {data.notes.length > 0 && (
+        <section className="card">
+          <h2>Engineering notes</h2>
+          <ul className="notes">
+            {data.notes.map((n, i) => <li key={i}><strong>{n.category}:</strong> {n.text}</li>)}
+          </ul>
+        </section>
+      )}
+    </div>
+  )
+}
+
+export default function App() {
+  const [form, setForm] = useState<Form>(DEFAULTS)
+  const [data, setData] = useState<BeamResponse | null>(null)
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [general, setGeneral] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }))
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setErrors({})
+    setGeneral(null)
+    try {
+      setData(await designBeam(toInput(form)))
+    } catch (err) {
+      setData(null)
+      if (err instanceof ApiError) {
+        const byField: Record<string, string> = {}
+        const other: string[] = []
+        for (const f of err.fields) {
+          if (f.field && f.field in DEFAULTS) byField[f.field] = f.message
+          else other.push(f.message)
+        }
+        setErrors(byField)
+        setGeneral(other.length ? other.join(' ') : null)
+      } else {
+        setGeneral('Could not reach the design server. Is the API running?')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const fieldProps = { form, set }
+  return (
+    <div className="app">
+      <header>
+        <div>
+          <h1>RC Design Suite</h1>
+          <p className="subtitle">Rectangular beam design · IS 456:2000</p>
+        </div>
+      </header>
+
+      <main>
+        <form className="card form" onSubmit={onSubmit}>
+          <fieldset>
+            <legend>Section</legend>
+            <NumberField name="b" label="Width b" unit="mm" error={errors.b} {...fieldProps} />
+            <NumberField name="D" label="Overall depth D" unit="mm" error={errors.D} {...fieldProps} />
+            <NumberField name="cover" label="Nominal cover" unit="mm" hint="To the stirrup" error={errors.cover} {...fieldProps} />
+            <SelectField name="mainBarDia" label="Main bar (assumed)" options={BARS} unit="mm" error={errors.mainBarDia} {...fieldProps} />
+          </fieldset>
+
+          <fieldset>
+            <legend>Materials</legend>
+            <SelectField name="fck" label="Concrete" options={CONCRETE} render={(o) => `M${o}`} error={errors.fck} {...fieldProps} />
+            <SelectField name="fy" label="Main steel" options={STEEL} render={(o) => `Fe${o}`} error={errors.fy} {...fieldProps} />
+          </fieldset>
+
+          <fieldset>
+            <legend>Design forces (factored)</legend>
+            <NumberField name="mu" label="Moment Mu" unit="kN·m" error={errors.mu} {...fieldProps} />
+            <NumberField name="vu" label="Shear Vu" unit="kN" optional hint="Leave blank to skip shear" error={errors.vu} {...fieldProps} />
+          </fieldset>
+
+          <fieldset>
+            <legend>Stirrups</legend>
+            <SelectField name="stirrupDia" label="Diameter" options={BARS.filter((b) => b <= 12)} unit="mm" error={errors.stirrupDia} {...fieldProps} />
+            <SelectField name="stirrupLegs" label="Legs" options={[2, 4, 6]} error={errors.stirrupLegs} {...fieldProps} />
+            <SelectField name="stirrupFy" label="Stirrup steel" options={STEEL} allowBlank="Same as main" render={(o) => `Fe${o}`} {...fieldProps} />
+          </fieldset>
+
+          <fieldset>
+            <legend>Span and supports</legend>
+            <NumberField name="span" label="Effective span" unit="m" optional hint="Leave blank to skip deflection" error={errors.span} {...fieldProps} />
+            <SelectField
+              name="supportType" label="Support" options={['simply_supported', 'continuous', 'cantilever']}
+              render={(o) => ({ simply_supported: 'Simply supported', continuous: 'Continuous', cantilever: 'Cantilever' })[o as string] ?? String(o)}
+              error={errors.supportType} {...fieldProps}
+            />
+            <NumberField name="supportWidth" label="Support width" unit="mm" optional hint="For anchorage check" error={errors.supportWidth} {...fieldProps} />
+            <NumberField name="dPrime" label="Top steel cover d′" unit="mm" optional hint="Doubly reinforced only" error={errors.dPrime} {...fieldProps} />
+          </fieldset>
+
+          {general && <div className="form-error">{general}</div>}
+          <button type="submit" disabled={busy}>{busy ? 'Designing…' : 'Design beam'}</button>
+        </form>
+
+        <div className="output">
+          {data ? <Results data={data} /> : (
+            <div className="card empty">
+              <h2>Enter the beam and press Design</h2>
+              <p>You'll get the bars, stirrups, every IS 456 check with its clause, a cross-section drawing and what to change if it fails.</p>
+            </div>
+          )}
+        </div>
+      </main>
+
+      <footer>
+        Preliminary design aid. Results must be checked and signed by a qualified structural engineer.
+        Open source under AGPL-3.0.
+      </footer>
+    </div>
+  )
+}

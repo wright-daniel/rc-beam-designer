@@ -407,11 +407,12 @@ _CHECK_METADATA: dict[str, dict] = {
     "neutralAxis":            {"unit": "mm",    "comparator": "≤"},
     "momentCapacity":         {"unit": "kN·m",  "comparator": "≥"},
     "providedTensionSteel":   {"unit": "mm²",   "comparator": "≥"},
+    "providedCompressionSteel": {"unit": "mm²", "comparator": "≥"},
     "shearSectionAdequacy":   {"unit": "N/mm²", "comparator": "≤"},
     "shearReinforcementSpacing": {"unit": "mm", "comparator": "≤"},
     "shearMaxSpacing":        {"unit": "mm",    "comparator": "≤"},
     "developmentLengthTension": {"unit": "mm",  "comparator": "≥"},
-    "deflection":             {"unit": "mm",    "comparator": "≤"},
+    "deflection":             {"unit": "L/d",   "comparator": "≤"},
     # ── Slab ──────────────────────────────────────────────────────────────
     "depthAdequacy":          {"unit": "mm",    "comparator": "≥"},
     "cover":                  {"unit": "mm",    "comparator": "≥"},
