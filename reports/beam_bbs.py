@@ -28,6 +28,7 @@ import math
 from typing import Any
 
 HANGER_DIA = 12
+SUPPORT_BAR_EXTENSION = 0.3  # x clear span, each side of a continuous support
 
 
 def unit_weight(dia: float) -> float:
@@ -68,19 +69,37 @@ def build_beam_bbs(inputs: dict[str, Any], result: dict[str, Any], member: str =
         })
         mark += 1
 
+    cantilever = inputs.get("supportType") == "cantilever"
+    main_face, other_face = ("Top", "Bottom") if cantilever else ("Bottom", "Top")
     for i, (n, dia) in enumerate(_bars_from_selection(result.get("tensionBars"))):
-        long_bar("Bottom main bars" + (f", layer {i + 1}" if i else ""), n, dia, "Tension reinforcement")
+        long_bar(f"{main_face} main bars" + (f", layer {i + 1}" if i else ""), n, dia, "Tension reinforcement")
 
     comp = _bars_from_selection(result.get("compressionBars"))
     seismic_top = _bars_from_selection(result.get("topBars")) if not comp else []
     if comp:
         for i, (n, dia) in enumerate(comp):
-            long_bar("Top main bars" + (f", layer {i + 1}" if i else ""), n, dia, "Compression reinforcement")
+            long_bar(f"{other_face} main bars" + (f", layer {i + 1}" if i else ""), n, dia, "Compression reinforcement")
     elif seismic_top:
         for i, (n, dia) in enumerate(seismic_top):
-            long_bar("Top bars" + (f", layer {i + 1}" if i else ""), n, dia, "IS 13920 minimum top steel")
+            long_bar(f"{other_face} bars" + (f", layer {i + 1}" if i else ""), n, dia, "IS 13920 minimum steel")
     else:
-        long_bar("Top hanger bars", 2, HANGER_DIA, "Nominal, holds stirrups")
+        long_bar(f"{other_face} hanger bars", 2, HANGER_DIA, "Nominal, holds stirrups")
+
+    # Continuous beam designed from loads: extra top bars over the supports.
+    sup = result.get("supportSection")
+    n_sup = 0
+    if sup and not cantilever:
+        n_sup = 2 if (result.get("loads") or {}).get("spanPosition") == "interior" else 1
+        ext = SUPPORT_BAR_EXTENSION * clear
+        for i, (n, dia) in enumerate(_bars_from_selection(sup.get("topBars"))):
+            piece = ws + 2 * ext
+            rows.append({
+                "mark": f"{member}-{mark}", "description": "Top bars at support" + (f", layer {i + 1}" if i else ""),
+                "shape": "Straight", "shapeDims": f"{ext:.0f} + {ws:.0f} + {ext:.0f}",
+                "dia": dia, "count": n * n_sup, "cuttingLength": piece,
+                "note": f"Hogging steel, {n} per support x {n_sup}",
+            })
+            mark += 1
 
     shear = result.get("shear") or {}
     st_dia = int(inputs.get("stirrupDia") or shear.get("stirrupDia") or 8)
@@ -141,6 +160,11 @@ def build_beam_bbs(inputs: dict[str, Any], result: dict[str, Any], member: str =
             *([] if (comp or seismic_top) else
               [f"No compression steel designed: 2 x {HANGER_DIA} mm hanger bars scheduled at top."]),
             *([f"Hoops per IS 13920: {ductile['notation']}."] if ductile else []),
+            *([f"Top bars at supports: one straight piece per continuous support, extending "
+               f"{SUPPORT_BAR_EXTENSION:g} x clear span from each face into the adjoining spans; schedule each "
+               f"support once when combining spans. They are in addition to the continuous top bars."]
+              if n_sup else []),
+            *(["Cantilever: main tension bars at the top, anchored into the support."] if cantilever else []),
         ],
     }
 

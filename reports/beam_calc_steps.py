@@ -52,6 +52,11 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
     sections: list[dict[str, Any]] = []
     geo = result.get("flange")
 
+    # Loads and design forces (when the beam was designed from its loads) --
+    lo = result.get("loads")
+    if lo:
+        sections.append({"title": "Loads and design forces", "steps": _load_steps(lo, inputs)})
+
     # 0. Flanged section ---------------------------------------------------
     if geo:
         fl: list[dict[str, Any]] = []
@@ -316,8 +321,96 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
                   "Cl. 6.3", key="ductileMidSpacing"),
             _step("Hoops provided", None, du["notation"], None, ""),
         ]})
+        cap = (lo or {}).get("capacityShear")
+        ch = (result.get("checks") or {}).get("ductileJointFaceSteel") or {}
+        if cap:
+            sections[-1]["steps"] += [
+                _step("Joint-face steel", "Bottom >= 1/2 top at face; any section >= 1/4 top at face",
+                      None, ch.get("provided"), "mm2", "Cl. 6.2", ch.get("note")),
+                _step("Gravity shear (seismic case)", "1.2 (DL + LL) Lc / 2",
+                      f"1.2 x ({_n(lo['gk'],2)} + {_n(lo['qk'],2)}) x {_n(cap['clearSpan'],2)} / 2",
+                      cap["gravityShear"], "kN", "Cl. 6.3.3"),
+                _step("Sway shear from plastic hinges", "1.4 (Ms + Mh) / Lc",
+                      f"1.4 x ({_n(cap['msagging'])} + {_n(cap['mhogging'])}) / {_n(cap['clearSpan'],2)}",
+                      cap["swayShear"], "kN", "Cl. 6.3.3",
+                      "Ms, Mh: sagging and hogging moments of resistance of the bars provided."),
+                _step("Capacity-design shear", "Vu = gravity + sway", None, cap["vu"], "kN", "Cl. 6.3.3",
+                      f"Stirrups and hoops designed for {_n(lo['designShear'])} kN.", key="capacityShear"),
+            ]
+
+    # Support section ---------------------------------------------------------
+    sup = result.get("supportSection")
+    if sup:
+        ps = sup.get("providedSection") or {}
+        top = sup.get("topBars") or {}
+        bot = sup.get("bottomBars") or {}
+        sections.append({"title": "Support section (hogging moment)", "steps": [
+            _step("Design moment at support", None, sup["label"], sup["mu"], "kN.m", "Cl. 22.5"),
+            _step("Section", "Slab in tension: rectangle of the web width", f"b = {_n(b,0)} mm", None, "",
+                  "Cl. 23.1.2" if geo else None),
+            _step("Limiting moment of resistance", "Mu,lim = 0.36 fck b xu,max (d - 0.42 xu,max)", None,
+                  sup["muLim"], "kN.m", "Annex G-1.1(c)",
+                  "Doubly reinforced: compression steel needed." if sup["isDoubly"] else "Singly reinforced."),
+            _step("Top steel required", None, None, sup["astTotal"], "mm2", "Annex G-1.1(b)", key="supportAst"),
+            _step("Top bars provided at support", None, top.get("notation") or "No arrangement found",
+                  top.get("totalArea"), "mm2"),
+            _step("Bottom bars at support", None, bot.get("notation") or "-", bot.get("totalArea"), "mm2", None,
+                  "Act as compression steel at the support."),
+            _step("Moment of resistance", None, None, ps.get("muR"), "kN.m", "Annex G-1.1(b)",
+                  (f"{'OK' if ps.get('muR') and sup['mu'] <= ps['muR'] * (1 + 1e-9) else 'Not OK'}: "
+                   f"Mu = {_n(sup['mu'])} kN.m."), key="supportMuR"),
+        ]})
 
     return sections
+
+
+def _load_steps(lo: dict[str, Any], inputs: dict[str, Any]) -> list[dict[str, Any]]:
+    L = lo["span"]
+    steps = [
+        _step("Self-weight of beam", "25 kN/m3 x b x (D - Df)" if lo.get("selfWeight") and inputs.get("Df")
+              and inputs.get("sectionType") in ("T", "L") else "25 kN/m3 x b x D",
+              None, lo["selfWeight"], "kN/m", "IS 875-1"),
+        _step("Dead load", "gk = dead load + self-weight", f"{_n(lo['deadLoad'],2)} + {_n(lo['selfWeight'],2)}",
+              lo["gk"], "kN/m"),
+        _step("Live load", "qk", None, lo["qk"], "kN/m"),
+        _step("Factored load", "wu = 1.5 (gk + qk)", f"1.5 x ({_n(lo['gk'],2)} + {_n(lo['qk'],2)})",
+              lo["wu"], "kN/m", "Table 18", key="wu"),
+    ]
+    sup = lo["supportType"]
+    if sup == "continuous":
+        c = lo["coefficients"]
+        wd, wl = 1.5 * lo["gk"], 1.5 * lo["qk"]
+        steps += [
+            _step(f"Span moment, {lo['midLabel']}", f"Mu = ({_frac(c['midDL'])} wd + {_frac(c['midLL'])} wl) L^2",
+                  f"({_frac(c['midDL'])} x {_n(wd,2)} + {_frac(c['midLL'])} x {_n(wl,2)}) x {_n(L,2)}^2",
+                  lo["muSagging"], "kN.m", "Table 12", key="muSagging"),
+            _step(f"Support moment, {lo['supLabel']}", f"Mu = -({_frac(c['supDL'])} wd + {_frac(c['supLL'])} wl) L^2",
+                  f"({_frac(c['supDL'])} x {_n(wd,2)} + {_frac(c['supLL'])} x {_n(wl,2)}) x {_n(L,2)}^2",
+                  lo["muHogging"], "kN.m", "Table 12", key="muHogging"),
+            _step("Shear at support", f"Vu = ({c['shearDL']} wd + {c['shearLL']} wl) L",
+                  f"({c['shearDL']} x {_n(wd,2)} + {c['shearLL']} x {_n(wl,2)}) x {_n(L,2)}",
+                  lo["vu"], "kN", "Table 13", "wd, wl: factored dead and live load per metre. Coefficients "
+                  "apply to three or more spans differing by not more than 15%, with uniform loads.", key="vu"),
+        ]
+    elif sup == "cantilever":
+        steps += [
+            _step("Support moment (hogging)", "Mu = wu L^2 / 2", f"{_n(lo['wu'],2)} x {_n(L,2)}^2 / 2",
+                  lo["muHogging"], "kN.m", None, key="muHogging"),
+            _step("Shear at support", "Vu = wu L", f"{_n(lo['wu'],2)} x {_n(L,2)}", lo["vu"], "kN", key="vu"),
+        ]
+    else:
+        steps += [
+            _step("Mid-span moment", "Mu = wu L^2 / 8", f"{_n(lo['wu'],2)} x {_n(L,2)}^2 / 8",
+                  lo["muSagging"], "kN.m", None, key="muSagging"),
+            _step("Shear at support", "Vu = wu L / 2", f"{_n(lo['wu'],2)} x {_n(L,2)} / 2", lo["vu"], "kN",
+                  key="vu"),
+        ]
+    return steps
+
+
+def _frac(x: float) -> str:
+    n = round(1 / x)
+    return f"1/{n}" if abs(1 / n - x) < 1e-9 else f"{x:g}"
 
 
 def tau_c_max(fck: float) -> float:  # re-exported for the report header

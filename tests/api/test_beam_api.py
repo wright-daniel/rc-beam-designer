@@ -113,3 +113,23 @@ def test_t_beam_missing_flange_thickness_is_422():
     r = client.post("/api/beam/design", json=dict(BEAM, sectionType="T"))
     assert r.status_code == 422
     assert any(e["field"] == "Df" for e in r.json()["detail"])
+
+
+def test_design_from_loads():
+    beam = {k: v for k, v in BEAM.items() if k not in ("mu", "vu")}
+    beam.update(supportType="continuous", loads={"dead": 15, "live": 10, "spanPosition": "end"})
+    r = client.post("/api/beam/design", json=beam)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["input"]["mu"] == pytest.approx(body["result"]["loads"]["muSagging"])
+    assert body["result"]["supportSection"]["mu"] > 0
+    assert client.post("/api/beam/report.pdf", json={"beam": beam, "meta": {}}).status_code == 200
+    assert client.post("/api/beam/bbs.xlsx", json={"beam": beam, "meta": {}}).status_code == 200
+
+
+def test_loads_need_span_and_forces_need_mu():
+    beam = {k: v for k, v in BEAM.items() if k not in ("mu", "vu", "span")}
+    r = client.post("/api/beam/design", json={**beam, "loads": {"dead": 10, "live": 5}})
+    assert r.status_code == 422 and any(e["field"] == "span" for e in r.json()["detail"])
+    r = client.post("/api/beam/design", json={k: v for k, v in BEAM.items() if k != "mu"})
+    assert r.status_code == 422 and any(e["field"] == "mu" for e in r.json()["detail"])

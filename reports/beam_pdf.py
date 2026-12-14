@@ -206,7 +206,14 @@ def generate_beam_calc_pdf(inputs: dict[str, Any], result: dict[str, Any],
         ["Assumed main bar", f"{inputs['mainBarDia']} mm"],
         ["Stirrups", f"{inputs.get('stirrupDia') or 8} mm, {inputs.get('stirrupLegs') or 2}-legged"
                      + (f", Fe{inputs['stirrupFy']}" if inputs.get("stirrupFy") else "")],
-        ["Factored moment Mu", f"{inputs['mu']:.2f} kN.m"],
+        *([["Loads (characteristic)",
+            f"DL {result['loads']['deadLoad']:g} + self-weight {result['loads']['selfWeight']:.2f}, "
+            f"LL {result['loads']['liveLoad']:g} kN/m"],
+           ["Factored load wu", f"{result['loads']['wu']:.2f} kN/m"]] if result.get("loads") else []),
+        ["Factored moment Mu" + (f" ({result['designSection']})" if result.get("designSection") else ""),
+         f"{inputs['mu']:.2f} kN.m"],
+        *([["Support moment Mu (hogging)", f"{result['supportSection']['mu']:.2f} kN.m"]]
+          if result.get("supportSection") else []),
         ["Factored shear Vu", f"{inputs['vu']:.2f} kN" if inputs.get("vu") is not None else "Not given"],
         ["Effective span", f"{inputs['span']:g} m, {sup.get(inputs.get('supportType') or 'simply_supported')}"
                            if inputs.get("span") else "Not given"],
