@@ -16,6 +16,7 @@ export interface BeamInput {
   span?: number
   supportType?: 'simply_supported' | 'continuous' | 'cantilever'
   supportWidth?: number
+  ductile?: boolean
 }
 
 export interface Check {
@@ -53,6 +54,8 @@ export interface BeamResult {
   verdictBreakdown: { label: string; status: Status }[]
   tensionBars?: BarSelection
   compressionBars?: BarSelection
+  topBars?: BarSelection
+  ductile?: { code: string; notation: string; endSpacing: number; midSpacing: number; endZoneLength: number; advisories: string[] }
   shear?: { notation: string; tauV: number; tauC: number; tauCMax: number; fyv: number } | null
   providedSection?: { dProvided: number; astProvided: number; ascProvided: number; xu: number; xuMax: number; muR: number }
 }

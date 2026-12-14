@@ -14,6 +14,7 @@ const DEFAULTS: Form = {
   b: '230', D: '450', cover: '25', mainBarDia: '16', fck: '25', fy: '500', mu: '95',
   vu: '80', stirrupDia: '8', stirrupLegs: '2', stirrupFy: '',
   span: '5', supportType: 'simply_supported', supportWidth: '230', dPrime: '',
+  ductile: '',
 }
 
 const META_DEFAULTS: ReportMeta = { project: '', member: 'B1', preparedBy: '' }
@@ -43,6 +44,7 @@ function toInput(f: Form): BeamInput {
     span: num('span'), supportWidth: num('supportWidth'), dPrime: num('dPrime'),
   }
   if (input.span !== undefined) input.supportType = f.supportType as BeamInput['supportType']
+  if (f.ductile === 'yes') input.ductile = true
   return input
 }
 
@@ -224,14 +226,15 @@ function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta
         <dl className="summary">
           <div><dt>Section</dt><dd>{data.input.b} × {data.input.D} mm, {r.isDoubly ? 'doubly' : 'singly'} reinforced</dd></div>
           <div><dt>Bottom bars</dt><dd>{r.tensionBars?.notation ?? 'No arrangement found'}</dd></div>
-          <div><dt>Top bars</dt><dd>{r.isDoubly ? (r.compressionBars?.notation ?? 'No arrangement found') : 'Nominal hanger bars'}</dd></div>
-          <div><dt>Stirrups</dt><dd>{r.shear?.notation ?? 'Not designed (no Vu given)'}</dd></div>
+          <div><dt>Top bars</dt><dd>{r.compressionBars?.notation ?? r.topBars?.notation ?? (r.isDoubly ? 'No arrangement found' : 'Nominal hanger bars')}</dd></div>
+          <div><dt>{r.ductile ? 'Hoops (IS 13920)' : 'Stirrups'}</dt><dd>{r.ductile?.notation ?? r.shear?.notation ?? 'Not designed (no Vu given)'}</dd></div>
           <div><dt>Ast required / provided</dt><dd>{fmt(r.astTotal, 0)} / {fmt(r.tensionBars?.totalArea, 0)} mm²</dd></div>
           <div><dt>Effective depth</dt><dd>{fmt(ps?.dProvided ?? r.d, 0)} mm</dd></div>
           <div><dt>Moment Mu / Mu,R</dt><dd>{fmt(data.input.mu)} / {fmt(ps?.muR)} kN·m{utilisation !== null && ` (${fmt(utilisation, 0)}% used)`}</dd></div>
           <div><dt>Neutral axis xu / xu,max</dt><dd>{fmt(ps?.xu ?? r.xu, 0)} / {fmt(ps?.xuMax ?? r.xuMax, 0)} mm</dd></div>
         </dl>
         {r.tensionBars?.selectionNote && <p className="row-note">{r.tensionBars.selectionNote}</p>}
+        {r.compressionBars?.selectionNote && <p className="row-note">{r.compressionBars.selectionNote}</p>}
       </section>
 
       <Exports data={data} meta={meta} setMeta={setMeta} />
@@ -255,6 +258,13 @@ function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta
         <section className="card">
           <h2>Bar bending schedule</h2>
           <BbsTable bbs={data.bbs} />
+        </section>
+      )}
+
+      {r.ductile && (
+        <section className="card">
+          <h2>Seismic detailing reminders (IS 13920)</h2>
+          <ul className="notes">{r.ductile.advisories.map((a, i) => <li key={i}>{a}</li>)}</ul>
         </section>
       )}
 
@@ -327,7 +337,7 @@ export default function App() {
       <header>
         <div>
           <h1>RC Design Suite</h1>
-          <p className="subtitle">Rectangular beam design · IS 456:2000</p>
+          <p className="subtitle">Rectangular beam design · IS 456:2000 · IS 13920:2016</p>
         </div>
       </header>
 
@@ -370,6 +380,17 @@ export default function App() {
             />
             <NumberField name="supportWidth" label="Support width" unit="mm" optional hint="For anchorage check" error={errors.supportWidth} {...fieldProps} />
             <NumberField name="dPrime" label="Top steel cover d′" unit="mm" optional hint="Doubly reinforced only" error={errors.dPrime} {...fieldProps} />
+          </fieldset>
+
+          <fieldset className="single">
+            <legend>Earthquake design</legend>
+            <label className="check">
+              <input type="checkbox" checked={form.ductile === 'yes'} onChange={(e) => set('ductile', e.target.checked ? 'yes' : '')} />
+              <span>
+                Beam is part of an earthquake-resisting frame: apply IS 13920 ductile detailing
+                <span className="hint">Needed in seismic zones III, IV and V</span>
+              </span>
+            </label>
           </fieldset>
 
           {general && <div className="form-error">{general}</div>}

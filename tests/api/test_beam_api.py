@@ -88,3 +88,11 @@ def test_bbs_endpoint_needs_span():
     r = client.post("/api/beam/bbs.xlsx", json={"beam": beam})
     assert r.status_code == 422
     assert r.json()["detail"][0]["field"] == "span"
+
+
+def test_ductile_flag_passes_through():
+    body = client.post("/api/beam/design", json={**BEAM, "ductile": True}).json()
+    assert body["result"]["ductile"]["code"] == "IS 13920:2016"
+    assert any(s["title"].startswith("Ductile detailing") for s in body["steps"])
+    pdf = client.post("/api/beam/report.pdf", json={"beam": {**BEAM, "ductile": True}})
+    assert pdf.status_code == 200

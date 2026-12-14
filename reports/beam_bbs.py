@@ -71,10 +71,14 @@ def build_beam_bbs(inputs: dict[str, Any], result: dict[str, Any], member: str =
     for i, (n, dia) in enumerate(_bars_from_selection(result.get("tensionBars"))):
         long_bar("Bottom main bars" + (f", layer {i + 1}" if i else ""), n, dia, "Tension reinforcement")
 
-    comp = _bars_from_selection(result.get("compressionBars")) if result.get("isDoubly") else []
+    comp = _bars_from_selection(result.get("compressionBars"))
+    seismic_top = _bars_from_selection(result.get("topBars")) if not comp else []
     if comp:
         for i, (n, dia) in enumerate(comp):
             long_bar("Top main bars" + (f", layer {i + 1}" if i else ""), n, dia, "Compression reinforcement")
+    elif seismic_top:
+        for i, (n, dia) in enumerate(seismic_top):
+            long_bar("Top bars" + (f", layer {i + 1}" if i else ""), n, dia, "IS 13920 minimum top steel")
     else:
         long_bar("Top hanger bars", 2, HANGER_DIA, "Nominal, holds stirrups")
 
@@ -93,11 +97,23 @@ def build_beam_bbs(inputs: dict[str, Any], result: dict[str, Any], member: str =
     st_len = 2 * (a + bb) + 2 * hook - 3 * (2 * st_dia) - 2 * (3 * st_dia)
     legs = int(inputs.get("stirrupLegs") or shear.get("legs") or 2)
     sets = math.floor(clear / spacing) + 1
+    ductile = result.get("ductile")
+    if ductile:
+        # IS 13920: close hoops over 2d at each end (first at 50 mm), wider
+        # spacing in the middle.
+        zone, s_end, s_mid = ductile["endZoneLength"], ductile["endSpacing"], ductile["midSpacing"]
+        zone = min(zone, clear / 2)
+        n_end = math.floor((zone - ductile["firstHoop"]) / s_end) + 1
+        middle = max(clear - 2 * zone, 0)
+        n_mid = max(math.ceil(middle / s_mid) - 1, 0)
+        sets = 2 * n_end + n_mid
+        spacing = s_mid
+        st_note = ductile["notation"]
     rows.append({
         "mark": f"{member}-{mark}", "description": f"Stirrups, {legs}-legged", "shape": "Closed link, 135 deg hooks",
         "shapeDims": f"{a:.0f} x {bb:.0f} c/l, hooks {hook:.0f}",
         "dia": st_dia, "count": sets * (legs // 2), "cuttingLength": st_len,
-        "note": f"@ {spacing:.0f} c/c. {st_note}",
+        "note": st_note if ductile else f"@ {spacing:.0f} c/c. {st_note}",
     })
 
     for r in rows:
@@ -122,7 +138,9 @@ def build_beam_bbs(inputs: dict[str, Any], result: dict[str, Any], member: str =
             "Longitudinal bars: 90 deg bend at each end, leg 8 x dia; bend deduction 2 x dia per 90 deg bend.",
             "Stirrups: closed links, two 135 deg hooks of max(10 x dia, 75 mm); deductions 2 x dia per 90 deg, 3 x dia per 135 deg.",
             "Unit weight = dia^2 / 162.2 kg/m. Add wastage and laps as per site practice.",
-            *([] if comp else [f"No compression steel designed: 2 x {HANGER_DIA} mm hanger bars scheduled at top."]),
+            *([] if (comp or seismic_top) else
+              [f"No compression steel designed: 2 x {HANGER_DIA} mm hanger bars scheduled at top."]),
+            *([f"Hoops per IS 13920: {ductile['notation']}."] if ductile else []),
         ],
     }
 

@@ -2,6 +2,31 @@
 
 ---
 
+## Unreleased: Phase 1 step 3 (IS 13920 ductile detailing)
+
+- **IS 13920:2016 beam detailing** (`ductile_beam.py`, input `ductile: true`):
+  b >= 200 mm, b/D >= 0.3, D <= clear span/4; at least two 12 mm bars and
+  0.24 sqrt(fck)/fy b d on each face, at most 2.5%; hoops >= 8 mm with
+  135 deg hooks; end zones of 2d with spacing <= min(d/4, 6 x smallest bar,
+  100 mm), first hoop at 50 mm, d/2 elsewhere. Joint-face steel ratios and
+  capacity-design shear are reported as NOT EVALUATED (they need both end
+  sections and gravity loads), never silently passed.
+- BBS counts end-zone and mid-span hoops separately; report adds an
+  IS 13920 section; web page adds an "earthquake-resisting frame" option.
+- **Engine fixes found by a 270-case sweep:**
+  - When no bar set lands between Ast,required and the balanced limit, top
+    bars are now provided as compression steel to balance the bottom bars
+    instead of leaving the section over-reinforced.
+  - If the bars chosen are bigger than the assumed main bar (so d drops),
+    the steel needed at the actual depth is rechecked and bars re-selected.
+  - Moment of resistance uses IS 456 Annex G-1.1(b), consistent with the
+    Ast design formula (the stress-block form disagreed by ~0.1%).
+  - Remaining sweep failures (9 of 270) are heavily over-loaded doubly
+    reinforced sections (Mu > 2 x Mu,lim) needing multi-layer bars; they are
+    reported UNSAFE with the shortfall.
+
+---
+
 ## Unreleased: Phase 1 step 2 (report and BBS)
 
 - **PDF calculation report** (`reports/beam_pdf.py`, `POST /api/beam/report.pdf`):

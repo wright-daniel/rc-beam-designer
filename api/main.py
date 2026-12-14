@@ -80,6 +80,7 @@ class BeamInput(BaseModel):
     span: Optional[float] = Field(None, gt=0, description="Effective span (m); omit to skip deflection")
     supportType: Optional[Literal["simply_supported", "continuous", "cantilever"]] = None
     supportWidth: Optional[float] = Field(None, gt=0, description="Support width (mm) for anchorage")
+    ductile: Optional[bool] = Field(None, description="Apply IS 13920:2016 ductile detailing (seismic frames)")
 
 
 class ReportMeta(BaseModel):

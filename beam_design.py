@@ -20,6 +20,7 @@ from constants import BEAM_BASIC_SPAN_DEPTH_RATIO
 from validation import validate_beam_input
 from reinforcement_optimizer import select_beam_bars, select_beam_bars_with_layers
 from schema import standardize_result
+from ductile_beam import DUCTILE_CHECK_KEYS, apply_is13920_beam, required_bottom_area
 
 
 def design_beam(input_dict):
@@ -101,6 +102,14 @@ def design_beam(input_dict):
     span = input_dict.get("span")
     if span:
         result = _design_deflection(input_dict, result, span)
+
+    # Step 5d: Ductile detailing per IS 13920:2016 for beams in
+    # earthquake-resisting frames (opt-in). Raises top/bottom steel to the
+    # seismic minimum, designs confinement hoops at the ends and adds the
+    # IS 13920 checks.
+    if input_dict.get("ductile"):
+        result = apply_is13920_beam(input_dict, result)
+        result["verdict"], result["verdictReason"] = _compute_verdict(result["checks"])
 
     # Step 6: Consolidated Detailing Summary -- pulls bar notations, shear
     # notation (if computed), and section geometry into a single block, the
@@ -268,6 +277,7 @@ def _build_verdict_breakdown(checks):
         ("Serviceability", _SERVICEABILITY_CHECK_KEYS),
         ("Development Length", _DEV_LENGTH_CHECK_KEYS),
         ("Detailing (Effective Depth)", _DETAILING_CHECK_KEYS),
+        ("Ductile Detailing (IS 13920)", DUCTILE_CHECK_KEYS),
     ]
     breakdown = []
     for label, keys in categories:
@@ -308,6 +318,8 @@ def _compute_verdict(checks):
                 unsafe_areas.add("shear")
             elif key in _SERVICEABILITY_CHECK_KEYS:
                 unsafe_areas.add("deflection")
+            elif key in DUCTILE_CHECK_KEYS:
+                unsafe_areas.add("ductile")
             else:
                 unsafe_areas.add("flexure")
         elif status == "DETAILING REQUIRED":
@@ -319,12 +331,16 @@ def _compute_verdict(checks):
     if unsafe_areas:
         labels = {"flexure": "flexural", "shear": "shear", "deflection": "deflection"}
         ordered = [labels[a] for a in ("flexure", "shear", "deflection") if a in unsafe_areas]
-        if len(ordered) == 1 and ordered[0] == "deflection":
+        if unsafe_areas == {"ductile"}:
+            reason = "Beam does not meet IS 13920 ductile detailing requirements."
+        elif len(ordered) == 1 and ordered[0] == "deflection" and "ductile" not in unsafe_areas:
             reason = "Beam fails the deflection (serviceability) limit."
         elif len(ordered) <= 2:
             reason = f"Section fails {' and '.join(ordered)} capacity."
         else:
             reason = f"Section fails {', '.join(ordered[:-1])}, and {ordered[-1]} capacity."
+        if "ductile" in unsafe_areas and ordered:
+            reason += " IS 13920 ductile detailing is also not met."
         return "UNSAFE", reason
 
     if detailing_areas:
@@ -822,7 +838,16 @@ def _design_detailing(input_dict, result):
 
     checks = result["checks"]
 
-    tension_selection = select_beam_bars_with_layers(result["astTotal"], b, D, cover, stirrup_dia)
+    ast_target = result["astTotal"]
+    if input_dict.get("ductile"):
+        # IS 13920 minimum on the bottom face (0.24 sqrt(fck)/fy b d), and at
+        # least two bars of 12 mm or more.
+        ast_target = max(ast_target, required_bottom_area(input_dict, result["d"]))
+        from ductile_beam import select_ductile_bars
+        tension_selection = select_ductile_bars(ast_target, b, D, cover, stirrup_dia)
+    else:
+        tension_selection = select_beam_bars_with_layers(ast_target, b, D, cover, stirrup_dia)
+    min_dia = 12 if input_dict.get("ductile") else 0
     asc_for_limit = 0.0
     if result["isDoubly"]:
         # Compression bars are chosen independently of the tension bars, so
@@ -831,8 +856,14 @@ def _design_detailing(input_dict, result):
         comp_preview = select_beam_bars_with_layers(result["asc"], b, D, cover, stirrup_dia)
         if comp_preview.get("fits"):
             asc_for_limit = comp_preview["totalArea"] * (result["fsc"] - result["fcc"])
-    tension_selection = _prefer_under_reinforced(input_dict, tension_selection, stirrup_dia, asc_for_limit)
+    tension_selection = _prefer_under_reinforced(input_dict, tension_selection, stirrup_dia, asc_for_limit, min_dia)
+
+    if not result["isDoubly"]:
+        tension_selection = _cover_actual_depth(input_dict, result, tension_selection, stirrup_dia, min_dia)
     result["tensionBars"] = tension_selection
+
+    if not result["isDoubly"]:
+        _balance_singly_with_top_steel(input_dict, result, tension_selection, stirrup_dia)
     _add_provided_steel_check(checks, "providedTensionSteel", "Provided Tension Steel", "Tension Steel",
                                result["astTotal"], tension_selection)
     _add_effective_depth_check(checks, "effectiveDepthTension", "Tension", result["d"], tension_selection)
@@ -881,7 +912,71 @@ def _design_detailing(input_dict, result):
     return result
 
 
-def _prefer_under_reinforced(input_dict, selection, stirrup_dia, asc_force=0.0):
+def _cover_actual_depth(input_dict, result, selection, stirrup_dia, min_dia):
+    """If the bars chosen are larger than the assumed main bar, they sit
+    higher and d shrinks, so the steel needed rises slightly. Re-select
+    until the provided area covers the requirement at the actual depth."""
+    D, b, cover = input_dict["D"], input_dict["b"], input_dict["cover"]
+    fck, fy, mu = input_dict["fck"], input_dict["fy"], input_dict["mu"]
+    for _ in range(3):
+        if not selection.get("fits"):
+            return selection
+        d_act = selection.get("effectiveDepthProvided") or (D - cover - stirrup_dia - selection["diameter"] / 2)
+        if d_act >= result["d"]:
+            return selection
+        k = 4.6 * mu * 10**6 / (fck * b * d_act**2)
+        if k >= 1:
+            return selection
+        ast_act = (0.5 * fck / fy) * (1 - math.sqrt(1 - k)) * b * d_act
+        if selection["totalArea"] >= ast_act:
+            return selection
+        nxt = select_beam_bars_with_layers(ast_act, b, D, cover, stirrup_dia)
+        nxt = _prefer_under_reinforced(input_dict, nxt, stirrup_dia, 0.0, min_dia)
+        if not nxt.get("fits") or nxt["totalArea"] <= selection["totalArea"]:
+            return selection
+        nxt["selectionNote"] = (
+            f"{nxt['notation']} chosen: with {selection['notation']} the bars sit higher than assumed "
+            f"(d = {d_act:.0f} mm) and {ast_act:.0f} mm\u00b2 would be needed."
+        )
+        selection = nxt
+    return selection
+
+
+def _balance_singly_with_top_steel(input_dict, result, tension, stirrup_dia):
+    """No practical bar set may land between Ast,required and the balanced
+    limit (e.g. 2-20 is just short and 2-25 overshoots). Rather than leave
+    the section over-reinforced, provide top bars as compression steel to
+    balance the extra tension force, as a designer would."""
+    if not tension.get("fits"):
+        return
+    b, D, cover = input_dict["b"], input_dict["D"], input_dict["cover"]
+    fck, fy = input_dict["fck"], input_dict["fy"]
+    d_t = tension.get("effectiveDepthProvided") or (D - cover - stirrup_dia - tension["diameter"] / 2)
+    xu_max = get_xu_max_ratio(fy) * d_t
+    excess = 0.87 * fy * tension["totalArea"] - 0.36 * fck * b * xu_max
+    if excess <= 0:
+        return
+    d_prime = input_dict.get("dPrime") or 40
+    esc = 0.0035 * (xu_max - d_prime) / xu_max
+    fcc = _calculate_fcc(fck, esc)
+    fsc = get_compression_steel_stress(fy, d_prime / d_t)
+    if fsc <= fcc:
+        return
+    asc_balance = excess / (fsc - fcc)
+    comp = select_beam_bars_with_layers(asc_balance * 1.0001, b, D, cover, stirrup_dia)
+    if not comp.get("fits"):
+        return
+    comp["selectionNote"] = (
+        f"Top bars {comp['notation']} provided as compression steel ({asc_balance:.0f} mm\u00b2 needed) so "
+        f"the bottom bars {tension['notation']} do not make the section over-reinforced."
+    )
+    result["compressionBars"] = comp
+    result["ascForBalance"] = asc_balance
+    _add_provided_steel_check(result["checks"], "providedCompressionSteel", "Provided Compression Steel",
+                              "Compression Steel", asc_balance, comp)
+
+
+def _prefer_under_reinforced(input_dict, selection, stirrup_dia, asc_force=0.0, min_dia=0):
     """The bar optimizer ranks single-layer options by fewest bars, which can
     pick a few large bars whose area overshoots the balanced (limiting)
     steel and makes the section over-reinforced
@@ -908,7 +1003,7 @@ def _prefer_under_reinforced(input_dict, selection, stirrup_dia, asc_force=0.0):
     if selection["totalArea"] <= ast_limit(selection["diameter"]):
         return selection
     for alt in selection.get("alternatives") or []:
-        if selection["astRequired"] <= alt["totalArea"] <= ast_limit(alt["diameter"]):
+        if alt["diameter"] >= min_dia and selection["astRequired"] <= alt["totalArea"] <= ast_limit(alt["diameter"]):
             chosen = dict(selection)
             chosen.update(
                 layers=[{"count": alt["count"], "diameter": alt["diameter"], "totalArea": alt["totalArea"]}],
@@ -936,9 +1031,9 @@ def _verify_provided_section(input_dict, result):
           0.36 fck b xu = 0.87 fy Ast,prov - (fsc - fcc) Asc,prov
       and xu must not exceed xu,max (under-reinforced requirement).
     - Moment of resistance:
-          Mu,R = 0.36 fck b xu (d - 0.42 xu) + (fsc - fcc) Asc (d - d')
-      with xu capped at xu,max (steel beyond the balanced amount adds no
-      usable capacity), and Mu,R must be >= Mu.
+          Mu,R = 0.87 fy Ast1 d (1 - Ast1 fy / (b d fck)) + (fsc - fcc) Asc (d - d')
+      (Annex G-1.1(b)), with Ast1 the tension steel not balanced by Asc;
+      capped at Mu,lim once xu reaches xu,max. Mu,R must be >= Mu.
 
     If the tension bars could not be arranged, nothing is re-verified here
     (the provided-steel check already reports DETAILING REQUIRED).
@@ -964,9 +1059,9 @@ def _verify_provided_section(input_dict, result):
     asc_prov = 0.0
     d_prime = 0.0
     fsc = fcc = 0.0
-    if result["isDoubly"]:
-        comp = result.get("compressionBars")
-        if comp and comp.get("fits"):
+    comp = result.get("compressionBars")
+    if comp:
+        if comp.get("fits"):
             asc_prov = comp["totalArea"]
             if comp.get("effectiveDepthProvided"):
                 d_prime = D - comp["effectiveDepthProvided"]
@@ -980,11 +1075,16 @@ def _verify_provided_section(input_dict, result):
     xu_max = get_xu_max_ratio(fy) * d_prov
     xu = (0.87 * fy * ast_prov - (fsc - fcc) * asc_prov) / (0.36 * fck * b)
     xu = max(xu, 0.0)
-    xu_eff = min(xu, xu_max)
-    mu_r = (
-        0.36 * fck * b * xu_eff * (d_prov - 0.42 * xu_eff)
-        + (fsc - fcc) * asc_prov * (d_prov - d_prime)
-    ) / 10**6
+    # Moment of resistance per IS 456 Annex G-1.1(b), applied to the tension
+    # steel balanced by concrete (Ast1), plus the compression steel couple.
+    # Once xu reaches xu,max, extra steel adds nothing: use Mu,lim (G-1.1(c)).
+    asc_force = (fsc - fcc) * asc_prov
+    if xu <= xu_max:
+        ast1 = max(0.87 * fy * ast_prov - asc_force, 0.0) / (0.87 * fy)
+        mu_conc = 0.87 * fy * ast1 * d_prov * (1 - ast1 * fy / (b * d_prov * fck))
+    else:
+        mu_conc = 0.36 * fck * b * xu_max * (d_prov - 0.42 * xu_max)
+    mu_r = (mu_conc + asc_force * (d_prov - d_prime)) / 10**6
 
     result["providedSection"] = {
         "dProvided": d_prov,

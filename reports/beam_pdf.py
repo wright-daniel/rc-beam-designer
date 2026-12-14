@@ -170,7 +170,8 @@ def generate_beam_calc_pdf(inputs: dict[str, Any], result: dict[str, Any],
          Paragraph("<b>Member</b>", sBody), Paragraph(_t(member), sBody)],
         [Paragraph("<b>Prepared by</b>", sBody), Paragraph(_t(meta.get("preparedBy", "-")), sBody),
          Paragraph("<b>Date</b>", sBody), Paragraph(_t(date), sBody)],
-        [Paragraph("<b>Design code</b>", sBody), Paragraph("IS 456:2000 (limit state method)", sBody),
+        [Paragraph("<b>Design code</b>", sBody),
+         Paragraph("IS 456:2000 (limit state)" + (" + IS 13920:2016 ductile" if result.get("ductile") else ""), sBody),
          Paragraph("<b>Software</b>", sBody), Paragraph("RC Design Suite 1.2 (open source)", sBody)],
     ]
     story.append(grid(tb, [cw * 0.15, cw * 0.4, cw * 0.13, cw * 0.32], header=False))
@@ -201,6 +202,7 @@ def generate_beam_calc_pdf(inputs: dict[str, Any], result: dict[str, Any],
         ["Effective span", f"{inputs['span']:g} m, {sup.get(inputs.get('supportType') or 'simply_supported')}"
                            if inputs.get("span") else "Not given"],
         ["Support width", f"{inputs['supportWidth']:.0f} mm" if inputs.get("supportWidth") else "230 mm (assumed)"],
+        ["Seismic detailing", "IS 13920:2016 (ductile)" if inputs.get("ductile") else "Not applied"],
     ]
     left = grid([[Paragraph(_t(a), sBody), Paragraph(_t(b), sBody)] for a, b in data],
                 [cw * 0.28, cw * 0.30], header=False, extra=[("BACKGROUND", (0, 0), (0, -1), BG)])
@@ -281,7 +283,8 @@ def generate_beam_calc_pdf(inputs: dict[str, Any], result: dict[str, Any],
     story.append(Paragraph(
         "Preliminary design aid. Simplified IS 456:2000 procedures; results must be checked and signed by a "
         "qualified structural engineer before construction. Not checked here: torsion, flanged action, "
-        "IS 13920 ductile detailing, crack width, side-face reinforcement.", sSmall))
+        + ("IS 13920 joint-face steel and capacity-design shear, " if result.get("ductile") else "IS 13920 ductile detailing, ")
+        + "crack width, side-face reinforcement.", sSmall))
 
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=M, rightMargin=M, topMargin=M, bottomMargin=16 * mm,
