@@ -15,6 +15,7 @@ const DEFAULTS: Form = {
   vu: '80', stirrupDia: '8', stirrupLegs: '2', stirrupFy: '',
   span: '5', supportType: 'simply_supported', supportWidth: '230', dPrime: '',
   ductile: '', sectionType: 'rectangular', Df: '125', bf: '',
+  from: 'loads', dead: '12', live: '8', selfWeight: 'yes', spanPosition: 'end',
 }
 
 const META_DEFAULTS: ReportMeta = { project: '', member: 'B1', preparedBy: '' }
@@ -39,12 +40,19 @@ function toInput(f: Form): BeamInput {
   const num = (k: string) => (f[k] === '' ? undefined : Number(f[k]))
   const input: BeamInput = {
     b: Number(f.b), D: Number(f.D), cover: Number(f.cover), mainBarDia: Number(f.mainBarDia),
-    fck: Number(f.fck), fy: Number(f.fy), mu: Number(f.mu),
-    vu: num('vu'), stirrupDia: num('stirrupDia'), stirrupLegs: num('stirrupLegs'), stirrupFy: num('stirrupFy'),
+    fck: Number(f.fck), fy: Number(f.fy),
+    stirrupDia: num('stirrupDia'), stirrupLegs: num('stirrupLegs'), stirrupFy: num('stirrupFy'),
     span: num('span'), supportWidth: num('supportWidth'), dPrime: num('dPrime'),
   }
   if (input.span !== undefined) input.supportType = f.supportType as BeamInput['supportType']
   if (f.ductile === 'yes') input.ductile = true
+  if (f.from === 'loads') {
+    input.loads = { dead: num('dead') ?? 0, live: num('live') ?? 0, selfWeight: f.selfWeight === 'yes' }
+    if (f.supportType === 'continuous') input.loads.spanPosition = f.spanPosition as 'end' | 'interior'
+  } else {
+    input.mu = num('mu')
+    input.vu = num('vu')
+  }
   if (f.sectionType !== 'rectangular') {
     input.sectionType = f.sectionType as BeamInput['sectionType']
     input.Df = num('Df')
@@ -213,7 +221,9 @@ function Exports(props: { data: BeamResponse; meta: ReportMeta; setMeta: (m: Rep
 function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void }) {
   const r = data.result
   const ps = r.providedSection
-  const utilisation = ps && ps.muR ? (data.input.mu / ps.muR) * 100 : null
+  const utilisation = ps && ps.muR && data.input.mu ? (data.input.mu / ps.muR) * 100 : null
+  const lo = r.loads
+  const sup = r.supportSection
   return (
     <div className="results">
       <section className={`verdict ${statusClass(r.verdict)}`}>
@@ -241,6 +251,35 @@ function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta
         {r.tensionBars?.selectionNote && <p className="row-note">{r.tensionBars.selectionNote}</p>}
         {r.compressionBars?.selectionNote && <p className="row-note">{r.compressionBars.selectionNote}</p>}
       </section>
+
+      {lo && (
+        <section className="card">
+          <h2>Loads and design forces</h2>
+          <dl className="summary">
+            <div><dt>Dead load (incl. self-weight)</dt><dd>{fmt(lo.gk, 2)} kN/m</dd></div>
+            <div><dt>Live load</dt><dd>{fmt(lo.qk, 2)} kN/m</dd></div>
+            <div><dt>Factored load 1.5(DL + LL)</dt><dd>{fmt(lo.wu, 2)} kN/m</dd></div>
+            {lo.muSagging > 0 && <div><dt>Span moment (sagging)</dt><dd>{fmt(lo.muSagging)} kN·m</dd></div>}
+            {lo.muHogging > 0 && <div><dt>Support moment (hogging)</dt><dd>{fmt(lo.muHogging)} kN·m</dd></div>}
+            <div><dt>Shear at support</dt><dd>{fmt(lo.vu)} kN</dd></div>
+            {lo.capacityShear && <div><dt>Capacity-design shear (IS 13920)</dt><dd>{fmt(lo.capacityShear.vu)} kN</dd></div>}
+          </dl>
+          {lo.capacityShear && <p className="row-note">Stirrups and hoops are designed for {fmt(lo.designShear)} kN.</p>}
+        </section>
+      )}
+
+      {sup && (
+        <section className="card">
+          <h2>Support section <Badge status={sup.verdict} /></h2>
+          <dl className="summary">
+            <div><dt>Moment</dt><dd>{fmt(sup.mu)} kN·m hogging ({sup.label})</dd></div>
+            <div><dt>Top bars at support</dt><dd>{sup.topBars?.notation ?? 'No arrangement found'}</dd></div>
+            <div><dt>Bottom bars at support</dt><dd>{sup.bottomBars?.notation ?? 'Bottom bars carried through'}</dd></div>
+            <div><dt>Mu / Mu,R</dt><dd>{fmt(sup.mu)} / {fmt(sup.providedSection?.muR)} kN·m</dd></div>
+          </dl>
+          {sup.verdict !== 'SAFE' && sup.verdictReason && <p className="row-note">{sup.verdictReason}</p>}
+        </section>
+      )}
 
       <Exports data={data} meta={meta} setMeta={setMeta} />
 
@@ -376,9 +415,26 @@ export default function App() {
           </fieldset>
 
           <fieldset>
-            <legend>Design forces (factored)</legend>
-            <NumberField name="mu" label="Moment Mu" unit="kN·m" error={errors.mu} {...fieldProps} />
-            <NumberField name="vu" label="Shear Vu" unit="kN" optional hint="Leave blank to skip shear" error={errors.vu} {...fieldProps} />
+            <legend>{form.from === 'loads' ? 'Loads on the beam (unfactored)' : 'Design forces (factored)'}</legend>
+            <SelectField
+              name="from" label="Design from" options={['loads', 'forces']}
+              render={(o) => (o === 'loads' ? 'Loads (kN/m)' : 'Mu and Vu')} {...fieldProps}
+            />
+            {form.from === 'loads' ? (
+              <>
+                <NumberField name="dead" label="Dead load" unit="kN/m" hint="Slab share, finishes, walls" error={errors.loads} {...fieldProps} />
+                <NumberField name="live" label="Live load" unit="kN/m" {...fieldProps} />
+                <label className="check">
+                  <input type="checkbox" checked={form.selfWeight === 'yes'} onChange={(e) => set('selfWeight', e.target.checked ? 'yes' : '')} />
+                  <span>Add the beam's own weight</span>
+                </label>
+              </>
+            ) : (
+              <>
+                <NumberField name="mu" label="Moment Mu" unit="kN·m" error={errors.mu} {...fieldProps} />
+                <NumberField name="vu" label="Shear Vu" unit="kN" optional hint="Leave blank to skip shear" error={errors.vu} {...fieldProps} />
+              </>
+            )}
           </fieldset>
 
           <fieldset>
@@ -390,12 +446,19 @@ export default function App() {
 
           <fieldset>
             <legend>Span and supports</legend>
-            <NumberField name="span" label="Effective span" unit="m" optional hint="Leave blank to skip deflection" error={errors.span} {...fieldProps} />
+            <NumberField name="span" label="Effective span" unit="m" optional={form.from !== 'loads'}
+              hint={form.from === 'loads' ? 'Centre to centre of supports' : 'Leave blank to skip deflection'} error={errors.span} {...fieldProps} />
             <SelectField
               name="supportType" label="Support" options={['simply_supported', 'continuous', 'cantilever']}
               render={(o) => ({ simply_supported: 'Simply supported', continuous: 'Continuous', cantilever: 'Cantilever' })[o as string] ?? String(o)}
               error={errors.supportType} {...fieldProps}
             />
+            {form.supportType === 'continuous' && form.from === 'loads' && (
+              <SelectField
+                name="spanPosition" label="Span" options={['end', 'interior']}
+                render={(o) => (o === 'end' ? 'End span' : 'Interior span')} {...fieldProps}
+              />
+            )}
             <NumberField name="supportWidth" label="Support width" unit="mm" optional hint="For anchorage check" error={errors.supportWidth} {...fieldProps} />
             <NumberField name="dPrime" label="Top steel cover d′" unit="mm" optional hint="Doubly reinforced only" error={errors.dPrime} {...fieldProps} />
           </fieldset>

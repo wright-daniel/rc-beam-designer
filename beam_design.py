@@ -870,11 +870,14 @@ def _design_detailing(input_dict, result):
 
     checks = result["checks"]
 
-    ast_target = result["astTotal"]
+    # IS 456 Cl. 26.5.1.1(a): never provide less than the minimum tension
+    # steel, even where the moment needs less (common for flanged beams).
+    ast_target = max(result["astTotal"], 0.85 * b * result["d"] / input_dict["fy"])
     if input_dict.get("ductile"):
         # IS 13920 minimum on the bottom face (0.24 sqrt(fck)/fy b d), and at
         # least two bars of 12 mm or more.
-        ast_target = max(ast_target, required_bottom_area(input_dict, result["d"]))
+        ast_target = max(ast_target, required_bottom_area(input_dict, result["d"]),
+                         input_dict.get("minBottomSteel") or 0)
         from ductile_beam import select_ductile_bars
         tension_selection = select_ductile_bars(ast_target, b, D, cover, stirrup_dia)
     else:
@@ -1162,6 +1165,15 @@ def _verify_provided_section(input_dict, result):
         "xuMax": xu_max,
         "muR": mu_r,
     }
+
+    # Minimum and maximum steel are about the bars actually provided.
+    for key in ("minimumSteel", "maximumSteel"):
+        c = checks.get(key)
+        if c:
+            c["provided"] = ast_prov
+            ok = ast_prov >= c["required"] if key == "minimumSteel" else ast_prov <= c["required"]
+            c["status"] = "SAFE" if ok else "UNSAFE"
+            c["name"] = c["name"].split(" (provided")[0] + " (provided bars)"
 
     checks["neutralAxis"] = {
         "name": "Neutral Axis, provided steel (xu \u2264 xu,max -- Cl. 38.1)",

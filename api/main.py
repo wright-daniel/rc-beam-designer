@@ -29,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from beam_design import design_beam
+from beam_loads import design_beam_from_loads
 from drawing.context_builder import DrawingContextError, build_beam_drawing_context
 from drawing.svg_renderer import render_beam_cross_section
 from reports.beam_bbs import bbs_to_xlsx, build_beam_bbs
@@ -62,6 +63,16 @@ app.add_middleware(
 )
 
 
+class BeamLoads(BaseModel):
+    """Characteristic (unfactored) uniformly distributed loads on the span, kN/m."""
+
+    dead: float = Field(0, ge=0, description="Dead load excluding the beam's own weight (kN/m)")
+    live: float = Field(0, ge=0, description="Live (imposed) load (kN/m)")
+    selfWeight: bool = Field(True, description="Add the beam's own weight (25 kN/m³)")
+    spanPosition: Optional[Literal["end", "interior"]] = Field(
+        None, description="Continuous beams: end span or interior span (IS 456 Tables 12 and 13)")
+
+
 class BeamInput(BaseModel):
     """Beam design input (rectangular, T or L). Units: mm, N/mm², kN·m, kN, m."""
 
@@ -71,7 +82,8 @@ class BeamInput(BaseModel):
     mainBarDia: int = Field(..., description="Assumed main bar diameter (mm)", examples=[16])
     fck: int = Field(..., description="Concrete grade fck (N/mm²)", examples=[25])
     fy: int = Field(..., description="Main steel grade fy (N/mm²)", examples=[500])
-    mu: float = Field(..., gt=0, description="Factored bending moment Mu (kN·m)", examples=[95])
+    mu: Optional[float] = Field(None, gt=0, description="Factored bending moment Mu (kN·m); omit when loads are given",
+                                examples=[95])
     vu: Optional[float] = Field(None, ge=0, description="Factored shear Vu (kN); omit to skip shear")
     stirrupDia: Optional[int] = Field(None, description="Stirrup diameter (mm), default 8")
     stirrupLegs: Optional[int] = Field(None, description="Stirrup legs (2, 4 or 6), default 2")
@@ -81,6 +93,8 @@ class BeamInput(BaseModel):
     supportType: Optional[Literal["simply_supported", "continuous", "cantilever"]] = None
     supportWidth: Optional[float] = Field(None, gt=0, description="Support width (mm) for anchorage")
     ductile: Optional[bool] = Field(None, description="Apply IS 13920:2016 ductile detailing (seismic frames)")
+    loads: Optional[BeamLoads] = Field(
+        None, description="Design from loads: Mu and Vu are worked out from the span and these loads")
     sectionType: Optional[Literal["rectangular", "T", "L"]] = Field(
         None, description="rectangular (default), T or L (slab acts as the compression flange)")
     Df: Optional[float] = Field(None, gt=0, description="Flange (slab) thickness (mm), for T and L beams")
@@ -120,16 +134,32 @@ def health() -> dict[str, str]:
 
 def _run_design(payload: BeamInput) -> tuple[dict[str, Any], dict[str, Any]]:
     inputs = payload.model_dump(exclude_none=True)
+    loads = inputs.get("loads")
+    errors = []
+    if loads:
+        inputs.pop("mu", None)
+        inputs.pop("vu", None)
+        if not inputs.get("span"):
+            errors.append({"field": "span", "message": "Enter the span to design from loads."})
+        if not (loads.get("dead") or loads.get("live") or loads.get("selfWeight", True)):
+            errors.append({"field": "loads", "message": "Enter at least one load."})
+    elif not inputs.get("mu"):
+        errors.append({"field": "mu", "message": "Enter the factored moment Mu, or design from loads."})
 
-    validation = validate_beam_input(inputs)
-    if not validation.is_valid:
-        raise HTTPException(
-            status_code=422,
-            detail=[{"field": e.field, "message": e.message} for e in validation.errors],
-        )
+    validation = validate_beam_input({**inputs, "mu": inputs.get("mu") or 1})
+    errors += [{"field": e.field, "message": e.message} for e in validation.errors]
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
 
     try:
-        result = design_beam(inputs)
+        if loads:
+            result = design_beam_from_loads(inputs)
+            # Downstream reports read the main section's Mu and Vu from the input.
+            inputs["mu"] = (result["loads"]["muHogging"] if result["designSection"].startswith("support")
+                            else result["loads"]["muSagging"])
+            inputs["vu"] = result["loads"]["designShear"]
+        else:
+            result = design_beam(inputs)
     except (ValueError, ZeroDivisionError) as exc:  # engine refuses the section
         raise HTTPException(status_code=422, detail=[{"field": None, "message": str(exc)}])
     return inputs, result

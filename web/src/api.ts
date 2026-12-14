@@ -7,7 +7,7 @@ export interface BeamInput {
   mainBarDia: number
   fck: number
   fy: number
-  mu: number
+  mu?: number
   vu?: number
   stirrupDia?: number
   stirrupLegs?: number
@@ -17,6 +17,7 @@ export interface BeamInput {
   supportType?: 'simply_supported' | 'continuous' | 'cantilever'
   supportWidth?: number
   ductile?: boolean
+  loads?: { dead: number; live: number; selfWeight: boolean; spanPosition?: 'end' | 'interior' }
   sectionType?: 'rectangular' | 'T' | 'L'
   Df?: number
   bf?: number
@@ -60,6 +61,17 @@ export interface BeamResult {
   topBars?: BarSelection
   flange?: { type: 'T' | 'L'; bw: number; bf: number; Df: number; bfCode: number | null; governs: string }
   flangeNote?: string
+  designSection?: string
+  loads?: {
+    deadLoad: number; liveLoad: number; selfWeight: number; gk: number; qk: number; wu: number
+    muSagging: number; muHogging: number; vu: number; designShear: number
+    capacityShear?: { vu: number; gravityShear: number; swayShear: number }
+  }
+  supportSection?: {
+    mu: number; label: string; verdict: Status; verdictReason?: string; astTotal: number
+    topBars?: BarSelection; bottomBars?: BarSelection
+    providedSection?: { muR: number; xu: number; xuMax: number; dProvided: number }
+  }
   ductile?: { code: string; notation: string; endSpacing: number; midSpacing: number; endZoneLength: number; advisories: string[] }
   shear?: { notation: string; tauV: number; tauC: number; tauCMax: number; fyv: number } | null
   providedSection?: { dProvided: number; astProvided: number; ascProvided: number; xu: number; xuMax: number; muR: number }

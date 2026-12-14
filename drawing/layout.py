@@ -146,6 +146,20 @@ def compute_beam_cross_section_layout(context: dict[str, Any]) -> dict[str, Any]
         "ext_from_x": x0 + dim_v["ext_from_x"], "text": dim_v["text"],
     })
 
+    # Hogging section (cantilever): the tension bars are at the top. Mirror
+    # the bars and their labels about the beam's mid-depth; the outline,
+    # cover and stirrup rectangles are symmetric already.
+    if context.get("hogging"):
+        for sh in shapes:
+            if sh["kind"] == "bar":
+                sh["cy"] = 2 * y0 + bh - sh["cy"]
+            elif sh["kind"] == "as_label":
+                sh["y"] = 2 * y0 + bh - sh["y"]
+        swap = {"Bottom:": "Top:", "Top:": "Bottom:"}
+        metadata_lines = [next((swap[k] + t[len(k):] for k in swap if t.startswith(k)), t)
+                          for t in metadata_lines]
+        metadata_lines.sort(key=lambda t: 0 if t.startswith("Top:") else 1 if t.startswith("Bottom:") else 2)
+
     # Metadata strip, directly below the dimensioned drawing.
     metadata_top = y0 + bh + DIM_LABEL_GAP + GAP
     for i, text in enumerate(metadata_lines):

@@ -97,17 +97,19 @@ def apply_is13920_beam(inputs: dict[str, Any], result: dict[str, Any]) -> dict[s
     rho_min = min_steel_ratio(fck, fy)
     a_min = rho_min * b * d
     a_select = required_bottom_area(inputs, d)  # target when choosing bars
+    # Floors set by a multi-section design (joint-face rules, Cl. 6.2.3/6.2.4).
+    top_select = max(a_select, inputs.get("minTopSteel") or 0)
     a_max = MAX_RATIO * b * d
 
     # --- top steel: designed compression steel or the IS 13920 minimum ---
     if result.get("compressionBars"):
         top = result.get("compressionBars")
-        top_area_req = max(result.get("asc", 0), a_select)
+        top_area_req = max(result.get("asc", 0), top_select)
         if top and top.get("fits") and top["totalArea"] < top_area_req:
             top = select_ductile_bars(top_area_req, b, D, cover, stirrup_dia)
             result["compressionBars"] = top
     else:
-        top = select_ductile_bars(a_select, b, D, cover, stirrup_dia)
+        top = select_ductile_bars(top_select, b, D, cover, stirrup_dia)
         top["role"] = "IS 13920 minimum top steel"
         result["topBars"] = top
     bottom = result.get("tensionBars")

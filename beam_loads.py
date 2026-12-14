@@ -1,0 +1,274 @@
+"""
+beam_loads.py
+
+Design a beam from its loads instead of a given Mu and Vu.
+
+The caller gives the span, the support condition and uniformly distributed
+characteristic loads (kN/m): dead load (finishes, walls, slab share) and live
+load. The beam's own weight is added unless switched off. Factored loads use
+1.5 (DL + LL), IS 456 Table 18.
+
+Design forces
+- Simply supported: Mu = wL^2/8 at mid-span, Vu = wL/2.
+- Cantilever: Mu = wL^2/2 (hogging, at the support), Vu = wL.
+- Continuous (IS 456 Cl. 22.5, Tables 12 and 13; three or more spans, spans
+  not differing by more than 15% of the longest, uniform loads):
+      end span       mid-span +(DL/12 + LL/10) L^2, support next to end
+                     -(DL/10 + LL/9) L^2, shear 0.6 (DL + LL) L
+      interior span  mid-span +(DL/16 + LL/12) L^2, support
+                     -(DL/12 + LL/9) L^2, shear (0.55 DL + 0.6 LL) L
+  with DL and LL the factored loads per metre and L the effective span.
+  Shear is taken at the support face, a little conservative compared with
+  the critical section at d from the face (Cl. 22.6.2.1).
+
+A continuous beam is designed at two sections: mid-span (sagging; T or L
+action if flanged) and the support (hogging; slab in tension, so a
+rectangle of the web width, with the bottom bars as compression steel).
+
+With IS 13920 ductile detailing, having both sections lets two more checks
+run (IS 13920:2016 Cl. 6.2 and 6.3.3):
+- Bottom steel at a joint face >= 1/2 the top steel there, and top and
+  bottom steel at any section >= 1/4 of the top steel at the joint face.
+  Bars are raised to meet these.
+- Capacity-design shear: Vu = 1.2 (DL + LL) Lc / 2 + 1.4 (Ms + Mh) / Lc,
+  where Ms and Mh are the sagging and hogging moments of resistance of the
+  bars provided at the beam ends and Lc the clear span. The hoops and
+  stirrups are designed for the larger of this and the gravity shear.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from beam_design import _build_verdict_breakdown, _compute_verdict, design_beam
+from schema import standardize_result
+
+CONCRETE_UNIT_WEIGHT = 25.0  # kN/m3, IS 875 (Part 1)
+LOAD_FACTOR = 1.5
+SEISMIC_GRAVITY_FACTOR = 1.2
+CAPACITY_FACTOR = 1.4
+
+# (DL, LL) coefficients, IS 456 Tables 12 and 13
+_CONT = {
+    "end": {"mid": (1 / 12, 1 / 10), "sup": (1 / 10, 1 / 9), "shear": (0.6, 0.6),
+            "midLabel": "near middle of end span", "supLabel": "at support next to end support"},
+    "interior": {"mid": (1 / 16, 1 / 12), "sup": (1 / 12, 1 / 9), "shear": (0.55, 0.6),
+                 "midLabel": "middle of interior span", "supLabel": "at interior support"},
+}
+
+
+def self_weight(inputs: dict[str, Any]) -> float:
+    """kN/m of the beam below the slab (the slab's weight is in its own load)."""
+    depth = inputs["D"]
+    if (inputs.get("sectionType") or "rectangular") in ("T", "L") and inputs.get("Df"):
+        depth -= inputs["Df"]
+    return CONCRETE_UNIT_WEIGHT * inputs["b"] / 1000 * depth / 1000
+
+
+def design_forces(inputs: dict[str, Any]) -> dict[str, Any]:
+    loads = inputs["loads"]
+    span = inputs["span"]
+    support = inputs.get("supportType") or "simply_supported"
+    sw = self_weight(inputs) if loads.get("selfWeight", True) else 0.0
+    gk = (loads.get("dead") or 0.0) + sw
+    qk = loads.get("live") or 0.0
+    wd, wl = LOAD_FACTOR * gk, LOAD_FACTOR * qk
+    w = wd + wl
+    out: dict[str, Any] = {
+        "deadLoad": loads.get("dead") or 0.0, "liveLoad": qk, "selfWeight": sw,
+        "gk": gk, "qk": qk, "loadFactor": LOAD_FACTOR, "wu": w, "span": span, "supportType": support,
+    }
+    if support == "cantilever":
+        out.update(muSagging=0.0, muHogging=w * span ** 2 / 2, vu=w * span,
+                   method="Cantilever: Mu = wL²/2, Vu = wL")
+    elif support == "continuous":
+        pos = loads.get("spanPosition") or "end"
+        c = _CONT[pos]
+        out.update(
+            spanPosition=pos,
+            muSagging=(c["mid"][0] * wd + c["mid"][1] * wl) * span ** 2,
+            muHogging=(c["sup"][0] * wd + c["sup"][1] * wl) * span ** 2,
+            vu=(c["shear"][0] * wd + c["shear"][1] * wl) * span,
+            coefficients={"midDL": c["mid"][0], "midLL": c["mid"][1], "supDL": c["sup"][0],
+                          "supLL": c["sup"][1], "shearDL": c["shear"][0], "shearLL": c["shear"][1]},
+            midLabel=c["midLabel"], supLabel=c["supLabel"],
+            method="IS 456 Cl. 22.5, Tables 12 and 13",
+        )
+    else:
+        out.update(muSagging=w * span ** 2 / 8, muHogging=0.0, vu=w * span / 2,
+                   method="Simply supported: Mu = wL²/8, Vu = wL/2")
+    return out
+
+
+def _area(sel: dict[str, Any] | None) -> float:
+    return sel["totalArea"] if sel and sel.get("fits") else 0.0
+
+
+def _top_continuous(result: dict[str, Any]) -> float:
+    """Top steel running the full length in a mid-span design."""
+    return _area(result.get("compressionBars")) or _area(result.get("topBars"))
+
+
+def _support_inputs(inputs: dict[str, Any]) -> dict[str, Any]:
+    sup = {k: v for k, v in inputs.items() if k not in ("loads", "sectionType", "Df", "bf")}
+    return sup
+
+
+def design_beam_from_loads(inputs: dict[str, Any]) -> dict[str, Any]:
+    """Design forces from loads, then design the mid-span and (if hogging)
+    the support section. Returns the main result (mid-span, or the support
+    for a cantilever) with result["loads"] and result["supportSection"]."""
+    forces = design_forces(inputs)
+    support = forces["supportType"]
+    vu = forces["vu"]
+    base = {k: v for k, v in inputs.items() if k not in ("loads", "mu", "vu")}
+
+    if support == "cantilever":
+        # Hogging at the support: the engine's flanged logic already treats a
+        # cantilever as a rectangle of the web width.
+        result = design_beam({**base, "mu": forces["muHogging"], "vu": vu})
+        forces["designShear"] = vu
+        result["loads"] = forces
+        result["designSection"] = "support (hogging)"
+        return result
+
+    def run_mid(extra=None, v=vu):
+        return design_beam({**base, "mu": forces["muSagging"], "vu": v, **(extra or {})})
+
+    def run_sup(extra=None, v=vu):
+        return design_beam({**_support_inputs(base), "mu": forces["muHogging"], "vu": v, **(extra or {})})
+
+    mid = run_mid()
+    sup = run_sup() if forces["muHogging"] > 0 else None
+    ductile = bool(inputs.get("ductile"))
+    mid_floors: dict[str, float] = {}
+    sup_floors: dict[str, float] = {}
+
+    if ductile and sup is not None:
+        # Joint-face rules: re-design with the bar floors twice so the
+        # floors settle on the bars actually chosen.
+        for _ in range(2):
+            top_face = _area(sup.get("tensionBars"))
+            mid_floors = {"minTopSteel": top_face / 4}
+            mid = run_mid(mid_floors)
+            mid_floors["minBottomSteel"] = top_face / 2
+            mid = run_mid(mid_floors)
+            # At the support the bottom bars (compression there) are the
+            # mid-span bottom bars carried through.
+            sup_floors = {"minTopSteel": _area(mid.get("tensionBars"))}
+            sup = run_sup(sup_floors)
+
+    if ductile and sup is not None:
+        cap = _capacity_shear(inputs, forces, mid, sup)
+        forces["capacityShear"] = cap
+        if cap and cap["vu"] > vu:
+            mid = run_mid(mid_floors, cap["vu"])
+            if sup is not None:
+                sup = run_sup(sup_floors, cap["vu"])
+            forces["designShear"] = cap["vu"]
+        else:
+            forces["designShear"] = vu
+    else:
+        forces["designShear"] = vu
+
+    result = mid
+    result["loads"] = forces
+    result["designSection"] = "mid-span (sagging)"
+    if sup is not None:
+        result["supportSection"] = _summarise_support(sup, forces)
+    if ductile:
+        _ductile_multi_section_checks(inputs, result, mid, sup, forces)
+    _combine_verdict(result)
+    return result
+
+
+def _capacity_shear(inputs, forces, mid, sup):
+    """IS 13920:2016 Cl. 6.3.3 with the same bars at both ends."""
+    ws = inputs.get("supportWidth") or 230
+    lc = inputs["span"] - ws / 1000
+    if lc <= 0:
+        return None
+    ms = (mid.get("providedSection") or {}).get("muR") or 0.0
+    mh = (sup.get("providedSection") or {}).get("muR") if sup else 0.0
+    mh = mh or 0.0
+    gravity = SEISMIC_GRAVITY_FACTOR * (forces["gk"] + forces["qk"]) * lc / 2
+    sway = CAPACITY_FACTOR * (ms + mh) / lc
+    return {"clearSpan": lc, "gravityShear": gravity, "swayShear": sway, "msagging": ms,
+            "mhogging": mh, "vu": gravity + sway}
+
+
+def _summarise_support(sup, forces):
+    return {
+        "mu": forces["muHogging"],
+        "label": forces.get("supLabel") or "at support",
+        "d": sup["d"],
+        "muLim": sup["muLim"],
+        "isDoubly": sup["isDoubly"],
+        "astTotal": sup["astTotal"],
+        "asc": sup["asc"],
+        "topBars": sup.get("tensionBars"),
+        "bottomBars": sup.get("compressionBars") or sup.get("topBars"),
+        "providedSection": sup.get("providedSection"),
+        "shear": sup.get("shear"),
+        "checks": sup["checks"],
+        "verdict": sup["verdict"],
+        "verdictReason": sup.get("verdictReason"),
+        "ductile": sup.get("ductile"),
+    }
+
+
+def _ductile_multi_section_checks(inputs, result, mid, sup, forces):
+    checks = result["checks"]
+    if sup is not None:
+        top_face = _area(sup.get("tensionBars"))
+        bottom = _area(mid.get("tensionBars"))
+        top_cont = _top_continuous(mid)
+        need_bottom = top_face / 2
+        need_any = top_face / 4
+        ok = bottom >= need_bottom * (1 - 1e-9) and min(bottom, top_cont) >= need_any * (1 - 1e-9)
+        checks["ductileJointFaceSteel"] = {
+            "name": "Bottom steel at joint face ≥ ½ top steel there; any section ≥ ¼ of joint-face top "
+                    "steel (IS 13920 Cl. 6.2)",
+            "shortName": "Joint-face steel", "required": need_bottom, "provided": bottom,
+            "status": "SAFE" if ok else "UNSAFE", "unit": "mm²", "comparator": "≥",
+            "note": (f"Top steel at the support face {top_face:.0f} mm². Bottom bars {bottom:.0f} mm² "
+                     f"(need ≥ {need_bottom:.0f}); continuous top bars {top_cont:.0f} mm² "
+                     f"(need ≥ {need_any:.0f})."),
+        }
+    else:
+        note = ("Simply supported: no support section to check. A beam in an earthquake-resisting "
+                "frame is restrained at its ends; design it as continuous to run this check.")
+        checks["ductileJointFaceSteel"]["note"] = note
+        checks["ductileCapacityShear"]["note"] = note
+    cap = forces.get("capacityShear")
+    if cap:
+        used = forces["designShear"]
+        shear_ok = all(checks.get(k, {}).get("status") in (None, "SAFE")
+                       for k in ("shearSectionAdequacy", "shearReinforcementSpacing"))
+        checks["ductileCapacityShear"] = {
+            "name": "Capacity-design shear 1.2(DL+LL) Lc/2 + 1.4(Ms + Mh)/Lc (IS 13920 Cl. 6.3.3)",
+            "shortName": "Capacity shear", "required": cap["vu"], "provided": used,
+            "status": "SAFE" if used >= cap["vu"] * (1 - 1e-9) and shear_ok else "UNSAFE",
+            "unit": "kN", "comparator": "≥",
+            "note": (f"Ms = {cap['msagging']:.1f}, Mh = {cap['mhogging']:.1f} kN·m, Lc = "
+                     f"{cap['clearSpan']:.2f} m. Stirrups and hoops designed for {used:.1f} kN."),
+        }
+
+
+def _combine_verdict(result):
+    """Overall verdict = the worse of the mid-span and support sections."""
+    rank = {"SAFE": 0, "NOT EVALUATED": 0, "DETAILING REQUIRED": 1, "UNSAFE": 2}
+    verdict, reason = _compute_verdict(result["checks"])
+    breakdown = _build_verdict_breakdown(result["checks"])
+    sup = result.get("supportSection")
+    if sup:
+        sv, sr = sup["verdict"], sup.get("verdictReason") or sup["verdict"]
+        breakdown.append({"label": "Support section (hogging)", "status": sv})
+        if rank[sv] > rank[verdict]:
+            verdict, reason = sv, f"Support section: {sr}"
+        elif rank[sv] == rank[verdict] and sv != "SAFE":
+            reason = f"{reason} Support section: {sr}"
+    result["verdict"], result["verdictReason"] = verdict, reason
+    result["verdictBreakdown"] = breakdown
+    result.pop("summary", None)
+    standardize_result(result, "beam")

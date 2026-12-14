@@ -2,6 +2,27 @@
 
 ---
 
+## Unreleased: Phase 1 step 5 (design from loads)
+
+- **Design from loads** (`beam_loads.py`, input `loads: {dead, live, selfWeight, spanPosition}`):
+  self-weight added (25 kN/m3, web below the slab for T/L beams), factored
+  1.5 (DL + LL). Simply supported wL^2/8 and wL/2; cantilever wL^2/2 and wL;
+  continuous by IS 456 Cl. 22.5 Tables 12 and 13 for end or interior spans.
+- Continuous beams are designed at mid-span (sagging, T/L action) and at the
+  support (hogging, rectangle of the web width); the overall verdict is the
+  worse of the two.
+- **IS 13920 with loads:** joint-face steel rules (bottom >= 1/2 top at the
+  face, any section >= 1/4) now checked and met by raising bars; capacity-
+  design shear 1.2(DL+LL)Lc/2 + 1.4(Ms+Mh)/Lc computed from the bars
+  provided, and stirrups/hoops designed for it.
+- BBS adds top bars over continuous supports (0.3 x clear span each side);
+  cantilevers schedule and draw the main bars at the top.
+- **Fix:** minimum tension steel (Cl. 26.5.1.1) is now always provided and
+  checked against the bars, not the required area. Small moments (common
+  in T-beams) were previously flagged UNSAFE.
+- API: `mu` is optional when `loads` is given. Web page: "Design from loads"
+  is the default, with a support-section card.
+
 ## Unreleased: Phase 1 step 4 (flanged T and L beams)
 
 - **T and L beams** (`flanged_beam.py`, inputs `sectionType: "T" | "L"`, `Df`,
