@@ -61,3 +61,30 @@ def test_doubly_reinforced_beam():
     r = client.post("/api/beam/design", json={**BEAM, "mu": 180})
     assert r.status_code == 200
     assert r.json()["result"]["isDoubly"] is True
+
+
+def test_design_includes_steps_and_bbs():
+    body = client.post("/api/beam/design", json=BEAM).json()
+    assert body["steps"] and body["steps"][0]["title"]
+    assert body["bbs"]["rows"]
+
+
+def test_pdf_endpoint():
+    r = client.post("/api/beam/report.pdf", json={"beam": BEAM, "meta": {"project": "Test", "member": "B 1/2"}})
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.content.startswith(b"%PDF")
+    assert 'filename="B-1-2-calculation.pdf"' in r.headers["content-disposition"]
+
+
+def test_bbs_endpoint():
+    r = client.post("/api/beam/bbs.xlsx", json={"beam": BEAM})
+    assert r.status_code == 200
+    assert r.content[:2] == b"PK"  # xlsx is a zip
+
+
+def test_bbs_endpoint_needs_span():
+    beam = {k: v for k, v in BEAM.items() if k != "span"}
+    r = client.post("/api/beam/bbs.xlsx", json={"beam": beam})
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["field"] == "span"
