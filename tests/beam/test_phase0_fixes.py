@@ -80,13 +80,17 @@ def test_over_reinforced_bars_are_avoided_when_possible():
     assert r["checks"]["neutralAxis"]["status"] == "SAFE"
 
 
-def test_over_reinforced_flagged_when_unavoidable():
+def test_over_reinforced_bars_balanced_with_top_steel():
     # 200 mm wide: only 2 bars fit, and 2-32 overshoots the balanced steel.
+    # Top bars are provided as compression steel to balance the extra force.
     r = design_beam(dict(b=200, D=500, cover=25, mainBarDia=20, fck=25, fy=415, mu=140))
+    assert not r["isDoubly"]
+    comp = r["compressionBars"]
+    assert comp["fits"] and comp["totalArea"] >= r["ascForBalance"]
     ps = r["providedSection"]
-    assert ps["xu"] > ps["xuMax"]
-    assert r["checks"]["neutralAxis"]["status"] == "UNSAFE"
-    assert r["verdict"] == "UNSAFE"
+    assert ps["xu"] <= ps["xuMax"] * (1 + 1e-9)
+    assert r["checks"]["neutralAxis"]["status"] == "SAFE"
+    assert r["checks"]["momentCapacity"]["status"] == "SAFE"
 
 
 # ---------------------------------------------------------------------------
@@ -97,8 +101,7 @@ def test_moment_capacity_singly_matches_hand_calc():
     r = design_beam(_beam(mu=150))
     ps = r["providedSection"]
     d, ast = ps["dProvided"], ps["astProvided"]
-    xu = 0.87 * 415 * ast / (0.36 * 25 * 300)
-    mur = 0.87 * 415 * ast * (d - 0.42 * xu) / 1e6
+    mur = 0.87 * 415 * ast * d * (1 - ast * 415 / (300 * d * 25)) / 1e6  # IS 456 G-1.1(b)
     assert r["checks"]["momentCapacity"]["provided"] == pytest.approx(mur, rel=1e-6)
     assert r["checks"]["momentCapacity"]["status"] == "SAFE"
 

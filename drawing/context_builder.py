@@ -57,7 +57,7 @@ def build_beam_drawing_context(
         )
 
     top_bars = None
-    if result["isDoubly"]:
+    if result.get("compressionBars"):
         compression_bars = result.get("compressionBars") or {}
         if compression_bars.get("fits"):
             # Only pass through fields the engine already verified via
@@ -75,13 +75,29 @@ def build_beam_drawing_context(
                     "notation": compression_bars.get("notation"),
                 }
 
+    if top_bars is None and not result["isDoubly"]:
+        # Ductile (IS 13920) designs schedule real top bars even when no
+        # compression steel is needed; show them when single-layer.
+        seismic_top = result.get("topBars") or {}
+        if seismic_top.get("fits") and seismic_top.get("layerCount", 1) == 1:
+            layers = seismic_top.get("layers") or []
+            top_bars = {
+                "count": layers[0].get("count") if layers else None,
+                "diameter": seismic_top.get("diameter"),
+                "notation": seismic_top.get("notation"),
+            }
+
     return {
         "b": inputs["b"],
         "D": inputs["D"],
         "cover": inputs["cover"],
         "main_bar_dia": inputs["mainBarDia"],
         "recommended": result["recommended"],
-        "shear": result.get("shear"),  # optional — see note above
+        # optional — see note above. With IS 13920 detailing the hoop
+        # notation (end zones + mid-span) replaces the plain stirrup line.
+        "shear": (dict(result.get("shear") or {"stirrupDia": inputs.get("stirrupDia") or 8},
+                       notation=result["ductile"]["notation"])
+                  if result.get("ductile") else result.get("shear")),
         "is_doubly": result["isDoubly"],
         "asc": result["asc"],
         "top_bars": top_bars,

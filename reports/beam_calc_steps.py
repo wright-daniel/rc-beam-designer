@@ -121,8 +121,9 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
         prov.append(_step("Tension bars provided", None, "No arrangement found", None, "", None,
                           "No constructible bar arrangement up to 3 layers. Revise the section."))
     cb = result.get("compressionBars") or {}
-    if result["isDoubly"] and cb.get("fits"):
-        prov.append(_step("Compression bars provided", None, cb.get("notation"), cb["totalArea"], "mm2"))
+    if cb.get("fits"):
+        prov.append(_step("Compression bars provided", None, cb.get("notation"), cb["totalArea"], "mm2",
+                          None, cb.get("selectionNote")))
     if ps:
         asc_term = ""
         if ps["ascProvided"]:
@@ -137,9 +138,9 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
                   ps["xu"], "mm", "Cl. 38.1",
                   "OK: xu <= xu,max (under-reinforced)." if ps["xu"] <= ps["xuMax"] * (1 + 1e-9)
                   else f"Not OK: xu > xu,max = {_n(ps['xuMax'])} mm (over-reinforced).", key="xuProvided"),
-            _step("Moment of resistance", "Mu,R = 0.36 fck b xu (d - 0.42 xu)" +
+            _step("Moment of resistance", "Mu,R = 0.87 fy Ast1 d (1 - Ast1 fy/(b d fck))" +
                   (" + (fsc - fcc) Asc (d - d')" if ps["ascProvided"] else ""),
-                  None, ps["muR"], "kN.m", "Annex G",
+                  None, ps["muR"], "kN.m", "Annex G-1.1(b)",
                   f"{'OK' if mu <= ps['muR'] * (1 + 1e-9) else 'Not OK'}: Mu = {_n(mu)} kN.m "
                   f"{'<=' if mu <= ps['muR'] * (1 + 1e-9) else '>'} Mu,R.", key="muR"),
         ]
@@ -217,6 +218,32 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
                   f"({_n(bk['supportWidth'],0)} - {_n(bk['cover'],0)}) + {_n(bk['bendAnchorageValue'],0)}",
                   dl["provided"], "mm", "Cl. 26.2.2.1",
                   dl.get("message") or ("OK." if dl["status"] == "SAFE" else "Detailing review required.")),
+        ]})
+
+    # 7. Ductile detailing ---------------------------------------------------
+    du = result.get("ductile")
+    if du:
+        ch = result["checks"]
+        dd = (result.get("providedSection") or {}).get("dProvided") or d
+        end = ch["ductileHoopSpacingEnd"]
+        sections.append({"title": "Ductile detailing (IS 13920:2016)", "steps": [
+            _step("Width and proportions", "b >= 200 mm; b/D >= 0.3", f"b = {_n(b,0)} mm; b/D = {_n(b / D,2)}",
+                  None, "", "Cl. 6.1"),
+            _step("Minimum steel ratio, each face", "rho,min = 0.24 sqrt(fck) / fy",
+                  f"0.24 x sqrt({fck}) / {fy}", du["rhoMin"] * 100, "%", "Cl. 6.2"),
+            _step("Minimum steel area, each face", "As,min = rho,min b d",
+                  f"{du['rhoMin']:.5f} x {_n(b,0)} x {_n(dd)}", du["minAreaPerFace"], "mm2", "Cl. 6.2",
+                  key="ductileMinArea"),
+            _step("Bars provided", "At least 2 bars >= 12 mm top and bottom",
+                  f"Bottom {(result.get('tensionBars') or {}).get('notation') or '-'}; top "
+                  f"{(result.get('compressionBars') or result.get('topBars') or {}).get('notation') or '-'}",
+                  None, "", "Cl. 6.2"),
+            _step("End-zone hoop spacing", "s <= min(d/4, 6 x smallest bar, 100)", None, end["provided"], "mm",
+                  "Cl. 6.3", end.get("note"), key="ductileEndSpacing"),
+            _step("End-zone length", "2d from each joint face", f"2 x {_n(dd)}", du["endZoneLength"], "mm", "Cl. 6.3"),
+            _step("Hoop spacing elsewhere", "s <= d/2", f"{_n(dd)} / 2 = {_n(dd / 2)}", du["midSpacing"], "mm",
+                  "Cl. 6.3", key="ductileMidSpacing"),
+            _step("Hoops provided", None, du["notation"], None, ""),
         ]})
 
     return sections

@@ -70,3 +70,7 @@ footer { color: var(--muted); font-size: 0.8rem; text-align: center; padding: 24
 .export-buttons button { width: auto; flex: 1 1 220px; }
 button.secondary { background: #fff; color: var(--accent); border: 1px solid var(--accent); }
 .total-row td { font-weight: 700; }
+.form fieldset.single { grid-template-columns: 1fr; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 0.85rem; cursor: pointer; }
+.check input { margin-top: 3px; }
+.check .hint { display: block; }
