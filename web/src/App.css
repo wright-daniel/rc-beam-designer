@@ -64,3 +64,9 @@ td { border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; }
 .empty p { color: var(--muted); margin: 0; }
 
 footer { color: var(--muted); font-size: 0.8rem; text-align: center; padding: 24px 0 8px; }
+
+.meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.export-buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+.export-buttons button { width: auto; flex: 1 1 220px; }
+button.secondary { background: #fff; color: var(--accent); border: 1px solid var(--accent); }
+.total-row td { font-weight: 700; }

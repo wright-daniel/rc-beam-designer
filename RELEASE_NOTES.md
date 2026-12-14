@@ -2,6 +2,27 @@
 
 ---
 
+## Unreleased: Phase 1 step 2 (report and BBS)
+
+- **PDF calculation report** (`reports/beam_pdf.py`, `POST /api/beam/report.pdf`):
+  title block, design data, cross-section, every calculation step with its
+  formula, substituted numbers and IS 456 clause, checks summary, bar
+  bending schedule, recommendations and sign-off boxes.
+- **Calculation steps** (`reports/beam_calc_steps.py`): structured
+  step-by-step working, also returned by `/api/beam/design` for the future
+  Learn mode. Tests check every displayed value against the engine.
+- **Bar bending schedule** (`reports/beam_bbs.py`, `POST /api/beam/bbs.xlsx`):
+  cutting lengths, counts and weights with stated assumptions; the Excel
+  sheet uses live formulas for lengths, weights and totals.
+- **Doubly reinforced bar selection**: compression steel is increased where
+  needed to balance the tension bars actually provided, and tension bars
+  prefer an under-reinforced alternative, so designs no longer come out
+  over-reinforced (xu > xu,max) just because of bar rounding.
+- Web page: project/beam mark/prepared-by fields, PDF and Excel download
+  buttons, on-screen BBS table.
+
+---
+
 ## Version 1.2.0-dev (Phase 0 beam fixes)
 
 *Beam correctness release. All changes are on the safe side or replace

@@ -64,12 +64,50 @@ export interface Recommendation {
   actions?: [string, string][]
 }
 
+export interface CalcStep {
+  key: string | null
+  label: string
+  formula: string | null
+  substitution: string | null
+  value: number | null
+  unit: string
+  clause: string | null
+  note: string | null
+}
+
+export interface BbsRow {
+  mark: string
+  description: string
+  shapeDims: string
+  dia: number
+  count: number
+  cuttingLength: number
+  totalLength: number
+  weight: number
+  note: string
+}
+
+export interface Bbs {
+  rows: BbsRow[]
+  totalWeight: number
+  weightByDia: { dia: number; weight: number }[]
+  assumptions: string[]
+}
+
+export interface ReportMeta {
+  project?: string
+  member?: string
+  preparedBy?: string
+}
+
 export interface BeamResponse {
   meta: { engine: string; code: string }
   input: BeamInput
   result: BeamResult
   notes: { category: string; text: string }[]
   recommendations: Recommendation[]
+  steps: { title: string; steps: CalcStep[] }[]
+  bbs: Bbs | null
   svg: string | null
 }
 
@@ -88,15 +126,39 @@ export async function designBeam(input: BeamInput): Promise<BeamResponse> {
     body: JSON.stringify(input),
   })
   if (res.ok) return res.json()
+  throw await errorFrom(res)
+}
+
+async function errorFrom(res: Response): Promise<ApiError> {
   const body = await res.json().catch(() => null)
   const detail = body?.detail
   if (Array.isArray(detail)) {
-    throw new ApiError(
+    return new ApiError(
       detail.map((d: { field?: string | null; loc?: string[]; msg?: string; message?: string }) => ({
         field: d.field ?? (d.loc ? String(d.loc[d.loc.length - 1]) : null),
         message: d.message ?? d.msg ?? 'Invalid value',
       })),
     )
   }
-  throw new ApiError([{ field: null, message: `Server error (${res.status}). Is the API running?` }])
+  return new ApiError([{ field: null, message: `Server error (${res.status}). Is the API running?` }])
+}
+
+/** Ask the server for the PDF report or Excel BBS and save it in the browser. */
+export async function downloadExport(kind: 'report.pdf' | 'bbs.xlsx', beam: BeamInput, meta: ReportMeta) {
+  const res = await fetch(`/api/beam/${kind}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ beam, meta }),
+  })
+  if (!res.ok) throw await errorFrom(res)
+  const blob = await res.blob()
+  const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = match?.[1] ?? kind
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, designBeam } from './api'
-import type { BeamInput, BeamResponse, Check, Status } from './api'
+import { ApiError, designBeam, downloadExport } from './api'
+import type { Bbs, BeamInput, BeamResponse, Check, ReportMeta, Status } from './api'
 import './App.css'
 
 const BARS = [8, 10, 12, 16, 20, 25, 32]
@@ -15,6 +15,8 @@ const DEFAULTS: Form = {
   vu: '80', stirrupDia: '8', stirrupLegs: '2', stirrupFy: '',
   span: '5', supportType: 'simply_supported', supportWidth: '230', dPrime: '',
 }
+
+const META_DEFAULTS: ReportMeta = { project: '', member: 'B1', preparedBy: '' }
 
 const STATUS_LABEL: Record<Status, string> = {
   SAFE: 'Safe',
@@ -120,7 +122,88 @@ function ChecksTable({ checks }: { checks: Record<string, Check> }) {
   )
 }
 
-function Results({ data }: { data: BeamResponse }) {
+function BbsTable({ bbs }: { bbs: Bbs }) {
+  return (
+    <>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Mark</th><th>Description</th><th className="num">Dia</th><th className="num">No.</th>
+              <th className="num">Cut length</th><th className="num">Weight</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bbs.rows.map((r) => (
+              <tr key={r.mark}>
+                <td>{r.mark}</td>
+                <td><div>{r.description}</div><div className="row-note">{r.shapeDims}</div></td>
+                <td className="num">{r.dia} <span className="unit">mm</span></td>
+                <td className="num">{r.count}</td>
+                <td className="num">{fmt(r.cuttingLength, 0)} <span className="unit">mm</span></td>
+                <td className="num">{fmt(r.weight, 2)} <span className="unit">kg</span></td>
+              </tr>
+            ))}
+            <tr className="total-row">
+              <td></td><td>Total steel</td><td></td><td></td><td></td>
+              <td className="num">{fmt(bbs.totalWeight, 2)} <span className="unit">kg</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="row-note">{bbs.assumptions.join(' ')}</p>
+    </>
+  )
+}
+
+function Exports(props: { data: BeamResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void }) {
+  const { data, meta, setMeta } = props
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  async function go(kind: 'report.pdf' | 'bbs.xlsx') {
+    setBusy(kind)
+    setError(null)
+    try {
+      await downloadExport(kind, data.input, meta)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Download failed. Is the API running?')
+    } finally {
+      setBusy(null)
+    }
+  }
+  const field = (k: keyof ReportMeta, label: string, placeholder: string) => (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      <span className="field-input">
+        <input value={meta[k] ?? ''} placeholder={placeholder} maxLength={k === 'member' ? 40 : 120}
+          onChange={(e) => setMeta({ ...meta, [k]: e.target.value })} />
+      </span>
+    </label>
+  )
+  return (
+    <section className="card">
+      <h2>Download</h2>
+      <div className="meta-grid">
+        {field('project', 'Project', 'e.g. G+2 Residence, Pune')}
+        {field('member', 'Beam mark', 'e.g. B12')}
+        {field('preparedBy', 'Prepared by', 'Your name')}
+      </div>
+      <div className="export-buttons">
+        <button type="button" onClick={() => go('report.pdf')} disabled={busy !== null}>
+          {busy === 'report.pdf' ? 'Preparing…' : 'Calculation report (PDF)'}
+        </button>
+        <button type="button" className="secondary" onClick={() => go('bbs.xlsx')} disabled={busy !== null || !data.bbs}
+          title={data.bbs ? '' : 'Enter the span to get a bar bending schedule'}>
+          {busy === 'bbs.xlsx' ? 'Preparing…' : 'Bar bending schedule (Excel)'}
+        </button>
+      </div>
+      {!data.bbs && <p className="row-note">Enter the effective span to get a bar bending schedule.</p>}
+      {error && <div className="form-error">{error}</div>}
+    </section>
+  )
+}
+
+function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void }) {
   const r = data.result
   const ps = r.providedSection
   const utilisation = ps && ps.muR ? (data.input.mu / ps.muR) * 100 : null
@@ -151,6 +234,8 @@ function Results({ data }: { data: BeamResponse }) {
         {r.tensionBars?.selectionNote && <p className="row-note">{r.tensionBars.selectionNote}</p>}
       </section>
 
+      <Exports data={data} meta={meta} setMeta={setMeta} />
+
       {data.svg && (
         <section className="card">
           <h2>Cross-section</h2>
@@ -165,6 +250,13 @@ function Results({ data }: { data: BeamResponse }) {
         <h2>IS 456 checks</h2>
         <ChecksTable checks={r.checks} />
       </section>
+
+      {data.bbs && (
+        <section className="card">
+          <h2>Bar bending schedule</h2>
+          <BbsTable bbs={data.bbs} />
+        </section>
+      )}
 
       {data.recommendations.length > 0 && (
         <section className="card">
@@ -199,6 +291,7 @@ export default function App() {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [general, setGeneral] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [meta, setMeta] = useState<ReportMeta>(META_DEFAULTS)
 
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }))
 
@@ -284,10 +377,10 @@ export default function App() {
         </form>
 
         <div className="output">
-          {data ? <Results data={data} /> : (
+          {data ? <Results data={data} meta={meta} setMeta={setMeta} /> : (
             <div className="card empty">
               <h2>Enter the beam and press Design</h2>
-              <p>You'll get the bars, stirrups, every IS 456 check with its clause, a cross-section drawing and what to change if it fails.</p>
+              <p>You'll get the bars, stirrups, every IS 456 check with its clause, a cross-section drawing, a bar bending schedule, what to change if it fails, and a PDF calculation report to download.</p>
             </div>
           )}
         </div>

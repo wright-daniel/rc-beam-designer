@@ -823,15 +823,42 @@ def _design_detailing(input_dict, result):
     checks = result["checks"]
 
     tension_selection = select_beam_bars_with_layers(result["astTotal"], b, D, cover, stirrup_dia)
-    if not result["isDoubly"]:
-        tension_selection = _prefer_under_reinforced(input_dict, tension_selection, stirrup_dia)
+    asc_for_limit = 0.0
+    if result["isDoubly"]:
+        # Compression bars are chosen independently of the tension bars, so
+        # their area can be selected first and credited in the balanced
+        # tension-steel limit below.
+        comp_preview = select_beam_bars_with_layers(result["asc"], b, D, cover, stirrup_dia)
+        if comp_preview.get("fits"):
+            asc_for_limit = comp_preview["totalArea"] * (result["fsc"] - result["fcc"])
+    tension_selection = _prefer_under_reinforced(input_dict, tension_selection, stirrup_dia, asc_for_limit)
     result["tensionBars"] = tension_selection
     _add_provided_steel_check(checks, "providedTensionSteel", "Provided Tension Steel", "Tension Steel",
                                result["astTotal"], tension_selection)
     _add_effective_depth_check(checks, "effectiveDepthTension", "Tension", result["d"], tension_selection)
 
     if result["isDoubly"]:
-        compression_selection = select_beam_bars_with_layers(result["asc"], b, D, cover, stirrup_dia)
+        # If the tension bars provided carry more force than concrete at
+        # xu,max plus the designed compression steel can balance, the section
+        # would be over-reinforced. Add compression steel to balance it
+        # (Asc >= (0.87 fy Ast,prov - 0.36 fck b xu,max) / (fsc - fcc)).
+        asc_target = result["asc"]
+        if tension_selection.get("fits"):
+            fy, fck = input_dict["fy"], input_dict["fck"]
+            d_t = tension_selection.get("effectiveDepthProvided") or (
+                D - cover - stirrup_dia - tension_selection["diameter"] / 2)
+            excess = 0.87 * fy * tension_selection["totalArea"] - 0.36 * fck * b * get_xu_max_ratio(fy) * d_t
+            if result["fsc"] > result["fcc"]:
+                asc_balance = excess / (result["fsc"] - result["fcc"])
+                if asc_balance > asc_target:
+                    asc_target = asc_balance * 1.0001
+                    result["ascForBalance"] = asc_balance
+        compression_selection = select_beam_bars_with_layers(asc_target, b, D, cover, stirrup_dia)
+        if asc_target > result["asc"] and compression_selection.get("fits"):
+            compression_selection["selectionNote"] = (
+                f"Compression steel increased from {result['asc']:.0f} to {asc_target:.0f} mm\u00b2 "
+                "to balance the tension bars provided and keep xu \u2264 xu,max."
+            )
         result["compressionBars"] = compression_selection
         _add_provided_steel_check(checks, "providedCompressionSteel", "Provided Compression Steel", "Compression Steel",
                                    result["asc"], compression_selection)
@@ -854,13 +881,17 @@ def _design_detailing(input_dict, result):
     return result
 
 
-def _prefer_under_reinforced(input_dict, selection, stirrup_dia):
+def _prefer_under_reinforced(input_dict, selection, stirrup_dia, asc_force=0.0):
     """The bar optimizer ranks single-layer options by fewest bars, which can
     pick a few large bars whose area overshoots the balanced (limiting)
-    steel and makes a singly reinforced section over-reinforced
+    steel and makes the section over-reinforced
     (xu > xu,max, Cl. 38.1). Where that happens, take the first of its own
     alternatives that keeps the section under-reinforced. If none does, the
     original choice is kept and the neutral-axis check reports it.
+
+    For doubly reinforced beams, asc_force is the force the provided
+    compression steel can carry, (fsc - fcc) x Asc,prov in N, which raises
+    the balanced tension-steel limit by asc_force / (0.87 fy).
     """
     if not selection.get("fits") or selection.get("layerCount") != 1:
         return selection
@@ -872,7 +903,7 @@ def _prefer_under_reinforced(input_dict, selection, stirrup_dia):
 
     def ast_limit(dia):
         d = D - cover - stirrup_dia - dia / 2
-        return 0.36 * fck * b * get_xu_max_ratio(fy) * d / (0.87 * fy)
+        return (0.36 * fck * b * get_xu_max_ratio(fy) * d + asc_force) / (0.87 * fy)
 
     if selection["totalArea"] <= ast_limit(selection["diameter"]):
         return selection

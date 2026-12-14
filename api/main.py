@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -30,6 +31,9 @@ from pydantic import BaseModel, Field
 from beam_design import design_beam
 from drawing.context_builder import DrawingContextError, build_beam_drawing_context
 from drawing.svg_renderer import render_beam_cross_section
+from reports.beam_bbs import bbs_to_xlsx, build_beam_bbs
+from reports.beam_calc_steps import build_beam_calc_steps
+from reports.beam_pdf import generate_beam_calc_pdf
 from ui.notes import build_beam_notes
 from ui.recommendations import build_recommendations
 from validation import validate_beam_input
@@ -78,6 +82,19 @@ class BeamInput(BaseModel):
     supportWidth: Optional[float] = Field(None, gt=0, description="Support width (mm) for anchorage")
 
 
+class ReportMeta(BaseModel):
+    """Optional title-block details printed on the report and schedule."""
+
+    project: Optional[str] = Field(None, max_length=120)
+    member: Optional[str] = Field(None, max_length=40)
+    preparedBy: Optional[str] = Field(None, max_length=80)
+
+
+class BeamExportRequest(BaseModel):
+    beam: BeamInput
+    meta: ReportMeta = ReportMeta()
+
+
 def _clean(value: Any) -> Any:
     """Make the engine's result JSON-safe: NaN/inf become null, tuples lists."""
     if isinstance(value, float):
@@ -94,8 +111,7 @@ def health() -> dict[str, str]:
     return {"status": "ok", "api": API_VERSION, "engine": ENGINE_VERSION, "code": DESIGN_CODE}
 
 
-@app.post("/api/beam/design")
-def beam_design(payload: BeamInput) -> dict[str, Any]:
+def _run_design(payload: BeamInput) -> tuple[dict[str, Any], dict[str, Any]]:
     inputs = payload.model_dump(exclude_none=True)
 
     validation = validate_beam_input(inputs)
@@ -109,6 +125,12 @@ def beam_design(payload: BeamInput) -> dict[str, Any]:
         result = design_beam(inputs)
     except (ValueError, ZeroDivisionError) as exc:  # engine refuses the section
         raise HTTPException(status_code=422, detail=[{"field": None, "message": str(exc)}])
+    return inputs, result
+
+
+@app.post("/api/beam/design")
+def beam_design(payload: BeamInput) -> dict[str, Any]:
+    inputs, result = _run_design(payload)
 
     try:
         svg = render_beam_cross_section(build_beam_drawing_context(inputs, result))
@@ -119,10 +141,45 @@ def beam_design(payload: BeamInput) -> dict[str, Any]:
         "meta": {"engine": ENGINE_VERSION, "code": DESIGN_CODE},
         "input": inputs,
         "result": result,
+        "steps": build_beam_calc_steps(inputs, result),
+        "bbs": build_beam_bbs(inputs, result),
         "notes": [{"category": c, "text": t} for c, t in build_beam_notes(result)],
         "recommendations": build_recommendations(result),
         "svg": svg,
     })
+
+
+def _safe_name(meta: ReportMeta) -> str:
+    raw = meta.member or "beam"
+    return "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in raw)[:40] or "beam"
+
+
+@app.post("/api/beam/report.pdf")
+def beam_report(req: BeamExportRequest) -> Response:
+    inputs, result = _run_design(req.beam)
+    pdf = generate_beam_calc_pdf(inputs, result, req.meta.model_dump(exclude_none=True))
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{_safe_name(req.meta)}-calculation.pdf"'},
+    )
+
+
+@app.post("/api/beam/bbs.xlsx")
+def beam_bbs(req: BeamExportRequest) -> Response:
+    inputs, result = _run_design(req.beam)
+    meta = req.meta.model_dump(exclude_none=True)
+    bbs = build_beam_bbs(inputs, result, meta.get("member") or "B1")
+    if bbs is None:
+        raise HTTPException(
+            status_code=422,
+            detail=[{"field": "span", "message": "Enter the span to generate a bar bending schedule."}],
+        )
+    return Response(
+        content=bbs_to_xlsx(bbs, meta),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{_safe_name(req.meta)}-BBS.xlsx"'},
+    )
 
 
 # Serve the built React app (web/dist) when it exists, so one process can

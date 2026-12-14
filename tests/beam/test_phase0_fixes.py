@@ -120,3 +120,22 @@ def test_multilayer_depth_review_resolved_by_capacity_check():
     assert r["checks"]["effectiveDepthTension"]["status"] == cap["status"]
     assert r["checks"]["effectiveDepthTension"]["status"] != "DETAILING REQUIRED"
     assert cap["note"].endswith(f"d = {r['providedSection']['dProvided']:.0f} mm.")
+
+
+# ---------------------------------------------------------------------------
+# Doubly reinforced: compression steel balances the tension bars provided
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mu", [150, 180, 220, 260])
+def test_doubly_reinforced_stays_under_reinforced(mu):
+    r = design_beam(dict(b=230, D=450, cover=25, mainBarDia=16, fck=25, fy=500, mu=mu, vu=80))
+    assert r["isDoubly"]
+    ps = r["providedSection"]
+    assert ps["xu"] <= ps["xuMax"] * (1 + 1e-9)
+    assert r["checks"]["neutralAxis"]["status"] == "SAFE"
+    assert r["checks"]["momentCapacity"]["status"] == "SAFE"
+    # independent equilibrium: concrete force at xu,max plus compression
+    # steel force must be at least the tension steel force
+    t = 0.87 * 500 * ps["astProvided"]
+    c = 0.36 * 25 * 230 * ps["xuMax"] + (r["fsc"] - r["fcc"]) * ps["ascProvided"]
+    assert c >= t * (1 - 1e-6)
