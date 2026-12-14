@@ -24,6 +24,18 @@ def build_beam_notes(result):
     """
     notes = []
 
+    flange = result.get("flange")
+    if flange:
+        notes.append((
+            "Section",
+            f"Designed as a {flange['type']}-beam for sagging moment, with an effective flange "
+            f"width of {flange['bf']:.0f} mm. At the supports of a continuous beam the moment is "
+            "hogging and the slab is in tension: design that section as a rectangle of the web "
+            "width.",
+        ))
+    elif result.get("flangeNote"):
+        notes.append(("Section", result["flangeNote"]))
+
     mu_util = result.get("momentUtilization")
     if mu_util and mu_util["ratio"] is not None and mu_util["ratio"] < 0.5:
         notes.append((

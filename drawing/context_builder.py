@@ -101,4 +101,7 @@ def build_beam_drawing_context(
         "is_doubly": result["isDoubly"],
         "asc": result["asc"],
         "top_bars": top_bars,
+        # Flanged (T/L) beams: the slab flange is drawn on top of the web.
+        "flange": ({"type": result["flange"]["type"], "bf": result["flange"]["bf"],
+                    "Df": result["flange"]["Df"]} if result.get("flange") else None),
     }

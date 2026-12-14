@@ -96,3 +96,20 @@ def test_ductile_flag_passes_through():
     assert any(s["title"].startswith("Ductile detailing") for s in body["steps"])
     pdf = client.post("/api/beam/report.pdf", json={"beam": {**BEAM, "ductile": True}})
     assert pdf.status_code == 200
+
+
+def test_t_beam_design_pdf_and_drawing():
+    tbeam = dict(BEAM, b=300, D=600, mainBarDia=20, mu=250, span=6, sectionType="T", Df=120)
+    r = client.post("/api/beam/design", json=tbeam)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["result"]["flange"]["bf"] == pytest.approx(2020)
+    assert "<polygon" in body["svg"]
+    pdf = client.post("/api/beam/report.pdf", json={"beam": tbeam, "meta": {}})
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+
+
+def test_t_beam_missing_flange_thickness_is_422():
+    r = client.post("/api/beam/design", json=dict(BEAM, sectionType="T"))
+    assert r.status_code == 422
+    assert any(e["field"] == "Df" for e in r.json()["detail"])

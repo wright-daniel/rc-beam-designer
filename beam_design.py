@@ -21,6 +21,9 @@ from validation import validate_beam_input
 from reinforcement_optimizer import select_beam_bars, select_beam_bars_with_layers
 from schema import standardize_result
 from ductile_beam import DUCTILE_CHECK_KEYS, apply_is13920_beam, required_bottom_area
+from flanged_beam import (
+    flange_geometry, flanged_note, limiting, solve_for_moment, solve_for_force, deflection_factor,
+)
 
 
 def design_beam(input_dict):
@@ -50,13 +53,24 @@ def design_beam(input_dict):
     xu_max_ratio = get_xu_max_ratio(fy)
     xu_max = xu_max_ratio * d
 
-    mu_lim = (0.36 * fck * b * xu_max * (d - 0.42 * xu_max)) / 10**6
+    # Flanged (T/L) beams in sagging: the slab is the compression flange,
+    # Annex G-2.2. geo is None for rectangular sections.
+    geo = flange_geometry(input_dict)
+    if geo:
+        mu_lim = limiting(geo, fck, d, xu_max)[1] / 10**6
+    else:
+        mu_lim = (0.36 * fck * b * xu_max * (d - 0.42 * xu_max)) / 10**6
 
     # Step 3: Determine if singly or doubly reinforced
     if mu <= mu_lim:
         result = _design_singly_reinforced_beam(input_dict, d, mu_lim, xu_max)
     else:
         result = _design_doubly_reinforced_beam(input_dict, d, mu_lim, xu_max)
+    if geo:
+        result["flange"] = geo
+    note = flanged_note(input_dict)
+    if note:
+        result["flangeNote"] = note
 
     # Step 4: Reinforcement Detailing / Auto Bar Selection (Phase B gap from
     # the beam-design audit). Flexural design alone produces a required
@@ -162,12 +176,17 @@ def _design_singly_reinforced_beam(input_dict, d, mu_lim, xu_max):
     mu = input_dict["mu"]
     b = input_dict["b"]
 
-    ast = (
-        (0.5 * fck / fy)
-        * (1 - math.sqrt(1 - (4.6 * mu * 10**6) / (fck * b * d**2)))
-        * b
-        * d
-    )
+    geo = flange_geometry(input_dict)
+    if geo:
+        _, force = solve_for_moment(geo, fck, d, xu_max, mu * 10**6)
+        ast = force / (0.87 * fy)
+    else:
+        ast = (
+            (0.5 * fck / fy)
+            * (1 - math.sqrt(1 - (4.6 * mu * 10**6) / (fck * b * d**2)))
+            * b
+            * d
+        )
 
     result = {
         "isDoubly": False,
@@ -198,7 +217,11 @@ def _design_doubly_reinforced_beam(input_dict, d, mu_lim, xu_max):
     m2 = mu - mu_lim
 
     # Ast1 for balanced section
-    ast1 = (m1 * 10**6) / (0.87 * fy * (d - 0.42 * xu_max))
+    geo = flange_geometry(input_dict)
+    if geo:
+        ast1 = limiting(geo, fck, d, xu_max)[0] / (0.87 * fy)
+    else:
+        ast1 = (m1 * 10**6) / (0.87 * fy * (d - 0.42 * xu_max))
 
     # Calculate strain in compression steel
     d_prime = input_dict.get("dPrime") or 40
@@ -366,8 +389,11 @@ def _run_beam_checks(input_dict, result):
     # xu = xu_max by construction. Once bars are selected this check is
     # replaced by the provided-steel version in _verify_provided_section().
     fck = input_dict["fck"]
+    geo = flange_geometry(input_dict)
     if result["isDoubly"]:
         xu = result["xuMax"]
+    elif geo:
+        xu = solve_for_force(geo, fck, result["d"], 0.87 * fy * result["astTotal"])[0]
     else:
         xu = (0.87 * fy * result["astTotal"]) / (0.36 * fck * b)
     result["xu"] = xu
@@ -744,7 +770,11 @@ def _design_deflection(input_dict, result, span):
     ast_required = result["astTotal"]
     ast_provided = tension_bars["totalArea"]
 
-    pt = (100 * ast_provided) / (b * d)
+    # Flanged beams, Cl. 23.2.1(e): pt and pc for Fig. 4 and 5 are based on
+    # bf x d, and the basic ratio is reduced by a factor for bw/bf.
+    geo = flange_geometry(input_dict)
+    b_pct = geo["bf"] if geo else b
+    pt = (100 * ast_provided) / (b_pct * d)
     fs = 0.58 * fy * (ast_required / ast_provided)
     mt = min(2.0, 1 / (0.225 + 0.00322 * fs + 0.625 * math.log10(pt))) if pt > 0 else 2.0
 
@@ -754,7 +784,7 @@ def _design_deflection(input_dict, result, span):
         compression_bars = result.get("compressionBars")
         if compression_bars and compression_bars.get("fits"):
             asc_provided = compression_bars["totalArea"]
-            pc = (100 * asc_provided) / (b * d)
+            pc = (100 * asc_provided) / (b_pct * d)
             mc = get_modification_factor_compression(pc)
         # If compression bars aren't resolved yet, Mc conservatively stays
         # at 1.0 (no compression-steel benefit credited) rather than being
@@ -763,7 +793,8 @@ def _design_deflection(input_dict, result, span):
         # is still pending review elsewhere in the results.
 
     basic_ratio = BEAM_BASIC_SPAN_DEPTH_RATIO.get(support_type, BEAM_BASIC_SPAN_DEPTH_RATIO["simply_supported"])
-    allowable_ld = basic_ratio * mt * mc
+    flange_factor = deflection_factor(geo) if geo else 1.0
+    allowable_ld = basic_ratio * flange_factor * mt * mc
     actual_ld = (span * 1000) / d
 
     deflection_check = {
@@ -776,6 +807,7 @@ def _design_deflection(input_dict, result, span):
             "span": span,
             "supportType": support_type,
             "basicRatio": basic_ratio,
+            "flangeFactor": flange_factor,
             "pt": pt,
             "fs": fs,
             "modificationFactorTension": mt,
@@ -878,7 +910,7 @@ def _design_detailing(input_dict, result):
             fy, fck = input_dict["fy"], input_dict["fck"]
             d_t = tension_selection.get("effectiveDepthProvided") or (
                 D - cover - stirrup_dia - tension_selection["diameter"] / 2)
-            excess = 0.87 * fy * tension_selection["totalArea"] - 0.36 * fck * b * get_xu_max_ratio(fy) * d_t
+            excess = 0.87 * fy * tension_selection["totalArea"] - _balanced_force(input_dict, d_t)
             if result["fsc"] > result["fcc"]:
                 asc_balance = excess / (result["fsc"] - result["fcc"])
                 if asc_balance > asc_target:
@@ -924,10 +956,9 @@ def _cover_actual_depth(input_dict, result, selection, stirrup_dia, min_dia):
         d_act = selection.get("effectiveDepthProvided") or (D - cover - stirrup_dia - selection["diameter"] / 2)
         if d_act >= result["d"]:
             return selection
-        k = 4.6 * mu * 10**6 / (fck * b * d_act**2)
-        if k >= 1:
+        ast_act = _ast_singly(input_dict, d_act)
+        if ast_act is None:
             return selection
-        ast_act = (0.5 * fck / fy) * (1 - math.sqrt(1 - k)) * b * d_act
         if selection["totalArea"] >= ast_act:
             return selection
         nxt = select_beam_bars_with_layers(ast_act, b, D, cover, stirrup_dia)
@@ -953,7 +984,7 @@ def _balance_singly_with_top_steel(input_dict, result, tension, stirrup_dia):
     fck, fy = input_dict["fck"], input_dict["fy"]
     d_t = tension.get("effectiveDepthProvided") or (D - cover - stirrup_dia - tension["diameter"] / 2)
     xu_max = get_xu_max_ratio(fy) * d_t
-    excess = 0.87 * fy * tension["totalArea"] - 0.36 * fck * b * xu_max
+    excess = 0.87 * fy * tension["totalArea"] - _balanced_force(input_dict, d_t)
     if excess <= 0:
         return
     d_prime = input_dict.get("dPrime") or 40
@@ -998,7 +1029,7 @@ def _prefer_under_reinforced(input_dict, selection, stirrup_dia, asc_force=0.0, 
 
     def ast_limit(dia):
         d = D - cover - stirrup_dia - dia / 2
-        return (0.36 * fck * b * get_xu_max_ratio(fy) * d + asc_force) / (0.87 * fy)
+        return (_balanced_force(input_dict, d) + asc_force) / (0.87 * fy)
 
     if selection["totalArea"] <= ast_limit(selection["diameter"]):
         return selection
@@ -1018,6 +1049,32 @@ def _prefer_under_reinforced(input_dict, selection, stirrup_dia, asc_force=0.0, 
             )
             return chosen
     return selection
+
+
+def _balanced_force(input_dict, d):
+    """Concrete compression at xu = xu,max (N): 0.36 fck b xu,max for a
+    rectangle, Annex G-2.2 for a flanged section."""
+    fck, fy = input_dict["fck"], input_dict["fy"]
+    xu_max = get_xu_max_ratio(fy) * d
+    geo = flange_geometry(input_dict)
+    if geo:
+        return limiting(geo, fck, d, xu_max)[0]
+    return 0.36 * fck * input_dict["b"] * xu_max
+
+
+def _ast_singly(input_dict, d):
+    """Tension steel for Mu at effective depth d, or None above Mu,lim."""
+    b, fck, fy, mu = input_dict["b"], input_dict["fck"], input_dict["fy"], input_dict["mu"]
+    geo = flange_geometry(input_dict)
+    if geo:
+        xu_max = get_xu_max_ratio(fy) * d
+        if mu * 10**6 > limiting(geo, fck, d, xu_max)[1]:
+            return None
+        return solve_for_moment(geo, fck, d, xu_max, mu * 10**6)[1] / (0.87 * fy)
+    k = 4.6 * mu * 10**6 / (fck * b * d**2)
+    if k >= 1:
+        return None
+    return (0.5 * fck / fy) * (1 - math.sqrt(1 - k)) * b * d
 
 
 def _verify_provided_section(input_dict, result):
@@ -1073,17 +1130,27 @@ def _verify_provided_section(input_dict, result):
             fsc = get_compression_steel_stress(fy, d_prime / d_prov)
 
     xu_max = get_xu_max_ratio(fy) * d_prov
-    xu = (0.87 * fy * ast_prov - (fsc - fcc) * asc_prov) / (0.36 * fck * b)
-    xu = max(xu, 0.0)
-    # Moment of resistance per IS 456 Annex G-1.1(b), applied to the tension
-    # steel balanced by concrete (Ast1), plus the compression steel couple.
-    # Once xu reaches xu,max, extra steel adds nothing: use Mu,lim (G-1.1(c)).
     asc_force = (fsc - fcc) * asc_prov
-    if xu <= xu_max:
-        ast1 = max(0.87 * fy * ast_prov - asc_force, 0.0) / (0.87 * fy)
-        mu_conc = 0.87 * fy * ast1 * d_prov * (1 - ast1 * fy / (b * d_prov * fck))
+    geo = flange_geometry(input_dict)
+    if geo:
+        # Annex G-2.2: neutral axis from C = 0.87 fy Ast - (fsc - fcc) Asc,
+        # moment of the concrete block about the tension steel. Above
+        # xu,max the extra steel adds nothing (Mu,lim governs).
+        force = max(0.87 * fy * ast_prov - asc_force, 0.0)
+        xu, mu_conc = solve_for_force(geo, fck, d_prov, force)
+        if xu > xu_max:
+            mu_conc = limiting(geo, fck, d_prov, xu_max)[1]
     else:
-        mu_conc = 0.36 * fck * b * xu_max * (d_prov - 0.42 * xu_max)
+        xu = max((0.87 * fy * ast_prov - asc_force) / (0.36 * fck * b), 0.0)
+        # Moment of resistance per IS 456 Annex G-1.1(b), applied to the
+        # tension steel balanced by concrete (Ast1), plus the compression
+        # steel couple. Once xu reaches xu,max, extra steel adds nothing:
+        # use Mu,lim (G-1.1(c)).
+        if xu <= xu_max:
+            ast1 = max(0.87 * fy * ast_prov - asc_force, 0.0) / (0.87 * fy)
+            mu_conc = 0.87 * fy * ast1 * d_prov * (1 - ast1 * fy / (b * d_prov * fck))
+        else:
+            mu_conc = 0.36 * fck * b * xu_max * (d_prov - 0.42 * xu_max)
     mu_r = (mu_conc + asc_force * (d_prov - d_prime)) / 10**6
 
     result["providedSection"] = {

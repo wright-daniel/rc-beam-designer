@@ -14,7 +14,7 @@ const DEFAULTS: Form = {
   b: '230', D: '450', cover: '25', mainBarDia: '16', fck: '25', fy: '500', mu: '95',
   vu: '80', stirrupDia: '8', stirrupLegs: '2', stirrupFy: '',
   span: '5', supportType: 'simply_supported', supportWidth: '230', dPrime: '',
-  ductile: '',
+  ductile: '', sectionType: 'rectangular', Df: '125', bf: '',
 }
 
 const META_DEFAULTS: ReportMeta = { project: '', member: 'B1', preparedBy: '' }
@@ -45,6 +45,11 @@ function toInput(f: Form): BeamInput {
   }
   if (input.span !== undefined) input.supportType = f.supportType as BeamInput['supportType']
   if (f.ductile === 'yes') input.ductile = true
+  if (f.sectionType !== 'rectangular') {
+    input.sectionType = f.sectionType as BeamInput['sectionType']
+    input.Df = num('Df')
+    input.bf = num('bf')
+  }
   return input
 }
 
@@ -224,7 +229,7 @@ function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta
       <section className="card">
         <h2>Design summary</h2>
         <dl className="summary">
-          <div><dt>Section</dt><dd>{data.input.b} × {data.input.D} mm, {r.isDoubly ? 'doubly' : 'singly'} reinforced</dd></div>
+          <div><dt>Section</dt><dd>{r.flange ? `${r.flange.type}-beam, web ${data.input.b} × ${data.input.D} mm, flange ${fmt(r.flange.bf, 0)} × ${fmt(r.flange.Df, 0)} mm` : `${data.input.b} × ${data.input.D} mm`}, {r.isDoubly ? 'doubly' : 'singly'} reinforced</dd></div>
           <div><dt>Bottom bars</dt><dd>{r.tensionBars?.notation ?? 'No arrangement found'}</dd></div>
           <div><dt>Top bars</dt><dd>{r.compressionBars?.notation ?? r.topBars?.notation ?? (r.isDoubly ? 'No arrangement found' : 'Nominal hanger bars')}</dd></div>
           <div><dt>{r.ductile ? 'Hoops (IS 13920)' : 'Stirrups'}</dt><dd>{r.ductile?.notation ?? r.shear?.notation ?? 'Not designed (no Vu given)'}</dd></div>
@@ -337,7 +342,7 @@ export default function App() {
       <header>
         <div>
           <h1>RC Design Suite</h1>
-          <p className="subtitle">Rectangular beam design · IS 456:2000 · IS 13920:2016</p>
+          <p className="subtitle">Beam design (rectangular, T and L) · IS 456:2000 · IS 13920:2016</p>
         </div>
       </header>
 
@@ -345,10 +350,23 @@ export default function App() {
         <form className="card form" onSubmit={onSubmit}>
           <fieldset>
             <legend>Section</legend>
-            <NumberField name="b" label="Width b" unit="mm" error={errors.b} {...fieldProps} />
+            <SelectField
+              name="sectionType" label="Shape" options={['rectangular', 'T', 'L']}
+              render={(o) => ({ rectangular: 'Rectangular', T: 'T-beam (slab on both sides)', L: 'L-beam (slab on one side)' })[o as string] ?? String(o)}
+              error={errors.sectionType} {...fieldProps}
+            />
+            <NumberField name="b" label={form.sectionType === 'rectangular' ? 'Width b' : 'Web width bw'} unit="mm" error={errors.b} {...fieldProps} />
             <NumberField name="D" label="Overall depth D" unit="mm" error={errors.D} {...fieldProps} />
             <NumberField name="cover" label="Nominal cover" unit="mm" hint="To the stirrup" error={errors.cover} {...fieldProps} />
             <SelectField name="mainBarDia" label="Main bar (assumed)" options={BARS} unit="mm" error={errors.mainBarDia} {...fieldProps} />
+            {form.sectionType !== 'rectangular' && (
+              <>
+                <NumberField name="Df" label="Slab thickness Df" unit="mm" error={errors.Df} {...fieldProps} />
+                <NumberField name="bf" label="Flange width available" unit="mm" optional
+                  hint="Web + half the gap to the next beam each side. Blank: use the code width from the span"
+                  error={errors.bf} {...fieldProps} />
+              </>
+            )}
           </fieldset>
 
           <fieldset>

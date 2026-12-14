@@ -68,8 +68,24 @@ def compute_beam_cross_section_layout(context: dict[str, Any]) -> dict[str, Any]
     )
     bw, bh = geo["bw"], geo["bh"]
 
+    # Flanged beam: the flange overhang is drawn to scale up to 0.75 x the
+    # web width per side, then cut short (the real bf is printed below).
+    flange = context.get("flange")
+    left_px = right_px = 0.0
+    if flange:
+        scale = geo["scale"]
+        sides = 2 if flange["type"] == "T" else 1
+        over_px = (flange["bf"] - b) / sides * scale
+        drawn = min(over_px, 0.75 * bw)
+        right_px = drawn
+        left_px = drawn if sides == 2 else 0.0
+        df_px = flange["Df"] * scale
+
     top_notation = top_bars.get("notation") if (top_bars and top_count) else None
     metadata_lines = compute_beam_metadata(recommended, top_notation, shear)
+    if flange:
+        cut = " (flange cut short)" if right_px < over_px - 1e-6 else ""
+        metadata_lines.insert(0, f"{flange['type']}-beam: bf = {flange['bf']:.0f}, Df = {flange['Df']:.0f}{cut}")
     bottom_notation = recommended.get("notation", "N/A")
     warnings = compute_beam_warnings(
         geo["bottom_congested"], bottom_notation,
@@ -77,13 +93,18 @@ def compute_beam_cross_section_layout(context: dict[str, Any]) -> dict[str, Any]
     )
 
     # --- Region layout (Phase 9): header -> drawing -> metadata -> warnings
-    x0 = MARGIN + LEFT_DIM_SPACE
+    x0 = MARGIN + LEFT_DIM_SPACE + left_px
     y0 = MARGIN + HEADER_H + GAP
 
     shapes: list[dict[str, Any]] = [
         {"kind": "header", "x": x0, "y": MARGIN, "text": "Beam Cross-Section"},
-        {"kind": "outline", "x": x0 + geo["outline"]["x"], "y": y0 + geo["outline"]["y"],
-         "w": geo["outline"]["w"], "h": geo["outline"]["h"]},
+        ({"kind": "outline_poly", "points": [
+            (x0 - left_px, y0), (x0 + bw + right_px, y0), (x0 + bw + right_px, y0 + df_px),
+            (x0 + bw, y0 + df_px), (x0 + bw, y0 + bh), (x0, y0 + bh), (x0, y0 + df_px),
+            (x0 - left_px, y0 + df_px)]}
+         if flange else
+         {"kind": "outline", "x": x0 + geo["outline"]["x"], "y": y0 + geo["outline"]["y"],
+          "w": geo["outline"]["w"], "h": geo["outline"]["h"]}),
         {"kind": "cover_line", "x": x0 + geo["cover_rect"]["x"], "y": y0 + geo["cover_rect"]["y"],
          "w": geo["cover_rect"]["w"], "h": geo["cover_rect"]["h"]},
     ]
@@ -107,7 +128,8 @@ def compute_beam_cross_section_layout(context: dict[str, Any]) -> dict[str, Any]
     if geo["top_bars"]:
         last_x, last_y, _ = geo["top_bars"][-1]
         shapes.append({
-            "kind": "as_label", "x": x0 + bw + AS_LABEL_GAP, "y": y0 + last_y, "text": "As\u2032",
+            "kind": "as_label", "x": x0 + bw + AS_LABEL_GAP, "y": y0 + max(last_y, (df_px + 12) if flange else 0),
+            "text": "As\u2032",
         })
 
     # Dimension lines (Phase 7) — horizontal below, vertical to the left.
@@ -120,7 +142,7 @@ def compute_beam_cross_section_layout(context: dict[str, Any]) -> dict[str, Any]
     dim_v = geo["dim_v"]
     shapes.append({
         "kind": "dim_v",
-        "y1": y0 + dim_v["y1"], "y2": y0 + dim_v["y2"], "x": x0 + dim_v["x"],
+        "y1": y0 + dim_v["y1"], "y2": y0 + dim_v["y2"], "x": x0 + dim_v["x"] - left_px,
         "ext_from_x": x0 + dim_v["ext_from_x"], "text": dim_v["text"],
     })
 
@@ -142,7 +164,7 @@ def compute_beam_cross_section_layout(context: dict[str, Any]) -> dict[str, Any]
 
     content_bottom = warnings_top + len(warnings) * WARNING_LINE_H
 
-    width_candidates = [x0 + bw + MARGIN + 28]  # +28: room for As/As' label
+    width_candidates = [x0 + bw + right_px + MARGIN + 28]  # +28: room for As/As' label
     width_candidates += [x0 + _text_width_px(t, 12) + MARGIN for t in metadata_lines]
     width_candidates += [x0 + _text_width_px(t, 11) + MARGIN for t in warnings]
     width = max(width_candidates)
