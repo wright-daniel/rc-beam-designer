@@ -1,0 +1,132 @@
+"""
+api/main.py
+
+Web API for RC Design Suite. Thin layer over the existing, verified design
+engine: it validates input, calls the engine, and returns the engine's own
+result plus the presentation pieces the desktop app already builds (summary
+rows, engineering notes, recommendations, section drawing). It contains no
+engineering calculations of its own.
+
+Run locally from the repository root:
+
+    pip install -r requirements.txt
+    uvicorn api.main:app --reload
+
+Then open http://localhost:8000/docs for the interactive API docs.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from pathlib import Path
+from typing import Any, Literal, Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from beam_design import design_beam
+from drawing.context_builder import DrawingContextError, build_beam_drawing_context
+from drawing.svg_renderer import render_beam_cross_section
+from ui.notes import build_beam_notes
+from ui.recommendations import build_recommendations
+from validation import validate_beam_input
+
+API_VERSION = "0.1.0"
+ENGINE_VERSION = "1.2.0-dev"
+DESIGN_CODE = "IS 456:2000"
+
+app = FastAPI(
+    title="RC Design Suite API",
+    version=API_VERSION,
+    description=(
+        "Reinforced concrete member design per IS 456:2000. Preliminary design "
+        "tool: results must be checked by a qualified structural engineer."
+    ),
+)
+
+# The Vite dev server runs on :5173; production serves the built frontend
+# from this same app, so no CORS is needed there.
+_dev_origins = os.environ.get("RCDS_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in _dev_origins.split(",") if o.strip()],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+
+
+class BeamInput(BaseModel):
+    """Rectangular beam design input. Units: mm, N/mm², kN·m, kN, m."""
+
+    b: float = Field(..., gt=0, description="Beam width (mm)", examples=[230])
+    D: float = Field(..., gt=0, description="Overall depth (mm)", examples=[450])
+    cover: float = Field(..., gt=0, description="Nominal cover to stirrups (mm)", examples=[25])
+    mainBarDia: int = Field(..., description="Assumed main bar diameter (mm)", examples=[16])
+    fck: int = Field(..., description="Concrete grade fck (N/mm²)", examples=[25])
+    fy: int = Field(..., description="Main steel grade fy (N/mm²)", examples=[500])
+    mu: float = Field(..., gt=0, description="Factored bending moment Mu (kN·m)", examples=[95])
+    vu: Optional[float] = Field(None, ge=0, description="Factored shear Vu (kN); omit to skip shear")
+    stirrupDia: Optional[int] = Field(None, description="Stirrup diameter (mm), default 8")
+    stirrupLegs: Optional[int] = Field(None, description="Stirrup legs (2, 4 or 6), default 2")
+    stirrupFy: Optional[int] = Field(None, description="Stirrup steel grade (N/mm²); capped at 415 in design")
+    dPrime: Optional[float] = Field(None, gt=0, description="Cover to compression steel centroid (mm)")
+    span: Optional[float] = Field(None, gt=0, description="Effective span (m); omit to skip deflection")
+    supportType: Optional[Literal["simply_supported", "continuous", "cantilever"]] = None
+    supportWidth: Optional[float] = Field(None, gt=0, description="Support width (mm) for anchorage")
+
+
+def _clean(value: Any) -> Any:
+    """Make the engine's result JSON-safe: NaN/inf become null, tuples lists."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(k): _clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_clean(v) for v in value]
+    return value
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok", "api": API_VERSION, "engine": ENGINE_VERSION, "code": DESIGN_CODE}
+
+
+@app.post("/api/beam/design")
+def beam_design(payload: BeamInput) -> dict[str, Any]:
+    inputs = payload.model_dump(exclude_none=True)
+
+    validation = validate_beam_input(inputs)
+    if not validation.is_valid:
+        raise HTTPException(
+            status_code=422,
+            detail=[{"field": e.field, "message": e.message} for e in validation.errors],
+        )
+
+    try:
+        result = design_beam(inputs)
+    except (ValueError, ZeroDivisionError) as exc:  # engine refuses the section
+        raise HTTPException(status_code=422, detail=[{"field": None, "message": str(exc)}])
+
+    try:
+        svg = render_beam_cross_section(build_beam_drawing_context(inputs, result))
+    except DrawingContextError:
+        svg = None
+
+    return _clean({
+        "meta": {"engine": ENGINE_VERSION, "code": DESIGN_CODE},
+        "input": inputs,
+        "result": result,
+        "notes": [{"category": c, "text": t} for c, t in build_beam_notes(result)],
+        "recommendations": build_recommendations(result),
+        "svg": svg,
+    })
+
+
+# Serve the built React app (web/dist) when it exists, so one process can
+# host both the API and the page in production.
+_dist = Path(__file__).resolve().parent.parent / "web" / "dist"
+if _dist.is_dir():
+    app.mount("/", StaticFiles(directory=_dist, html=True), name="web")

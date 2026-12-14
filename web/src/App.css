@@ -1,0 +1,66 @@
+.app { max-width: 1240px; margin: 0 auto; padding: 16px; }
+
+header { display: flex; align-items: center; justify-content: space-between; padding: 8px 0 16px; }
+h1 { margin: 0; font-size: 1.5rem; }
+.subtitle { margin: 2px 0 0; color: var(--muted); }
+h2 { font-size: 1.05rem; margin: 0 0 12px; }
+
+main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; align-items: start; }
+@media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.output .card + .card, .results > * + * { margin-top: 16px; }
+
+.form fieldset { border: 0; padding: 0; margin: 0 0 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.form legend { font-weight: 600; margin-bottom: 8px; font-size: 0.95rem; }
+.field { display: flex; flex-direction: column; gap: 3px; font-size: 0.85rem; min-width: 0; }
+.field-label em { color: var(--muted); font-style: normal; font-size: 0.75rem; }
+.field-input { min-width: 0; display: flex; align-items: center; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.field-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px #1f5fbf22; }
+.field input, .field select { flex: 1; width: 100%; min-width: 0; border: 0; background: transparent; padding: 7px 8px; font: inherit; outline: none; }
+.unit { color: var(--muted); font-size: 0.8rem; padding-right: 8px; white-space: nowrap; }
+.hint { color: var(--muted); font-size: 0.75rem; }
+.has-error .field-input { border-color: var(--bad); }
+.error-text, .form-error { color: var(--bad); font-size: 0.8rem; }
+.form-error { margin-bottom: 10px; }
+
+button { width: 100%; padding: 11px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+button:disabled { opacity: 0.6; cursor: wait; }
+
+.verdict { border-radius: 10px; padding: 14px 16px; border: 1px solid; }
+.verdict-title { font-size: 1.3rem; font-weight: 700; }
+.verdict.ok { background: var(--ok-bg); border-color: #b7dfc3; color: var(--ok); }
+.verdict.warn { background: var(--warn-bg); border-color: #f0d48e; color: var(--warn); }
+.verdict.bad { background: var(--bad-bg); border-color: #f4b8b1; color: var(--bad); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.chip { font-size: 0.78rem; padding: 2px 9px; border-radius: 999px; background: #fff; border: 1px solid currentColor; }
+.chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); } .chip.muted { color: var(--muted); }
+
+.summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 20px; margin: 0; }
+.summary dt { color: var(--muted); font-size: 0.8rem; }
+.summary dd { margin: 0; font-weight: 600; }
+
+.section-svg { display: block; max-width: 420px; width: 100%; margin: 0 auto; }
+
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+th { text-align: left; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 6px 8px; }
+td { border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; }
+.num { text-align: right; white-space: nowrap; }
+.row-note { color: var(--muted); font-size: 0.8rem; margin-top: 3px; }
+
+.badge { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.badge.ok { background: var(--ok-bg); color: var(--ok); }
+.badge.warn { background: var(--warn-bg); color: var(--warn); }
+.badge.bad { background: var(--bad-bg); color: var(--bad); }
+.badge.muted { background: #eef0f3; color: var(--muted); }
+
+.rec + .rec { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.rec-title { font-weight: 600; }
+.rec p { margin: 6px 0; color: var(--muted); }
+.rec ul, .notes { margin: 6px 0 0; padding-left: 20px; }
+.prio { color: var(--muted); font-size: 0.75rem; }
+
+.empty p { color: var(--muted); margin: 0; }
+
+footer { color: var(--muted); font-size: 0.8rem; text-align: center; padding: 24px 0 8px; }

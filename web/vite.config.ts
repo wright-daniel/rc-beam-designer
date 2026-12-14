@@ -1,0 +1,13 @@
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
+// During development the page runs on :5173 and forwards /api calls to the
+// FastAPI server on :8000 (start it with `uvicorn api.main:app --reload`).
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    proxy: {
+      '/api': 'http://localhost:8000',
+    },
+  },
+})
