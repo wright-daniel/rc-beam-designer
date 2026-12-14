@@ -577,7 +577,9 @@ def _s7_schema_validation():
     r = subprocess.run([sys.executable, "test_schema_validation.py"],
                        capture_output=True, text=True)
     assert r.returncode == 0, f"test_schema_validation failed:\n{r.stdout[-500:]}"
-    assert "1137/1137" in r.stdout, f"Expected 1137/1137: {r.stdout[-200:]}"
+    # Count grows as checks are added (e.g. momentCapacity in 1.2.0), so
+    # assert "no failures" rather than a frozen total.
+    assert ", 0 failed" in r.stdout, f"Schema validation failures: {r.stdout[-200:]}"
 
 def _s7_phase_d():
     r = subprocess.run([sys.executable, "test_schema_phase_d.py"],
@@ -591,7 +593,7 @@ def _s7_optimizer():
     assert r.returncode == 0
     assert "108" in r.stdout and "0 failed" in r.stdout
 
-_case("S7", "1122 schema tests",      _s7_schema_validation)
+_case("S7", "Schema validation tests",      _s7_schema_validation)
 _case("S7", "246 phase-D tests",      _s7_phase_d)
 _case("S7", "108 optimizer tests",    _s7_optimizer)
 

@@ -2,6 +2,36 @@
 
 ---
 
+## Version 1.2.0-dev (Phase 0 beam fixes)
+
+*Beam correctness release. All changes are on the safe side or replace
+placeholder checks with real ones.*
+
+1. **Stirrup strength capped at 415 N/mm² (Cl. 40.4).** Shear design used the
+   main-bar fy, so Fe500 stirrup spacing was about 20% too wide. Design now
+   uses `fyv = min(stirrupFy or fy, 415)`; new optional input `stirrupFy`.
+2. **Effective depth includes the stirrup (Cl. 26.4.1).** Nominal cover is
+   to the outermost steel, so `d = D − cover − stirrup − bar/2`. Previously
+   d was overstated by the stirrup diameter. Reference cases RC-BM-001/002
+   updated with independently hand-computed values.
+3. **Neutral-axis check is real.** It used to compare xu,max with itself.
+   It now computes xu from the steel actually provided and flags
+   over-reinforced sections (xu > xu,max, Cl. 38.1).
+4. **Moment of resistance re-verified with provided bars.** New
+   `momentCapacity` check computes Mu,R at the actual effective depth (bar
+   size actually chosen, multi-layer centroid when stacked). This resolves
+   the old multi-layer "review manually" flag and catches the case where
+   the chosen bar diameter differs from the assumed one.
+5. **Bar selection avoids over-reinforcement.** For singly reinforced beams,
+   if the fewest-bar option would make the section over-reinforced, the
+   first optimizer alternative that stays under-reinforced is chosen.
+
+Tests: `tests/beam/test_phase0_fixes.py` (12 tests, hand-calc based).
+`pytest.ini` limits pytest to `tests/`; a GitHub Actions workflow runs the
+unit tests, reference cases and stress suite.
+
+---
+
 ## Version 1.1.0
 
 *Engineering correctness release. Three substantive IS 456 defects corrected,

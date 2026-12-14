@@ -405,6 +405,7 @@ _CHECK_METADATA: dict[str, dict] = {
     "designMoment":           {"unit": "kN·m",  "comparator": "≥"},
     # ── Beam ──────────────────────────────────────────────────────────────
     "neutralAxis":            {"unit": "mm",    "comparator": "≤"},
+    "momentCapacity":         {"unit": "kN·m",  "comparator": "≥"},
     "providedTensionSteel":   {"unit": "mm²",   "comparator": "≥"},
     "shearSectionAdequacy":   {"unit": "N/mm²", "comparator": "≤"},
     "shearReinforcementSpacing": {"unit": "mm", "comparator": "≤"},
