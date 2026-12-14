@@ -63,9 +63,9 @@ app.add_middleware(
 
 
 class BeamInput(BaseModel):
-    """Rectangular beam design input. Units: mm, N/mm², kN·m, kN, m."""
+    """Beam design input (rectangular, T or L). Units: mm, N/mm², kN·m, kN, m."""
 
-    b: float = Field(..., gt=0, description="Beam width (mm)", examples=[230])
+    b: float = Field(..., gt=0, description="Beam (web) width (mm)", examples=[230])
     D: float = Field(..., gt=0, description="Overall depth (mm)", examples=[450])
     cover: float = Field(..., gt=0, description="Nominal cover to stirrups (mm)", examples=[25])
     mainBarDia: int = Field(..., description="Assumed main bar diameter (mm)", examples=[16])
@@ -81,6 +81,12 @@ class BeamInput(BaseModel):
     supportType: Optional[Literal["simply_supported", "continuous", "cantilever"]] = None
     supportWidth: Optional[float] = Field(None, gt=0, description="Support width (mm) for anchorage")
     ductile: Optional[bool] = Field(None, description="Apply IS 13920:2016 ductile detailing (seismic frames)")
+    sectionType: Optional[Literal["rectangular", "T", "L"]] = Field(
+        None, description="rectangular (default), T or L (slab acts as the compression flange)")
+    Df: Optional[float] = Field(None, gt=0, description="Flange (slab) thickness (mm), for T and L beams")
+    bf: Optional[float] = Field(None, gt=0, description=(
+        "Flange width available (mm): web plus half the clear gap to the next beam on each flanged side. "
+        "Optional when span is given; the code width (Cl. 23.1.2) is used and capped by this."))
 
 
 class ReportMeta(BaseModel):

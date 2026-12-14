@@ -50,8 +50,48 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
     xu_max = result["xuMax"]
     mu_lim = result["muLim"]
     sections: list[dict[str, Any]] = []
+    geo = result.get("flange")
+
+    # 0. Flanged section ---------------------------------------------------
+    if geo:
+        fl: list[dict[str, Any]] = []
+        if geo.get("bfCode"):
+            l0_note = ("l0 = 0.7 x span (continuous)" if (inputs.get("supportType") == "continuous")
+                       else "l0 = span (simply supported)")
+            k = "6" if geo["type"] == "T" else "12"
+            m = "6" if geo["type"] == "T" else "3"
+            fl.append(_step("Effective flange width by code", f"bf = {geo['formula']}",
+                            f"{_n(geo['l0'],0)}/{k} + {_n(b,0)} + {m} x {_n(geo['Df'],0)}",
+                            geo["bfCode"], "mm", "Cl. 23.1.2", l0_note))
+        if geo.get("bfActual"):
+            fl.append(_step("Flange width available", None, "as given", geo["bfActual"], "mm", "Cl. 23.1.2",
+                            "bw plus half the clear distance to the next beam on each flanged side."))
+        fl.append(_step("Effective flange width used", None, None, geo["bf"], "mm", "Cl. 23.1.2",
+                        f"{'T' if geo['type'] == 'T' else 'L'}-beam, flange thickness Df = {_n(geo['Df'],0)} mm, "
+                        f"web width bw = {_n(b,0)} mm.", key="bf"))
+        sections.append({"title": f"{geo['type']}-beam flange", "steps": fl})
+    elif result.get("flangeNote"):
+        sections.append({"title": "Flange", "steps": [
+            _step("Section acts as a rectangle", None, None, None, "", "Cl. 23.1.2", result["flangeNote"])]})
 
     # 1. Section and materials -------------------------------------------
+    if geo:
+        df_d = geo["Df"] / d
+        yf_note = ("Df/d <= 0.2, so yf = Df." if df_d <= 0.2
+                   else "Df/d > 0.2, so yf = 0.15 xu,max + 0.65 Df (not more than Df).")
+        if xu_max <= geo["Df"]:
+            mulim_step = _step("Limiting moment of resistance", "Mu,lim = 0.36 fck bf xu,max (d - 0.42 xu,max)",
+                               f"xu,max = {_n(xu_max)} <= Df = {_n(geo['Df'],0)}: rectangle of width bf",
+                               mu_lim, "kN.m", "Annex G-2.2", key="muLim")
+        else:
+            mulim_step = _step("Limiting moment of resistance",
+                               "Mu,lim = 0.36 fck bw xu,max (d - 0.42 xu,max) + 0.45 fck (bf - bw) yf (d - yf/2)",
+                               f"bf = {_n(geo['bf'],0)}, bw = {_n(b,0)}, Df/d = {_n(df_d,3)}",
+                               mu_lim, "kN.m", "Annex G-2.2", yf_note, key="muLim")
+    else:
+        mulim_step = _step("Limiting moment of resistance", "Mu,lim = 0.36 fck b xu,max (d - 0.42 xu,max)",
+                           f"0.36 x {fck} x {_n(b,0)} x {_n(xu_max)} x ({_n(d)} - 0.42 x {_n(xu_max)}) / 10^6",
+                           mu_lim, "kN.m", "Annex G-1.1(c)", key="muLim")
     sections.append({
         "title": "Section and materials",
         "steps": [
@@ -61,9 +101,7 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
             _step("Limiting neutral axis depth", "xu,max = (xu,max/d) x d",
                   f"{ratio} x {_n(d)}", xu_max, "mm", "Cl. 38.1", f"xu,max/d = {ratio} for Fe{fy}.",
                   key="xuMax"),
-            _step("Limiting moment of resistance", "Mu,lim = 0.36 fck b xu,max (d - 0.42 xu,max)",
-                  f"0.36 x {fck} x {_n(b,0)} x {_n(xu_max)} x ({_n(d)} - 0.42 x {_n(xu_max)}) / 10^6",
-                  mu_lim, "kN.m", "Annex G-1.1(c)", key="muLim"),
+            mulim_step,
             _step("Section type", "Compare Mu with Mu,lim", f"Mu = {_n(mu)} kN.m "
                   f"{'>' if result['isDoubly'] else '<='} Mu,lim = {_n(mu_lim)} kN.m",
                   None, "", None,
@@ -74,7 +112,19 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
 
     # 2. Flexural steel ---------------------------------------------------
     flex: list[dict[str, Any]] = []
-    if not result["isDoubly"]:
+    if geo and not result["isDoubly"]:
+        xu_d = result.get("xu")
+        in_flange = xu_d is not None and xu_d <= geo["Df"] * (1 + 1e-9)
+        flex += [
+            _step("Neutral axis depth for Mu", "Solve Mu = moment of the concrete block at xu",
+                  None, xu_d, "mm", "Annex G-2.2",
+                  f"xu <= Df = {_n(geo['Df'],0)} mm: neutral axis in the flange, the section acts as a "
+                  f"rectangle of width bf = {_n(geo['bf'],0)} mm." if in_flange else
+                  f"xu > Df = {_n(geo['Df'],0)} mm: neutral axis in the web.", key="xuDesign"),
+            _step("Tension steel required", "Ast = C / (0.87 fy), C = concrete compression at xu",
+                  None, result["astTotal"], "mm2", "Annex G-2.2", key="astTotal"),
+        ]
+    elif not result["isDoubly"]:
         flex.append(_step(
             "Tension steel required",
             "Ast = (0.5 fck/fy) [1 - sqrt(1 - 4.6 Mu / (fck b d^2))] b d",
@@ -83,6 +133,8 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
     else:
         m2 = mu - mu_lim
         flex += [
+            _step("Balanced tension steel", "Ast1 = C,lim / (0.87 fy), C,lim = concrete compression at xu,max",
+                  None, result["ast1"], "mm2", "Annex G-2.2", key="ast1") if geo else
             _step("Balanced tension steel", "Ast1 = Mu,lim / (0.87 fy (d - 0.42 xu,max))",
                   f"{_n(mu_lim)}x10^6 / (0.87 x {fy} x ({_n(d)} - 0.42 x {_n(xu_max)}))",
                   result["ast1"], "mm2", "Annex G-1.2", key="ast1"),
@@ -128,6 +180,22 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
         asc_term = ""
         if ps["ascProvided"]:
             asc_term = " - (fsc - fcc) Asc"
+        if geo:
+            prov += [
+                _step("Actual effective depth", "d = centroid of bars provided", None, ps["dProvided"], "mm"),
+                _step("Neutral axis depth (provided steel)",
+                      "Concrete compression = 0.87 fy Ast" + asc_term, None, ps["xu"], "mm", "Annex G-2.2",
+                      ("In the flange (xu <= Df). " if ps["xu"] <= geo["Df"] * (1 + 1e-9) else "In the web (xu > Df). ")
+                      + ("OK: xu <= xu,max (under-reinforced)." if ps["xu"] <= ps["xuMax"] * (1 + 1e-9)
+                         else f"Not OK: xu > xu,max = {_n(ps['xuMax'])} mm (over-reinforced)."), key="xuProvided"),
+                _step("Moment of resistance", "Mu,R = moment of the concrete block about the tension steel" +
+                      (" + (fsc - fcc) Asc (d - d')" if ps["ascProvided"] else ""),
+                      None, ps["muR"], "kN.m", "Annex G-2.2",
+                      f"{'OK' if mu <= ps['muR'] * (1 + 1e-9) else 'Not OK'}: Mu = {_n(mu)} kN.m "
+                      f"{'<=' if mu <= ps['muR'] * (1 + 1e-9) else '>'} Mu,R.", key="muR"),
+            ]
+            ps = None
+    if ps:
         prov += [
             _step("Actual effective depth", "d = centroid of bars provided", None, ps["dProvided"], "mm"),
             _step("Neutral axis depth (provided steel)",
@@ -193,11 +261,14 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
                   "Cl. 23.2.1(a)"),
             _step("Steel stress at service", "fs = 0.58 fy (Ast,req / Ast,prov)", None, bd["fs"], "N/mm2",
                   "Cl. 23.2.1(c), Fig. 4"),
+            *([_step("Flanged beam factor", "0.8 at bw/bf <= 0.3, linear to 1.0 at bw/bf = 1",
+                     f"bw/bf = {_n(b / geo['bf'],2)}", bd.get("flangeFactor"), "", "Cl. 23.2.1(e)",
+                     "pt and pc below are based on bf x d.")] if geo else []),
             _step("Tension modification factor", "Mt (Fig. 4)", f"pt = {_n(bd['pt'],2)}%, fs = {_n(bd['fs'])}",
                   bd["modificationFactorTension"], "", "Fig. 4"),
             _step("Compression modification factor", "Mc (Fig. 5)", f"pc = {_n(bd['pc'],2)}%",
                   bd["modificationFactorCompression"], "", "Fig. 5"),
-            _step("Allowable L/d", "basic x Mt x Mc", None, bd["allowableLd"], "", None, key="allowableLd"),
+            _step("Allowable L/d", "basic x flange factor x Mt x Mc" if geo else "basic x Mt x Mc", None, bd["allowableLd"], "", None, key="allowableLd"),
             _step("Actual L/d", "L / d", f"{_n(bd['span'],2)}x10^3 / {_n(d)}", bd["actualLd"], "", None,
                   "OK." if dc["status"] == "SAFE" else "Not OK: increase depth.", key="actualLd"),
         ]})

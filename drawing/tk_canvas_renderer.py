@@ -42,6 +42,9 @@ def draw_beam_cross_section(canvas, context: dict[str, Any]) -> None:
                 shape["x"], shape["y"], shape["x"] + shape["w"], shape["y"] + shape["h"],
                 outline="black", width=2,
             )
+        elif kind == "outline_poly":
+            flat = [c for pt in shape["points"] for c in pt]
+            canvas.create_polygon(*flat, fill="", outline="black", width=2)
         elif kind == "cover_line":
             canvas.create_rectangle(
                 shape["x"], shape["y"], shape["x"] + shape["w"], shape["y"] + shape["h"],

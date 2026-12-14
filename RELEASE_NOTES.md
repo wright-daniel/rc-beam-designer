@@ -2,6 +2,24 @@
 
 ---
 
+## Unreleased: Phase 1 step 4 (flanged T and L beams)
+
+- **T and L beams** (`flanged_beam.py`, inputs `sectionType: "T" | "L"`, `Df`,
+  optional `bf`): effective flange width per IS 456 Cl. 23.1.2 (l0 = span,
+  or 0.7 x span for continuous beams), capped by the width actually
+  available when given. Flexure per Annex G-2.2 with the neutral axis in the
+  flange or the web (yf rule for Df/d > 0.2), singly or doubly reinforced;
+  provided-steel capacity re-checked the same way. Shear, minimum steel, bar
+  spacing and IS 13920 limits use the web width. Deflection uses pt on bf x d
+  and the Cl. 23.2.1(e) flanged reduction factor.
+- Cantilevers (hogging, slab in tension) are designed as rectangles of the
+  web width, with a note saying so.
+- Report adds a flange section and G-2.2 working; the drawing shows the
+  flange; the web page adds a shape choice, slab thickness and flange width.
+- Known limit: as for rectangular beams, a few very heavily loaded
+  multi-layer cases (e.g. 450 mm deep at 500 kN.m) still end UNSAFE on the
+  capacity check rather than being redesigned automatically.
+
 ## Unreleased: Phase 1 step 3 (IS 13920 ductile detailing)
 
 - **IS 13920:2016 beam detailing** (`ductile_beam.py`, input `ductile: true`):

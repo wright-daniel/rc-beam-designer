@@ -48,6 +48,11 @@ def render_beam_cross_section(context: dict[str, Any]) -> str:
                 f'<rect x="{shape["x"]}" y="{shape["y"]}" width="{shape["w"]}" '
                 f'height="{shape["h"]}" fill="none" stroke="black" stroke-width="2"/>'
             )
+        elif kind == "outline_poly":
+            pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in shape["points"])
+            svg_parts.append(
+                f'<polygon points="{pts}" fill="none" stroke="black" stroke-width="2"/>'
+            )
         elif kind == "cover_line":
             svg_parts.append(
                 f'<rect x="{shape["x"]}" y="{shape["y"]}" width="{shape["w"]}" '

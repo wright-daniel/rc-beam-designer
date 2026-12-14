@@ -186,6 +186,25 @@ def validate_beam_input(input_dict):
             f"Beam support type must be one of: {', '.join(VALID_BEAM_SUPPORT_TYPES)}",
         ))
 
+    # Flanged (T/L) beams: flange thickness Df is required, and the
+    # effective flange width needs either the span (Cl. 23.1.2) or a
+    # flange width given directly.
+    section_type = input_dict.get("sectionType") or "rectangular"
+    if section_type not in ("rectangular", "T", "L"):
+        errors.append(ValidationError("sectionType", "Section type must be rectangular, T or L"))
+    elif section_type != "rectangular":
+        Df = input_dict.get("Df")
+        bf = input_dict.get("bf")
+        if not Df or Df <= 0:
+            errors.append(ValidationError("Df", "Flange (slab) thickness Df is required for a T or L beam (mm)"))
+        elif Df >= D:
+            errors.append(ValidationError("Df", "Flange thickness Df must be less than overall depth D"))
+        if bf is not None and bf <= b:
+            errors.append(ValidationError("bf", "Flange width bf must be more than the web width b (mm)"))
+        if not span and not bf:
+            errors.append(ValidationError(
+                "bf", "Give the span or the flange width bf so the effective flange width can be found"))
+
     return ValidationResult(len(errors) == 0, errors)
 
 

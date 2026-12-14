@@ -49,7 +49,7 @@ def _num(x: Any, digits: int = 2) -> str:
 
 
 def _section_drawing(inputs, result, max_w, max_h):
-    from reportlab.graphics.shapes import Circle, Drawing, Group, Line, Rect, String
+    from reportlab.graphics.shapes import Circle, Drawing, Group, Line, Polygon, Rect, String
     from reportlab.lib import colors
 
     try:
@@ -73,6 +73,11 @@ def _section_drawing(inputs, result, max_w, max_h):
             if k == "cover_line":
                 r.strokeDashArray = [4, 3]
             g.add(r)
+        elif k == "outline_poly":
+            pts = []
+            for x, y in sh["points"]:
+                pts += [x, Y(y)]
+            g.add(Polygon(pts, fillColor=None, strokeColor=colors.black, strokeWidth=2))
         elif k == "bar":
             g.add(Circle(sh["cx"], Y(sh["cy"]), sh["r"], fillColor=colors.black, strokeColor=None))
         elif k in ("as_label", "metadata_line", "header"):
@@ -190,7 +195,11 @@ def generate_beam_calc_pdf(inputs: dict[str, Any], result: dict[str, Any],
     story.append(Paragraph("1. Design data", sH2))
     sup = {"simply_supported": "Simply supported", "continuous": "Continuous", "cantilever": "Cantilever"}
     data = [
-        ["Width b", f"{inputs['b']:.0f} mm"], ["Overall depth D", f"{inputs['D']:.0f} mm"],
+        ["Width b" if not result.get("flange") else "Web width bw", f"{inputs['b']:.0f} mm"],
+        ["Overall depth D", f"{inputs['D']:.0f} mm"],
+        *([[f"{result['flange']['type']}-beam flange",
+            f"Df = {result['flange']['Df']:.0f} mm, effective bf = {result['flange']['bf']:.0f} mm"]]
+          if result.get("flange") else []),
         ["Nominal cover (to stirrup)", f"{inputs['cover']:.0f} mm"],
         ["Concrete", f"M{inputs['fck']}  (fck = {inputs['fck']} N/mm2)"],
         ["Main steel", f"Fe{inputs['fy']}  (fy = {inputs['fy']} N/mm2)"],
