@@ -1,0 +1,54 @@
+"""
+browser/build_engine.py
+
+Copies the design engine's Python files next to the in-browser build of the
+web page (web: npm run build:browser), as engine/<path>.py plus
+engine/files.json listing them. The page loads Pyodide from jsDelivr and
+writes these files into it.
+
+Usage: python browser/build_engine.py web/dist-browser
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Everything service/browser.py imports, directly or not. The PDF and Excel
+# exports (reportlab, openpyxl) are made in the page instead, so
+# reports/beam_pdf.py is left out.
+FILES = [
+    "beam_design.py", "beam_loads.py", "constants.py", "database.py",
+    "ductile_beam.py", "flanged_beam.py", "reinforcement_optimizer.py", "schema.py", "validation.py",
+    "drawing/__init__.py", "drawing/context_builder.py", "drawing/geometry_builder.py",
+    "drawing/layout.py", "drawing/metadata_builder.py", "drawing/svg_renderer.py",
+    "engineering/__init__.py", "engineering/rules/__init__.py", "engineering/rules/beam_rules.py",
+    "engineering/rules/column_rules.py", "engineering/rules/footing_rules.py",
+    "engineering/rules/slab_rules.py",
+    "reports/__init__.py", "reports/beam_bbs.py", "reports/beam_calc_steps.py",
+    "service/__init__.py", "service/beam_service.py", "service/browser.py",
+    "ui/__init__.py", "ui/notes.py", "ui/recommendations.py",
+]
+
+
+def build(out: Path) -> None:
+    dest = out / "engine"
+    if dest.exists():
+        shutil.rmtree(dest)
+    for name in FILES:
+        target = dest / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / name, target)
+    (dest / "files.json").write_text(json.dumps(FILES), encoding="utf-8")
+    size = sum((ROOT / n).stat().st_size for n in FILES)
+    print(f"Engine copied to {dest}: {len(FILES)} files, {size / 1e3:.0f} kB")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    build(Path(sys.argv[1]).resolve())
