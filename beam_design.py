@@ -27,7 +27,59 @@ from flanged_beam import (
 
 
 def design_beam(input_dict):
-    """input_dict keys: b, D, cover, mainBarDia, fck, fy, mu, dPrime (optional)"""
+    """input_dict keys: b, D, cover, mainBarDia, fck, fy, mu, dPrime (optional)
+
+    The flexural design assumes the bars sit in one layer of the assumed
+    main bar size. When the bars chosen need two or three layers (or the top
+    bars sit lower than d' assumed), the steel centroid moves and the
+    section can fall short of Mu or become over-reinforced. The design is
+    then repeated at the effective depths the bars actually give, up to
+    three times, and the better result kept.
+    """
+    result = _design_beam_once(input_dict)
+    best, current, current_in = result, result, input_dict
+    for _ in range(4):
+        if _flexure_failures(best) == 0:
+            break
+        ps = current.get("providedSection")
+        if not ps:
+            break
+        d_new = ps["dProvided"]
+        dp_new = ps.get("dPrimeProvided")
+        dp_old = current_in.get("_dPrimeDesign") or current_in.get("dPrime") or 40
+        deeper = abs(d_new - current["d"]) > 0.5
+        lower_top = dp_new is not None and abs(dp_new - dp_old) > 0.5
+        if not (deeper or lower_top):
+            break
+        retry_in = dict(current_in)
+        if deeper:
+            retry_in["_dDesign"] = d_new
+        if lower_top:
+            retry_in["_dPrimeDesign"] = dp_new
+        current, current_in = _design_beam_once(retry_in), retry_in
+        if _flexure_failures(current) < _flexure_failures(best):
+            current["redesign"] = {
+                "reason": "Bars provided sit at a different depth than assumed; design repeated at the "
+                          "actual depths.",
+                "dDesign": current["d"],
+                "dPrimeDesign": retry_in.get("_dPrimeDesign"),
+            }
+            best = current
+    return best
+
+
+def _flexure_failures(result):
+    """Badness score for comparing a redesign with the original: failed
+    flexure checks, and bars that could not be arranged at all."""
+    score = sum(result["checks"].get(k, {}).get("status") == "UNSAFE" for k in ("momentCapacity", "neutralAxis"))
+    for key in ("tensionBars", "compressionBars"):
+        sel = result.get(key)
+        if (key == "tensionBars" or result["isDoubly"]) and not (sel and sel.get("fits")):
+            score += 3
+    return score
+
+
+def _design_beam_once(input_dict):
     validation = validate_beam_input(input_dict)
     if not validation.is_valid:
         messages = ", ".join(e.message for e in validation.errors)
@@ -47,7 +99,7 @@ def design_beam(input_dict):
     # cover + stirrup dia + bar dia/2 from the face. (Previously the stirrup
     # was left out, overstating d by the stirrup diameter -- unsafe side.)
     stirrup_dia = input_dict.get("stirrupDia") or 8
-    d = D - cover - stirrup_dia - main_bar_dia / 2
+    d = input_dict.get("_dDesign") or (D - cover - stirrup_dia - main_bar_dia / 2)
 
     # Step 2: xu_max and Mu_lim
     xu_max_ratio = get_xu_max_ratio(fy)
@@ -224,7 +276,7 @@ def _design_doubly_reinforced_beam(input_dict, d, mu_lim, xu_max):
         ast1 = (m1 * 10**6) / (0.87 * fy * (d - 0.42 * xu_max))
 
     # Calculate strain in compression steel
-    d_prime = input_dict.get("dPrime") or 40
+    d_prime = input_dict.get("_dPrimeDesign") or input_dict.get("dPrime") or 40
     esc = (0.0035 * (xu_max - d_prime)) / xu_max
 
     # Calculate stress in concrete at compression steel level
@@ -617,34 +669,7 @@ def _design_development_length(input_dict, result):
                     "development length cannot be evaluated until tension steel is detailed.",
         }
     else:
-        bottom_dia = tension_bars["diameter"]
-        ld_tension = get_development_length(fck, fy, bottom_dia)
-        bend_anchorage_tension = 8 * bottom_dia
-        available_ld_tension = straight_length + bend_anchorage_tension
-
-        dev_tension = {
-            "name": "Development Length (Simplified) - Bottom Tension Bars",
-            "shortName": "Dev Length (Bottom)",
-            "required": ld_tension,
-            "provided": available_ld_tension,
-            "status": "SAFE" if available_ld_tension >= ld_tension else "DETAILING REQUIRED",
-            "breakdown": {
-                "supportWidth": support_width,
-                "cover": cover,
-                "straightLength": straight_length,
-                "barDia": bottom_dia,
-                "bendAnchorageValue": bend_anchorage_tension,
-                "totalAvailable": available_ld_tension,
-            },
-            "note": "Engineering detailing review required if Ld is not achieved by this simplified check.",
-        }
-        if straight_length < ld_tension:
-            dev_tension["message"] = (
-                f"Straight length alone ({straight_length:.0f} mm) is insufficient; "
-                f"a 90-degree bend/hook (anchorage value {bend_anchorage_tension:.0f} mm) "
-                "is assumed to make up the balance. Detail accordingly."
-            )
-        checks["developmentLengthTension"] = dev_tension
+        checks["developmentLengthTension"] = _tension_anchorage(input_dict, result, tension_bars)
 
     if result["isDoubly"]:
         compression_bars = result.get("compressionBars")
@@ -658,6 +683,17 @@ def _design_development_length(input_dict, result):
                 "note": "Final bar arrangement not yet resolved (see Provided Compression Steel "
                         "above) -- development length cannot be evaluated until compression "
                         "steel is detailed.",
+            }
+        elif (input_dict.get("supportType") or "simply_supported") != "cantilever":
+            checks["developmentLengthCompression"] = {
+                "name": "Development Length - Top Compression Bars",
+                "shortName": "Dev Length (Top)",
+                "required": None,
+                "provided": None,
+                "status": "SAFE",
+                "note": ("The compression bars run the full length of the span. The sagging moment that "
+                         "stresses them is zero at a simple support and reverses at a continuous one, "
+                         "so they need no separate anchorage at the support (IS 456 Cl. 26.2.3)."),
             }
         else:
             top_dia = compression_bars["diameter"]
@@ -711,6 +747,81 @@ def _design_development_length(input_dict, result):
     result["verdict"], result["verdictReason"] = _compute_verdict(checks)
 
     return result
+
+
+def _tension_anchorage(input_dict, result, tension_bars):
+    """IS 456:2000 Cl. 26.2.3.3 -- anchorage of the bottom (positive moment)
+    bars at the support, plus the cantilever case.
+
+    Simple support (simply supported beam, and the end support of an end
+    span of a continuous beam):
+      (b) bars extend into the support at least Ld/3, and
+      (c) Ld <= 1.3 M1/V + L0, with M1 the moment of resistance of the bars
+          reaching the support (all bars run through here), V the factored
+          shear there and L0 the anchorage beyond the centre of the support
+          (straight part + 8 phi for the 90 deg bend, Cl. 26.2.2.1). The
+          1.3 applies because the bar ends sit on the compressive reaction.
+    Continuous support (interior span): the bottom bars run through into
+    the next span, so only (a)'s Ld/3 embedment applies, which continuity
+    satisfies.
+    Cantilever: the tension bars are anchored into the support for a full
+    Ld beyond its face (straight + bend).
+    Without Vu or the provided-section capacity, (c) cannot be evaluated
+    and the full-Ld straight + bend check is used, as before.
+    """
+    fck, fy, cover = input_dict["fck"], input_dict["fy"], input_dict["cover"]
+    ws = input_dict.get("supportWidth") or 230
+    dia = tension_bars["diameter"]
+    ld = get_development_length(fck, fy, dia)
+    bend = 8 * dia
+    straight = ws - cover
+    embed = straight + bend
+    support_type = input_dict.get("supportType") or "simply_supported"
+    position = input_dict.get("spanPosition") or "end"
+    m1 = (result.get("providedSection") or {}).get("muR")
+    vu = input_dict.get("vu")
+    breakdown = {"supportWidth": ws, "cover": cover, "straightLength": straight, "barDia": dia,
+                 "bendAnchorageValue": bend, "ld": ld}
+    base = {"name": "Development Length - Bottom Tension Bars", "shortName": "Dev Length (Bottom)",
+            "unit": "mm", "comparator": "\u2264"}
+
+    if support_type == "continuous" and position == "interior":
+        breakdown.update(method="continuous", embedment=embed)
+        return {**base, "required": ld / 3, "provided": embed, "status": "SAFE" if embed >= ld / 3 else
+                "DETAILING REQUIRED", "breakdown": breakdown,
+                "note": "Interior span: the bottom bars run through the supports into the adjoining spans "
+                        "(Cl. 26.2.3.3(a)); lap them away from the support zone."}
+
+    if support_type != "cantilever" and m1 and vu:
+        l0 = (ws / 2 - cover) + bend
+        limit = 1.3 * m1 * 1e6 / (vu * 1e3) + l0
+        ok_c = ld <= limit
+        ok_b = embed >= ld / 3
+        breakdown.update(method="simple", m1=m1, vu=vu, l0=l0, limit=limit, embedment=embed)
+        check = {**base, "required": ld, "provided": limit,
+                 "status": "SAFE" if ok_b and ok_c else "DETAILING REQUIRED", "breakdown": breakdown,
+                 "note": (f"At the simple support Ld = {ld:.0f} mm must not exceed 1.3 M1/V + L0 = {limit:.0f} mm "
+                          f"(Cl. 26.2.3.3(c)), and bars must enter the support at least Ld/3 = {ld / 3:.0f} mm "
+                          f"(available {embed:.0f} mm with the 90\u00b0 bend).")}
+        if not ok_c:
+            check["message"] = ("Use smaller bars (Ld falls with bar size), or add more bottom steel at "
+                                "the support so that M1 rises.")
+        elif not ok_b:
+            check["message"] = "Widen the support or add a bend so the bars enter it by Ld/3."
+        return check
+
+    breakdown.update(method="full", totalAvailable=embed)
+    check = {**base, "name": "Development Length (Simplified) - Bottom Tension Bars", "required": ld,
+             "provided": embed, "status": "SAFE" if embed >= ld else "DETAILING REQUIRED",
+             "breakdown": breakdown,
+             "note": ("Cantilever: tension bars need Ld beyond the support face (straight + 90\u00b0 bend)."
+                      if support_type == "cantilever" else
+                      "Give Vu to use the simple-support rule Ld \u2264 1.3 M1/V + L0 (Cl. 26.2.3.3(c)); "
+                      "until then the full Ld is checked within the support.")}
+    if embed < ld:
+        check["message"] = (f"Straight length {straight:.0f} mm plus the 90\u00b0 bend ({bend:.0f} mm) is "
+                            f"less than Ld = {ld:.0f} mm. Extend the bars into the support or beyond.")
+    return check
 
 
 def _design_deflection(input_dict, result, span):
@@ -990,7 +1101,7 @@ def _balance_singly_with_top_steel(input_dict, result, tension, stirrup_dia):
     excess = 0.87 * fy * tension["totalArea"] - _balanced_force(input_dict, d_t)
     if excess <= 0:
         return
-    d_prime = input_dict.get("dPrime") or 40
+    d_prime = input_dict.get("_dPrimeDesign") or input_dict.get("dPrime") or 40
     esc = 0.0035 * (xu_max - d_prime) / xu_max
     fcc = _calculate_fcc(fck, esc)
     fsc = get_compression_steel_stress(fy, d_prime / d_t)

@@ -72,11 +72,11 @@ def test_neutral_axis_from_provided_steel():
 
 
 def test_over_reinforced_bars_are_avoided_when_possible():
-    # 230x600, Mu=200: fewest-bar option 2-32 is over-reinforced; the
-    # detailing step should pick an alternative that keeps xu <= xu,max.
+    # 230x600, Mu=200: the 2-32 option is over-reinforced. The economic
+    # ranking picks 4-20 directly; either way the section must stay
+    # under-reinforced.
     r = design_beam(dict(b=230, D=600, cover=25, mainBarDia=20, fck=25, fy=415, mu=200))
     assert r["tensionBars"]["notation"] != "2-32Ø"
-    assert "selectionNote" in r["tensionBars"]
     assert r["checks"]["neutralAxis"]["status"] == "SAFE"
 
 
@@ -107,13 +107,13 @@ def test_moment_capacity_singly_matches_hand_calc():
 
 
 def test_bar_diameter_assumption_is_caught():
-    # Design assumes 20 mm bars (d = 557) but 32 mm bars are chosen
-    # (d = 551): the small capacity shortfall must be reported.
+    # Design assumes 20 mm bars (d = 557) but larger bars are chosen, so d
+    # drops. The design is repeated at the actual depth and must then pass.
     r = design_beam(dict(b=230, D=600, cover=25, mainBarDia=20, fck=25, fy=415, mu=260))
     assert r["isDoubly"]
-    assert r["providedSection"]["dProvided"] == pytest.approx(600 - 25 - 8 - 16)
-    assert r["checks"]["momentCapacity"]["provided"] < 260
-    assert r["checks"]["momentCapacity"]["status"] == "UNSAFE"
+    assert r["providedSection"]["dProvided"] < 600 - 25 - 8 - 10
+    assert r["checks"]["momentCapacity"]["provided"] >= 260
+    assert r["checks"]["momentCapacity"]["status"] == "SAFE"
 
 
 def test_multilayer_depth_review_resolved_by_capacity_check():
@@ -142,3 +142,42 @@ def test_doubly_reinforced_stays_under_reinforced(mu):
     t = 0.87 * 500 * ps["astProvided"]
     c = 0.36 * 25 * 230 * ps["xuMax"] + (r["fsc"] - r["fcc"]) * ps["ascProvided"]
     assert c >= t * (1 - 1e-6)
+
+
+def test_bar_choice_is_economic():
+    from reinforcement_optimizer import select_beam_bars
+    r = select_beam_bars(1052, 300, 25)
+    # 4-20 (19% over) beats 2-32 (53% over) and 3-25 (40% over).
+    assert r["recommended"]["notation"] == "4-20Ø"
+    # Main bars under 12 mm are avoided when 12 mm works.
+    assert select_beam_bars(300, 230, 25)["recommended"]["diameter"] >= 12
+
+
+@pytest.mark.parametrize("b,D,fck,fy", [(200, 400, 25, 500), (200, 400, 20, 415), (230, 450, 20, 415)])
+def test_multi_layer_heavy_beams_are_redesigned_at_actual_depth(b, D, fck, fy):
+    r = design_beam(dict(b=b, D=D, cover=25, mainBarDia=16, fck=fck, fy=fy, mu=250, vu=60, span=5,
+                         supportWidth=230))
+    assert r["checks"]["momentCapacity"]["status"] == "SAFE"
+    assert r["checks"]["neutralAxis"]["status"] == "SAFE"
+    if r.get("redesign"):
+        assert r["d"] == pytest.approx(r["redesign"]["dDesign"])
+
+
+def test_simple_support_anchorage_rule():
+    from database import get_development_length
+    r = design_beam(dict(b=230, D=450, cover=25, mainBarDia=16, fck=25, fy=500, mu=95, vu=80, span=5,
+                         supportWidth=230))
+    c = r["checks"]["developmentLengthTension"]
+    dia = r["tensionBars"]["diameter"]
+    ld = get_development_length(25, 500, dia)
+    l0 = 230 / 2 - 25 + 8 * dia
+    limit = 1.3 * r["providedSection"]["muR"] * 1e6 / 80e3 + l0
+    assert c["required"] == pytest.approx(ld)
+    assert c["provided"] == pytest.approx(limit)
+    assert c["status"] == "SAFE"
+
+
+def test_anchorage_without_shear_uses_full_ld():
+    r = design_beam(dict(b=230, D=450, cover=25, mainBarDia=16, fck=25, fy=500, mu=95, span=5, supportWidth=230))
+    c = r["checks"]["developmentLengthTension"]
+    assert c["breakdown"]["method"] == "full"

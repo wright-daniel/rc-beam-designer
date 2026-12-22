@@ -153,3 +153,7 @@ VALID_BEAM_SUPPORT_TYPES = [
     "continuous",
     "cantilever",
 ]
+
+# Top (hogging) bars at a continuous support run this fraction of the clear
+# span beyond each support face (simplified curtailment, SP 34 practice).
+SUPPORT_BAR_EXTENSION = 0.3

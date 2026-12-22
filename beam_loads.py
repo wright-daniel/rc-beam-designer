@@ -40,6 +40,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from constants import SUPPORT_BAR_EXTENSION
 from beam_design import _build_verdict_breakdown, _compute_verdict, design_beam
 from schema import standardize_result
 
@@ -122,6 +123,8 @@ def design_beam_from_loads(inputs: dict[str, Any]) -> dict[str, Any]:
     support = forces["supportType"]
     vu = forces["vu"]
     base = {k: v for k, v in inputs.items() if k not in ("loads", "mu", "vu")}
+    if support == "continuous":
+        base["spanPosition"] = forces.get("spanPosition") or "end"
 
     if support == "cantilever":
         # Hogging at the support: the engine's flanged logic already treats a
@@ -175,6 +178,7 @@ def design_beam_from_loads(inputs: dict[str, Any]) -> dict[str, Any]:
     result["loads"] = forces
     result["designSection"] = "mid-span (sagging)"
     if sup is not None:
+        _support_anchorage(inputs, sup)
         result["supportSection"] = _summarise_support(sup, forces)
     if ductile:
         _ductile_multi_section_checks(inputs, result, mid, sup, forces)
@@ -195,6 +199,29 @@ def _capacity_shear(inputs, forces, mid, sup):
     sway = CAPACITY_FACTOR * (ms + mh) / lc
     return {"clearSpan": lc, "gravityShear": gravity, "swayShear": sway, "msagging": ms,
             "mhogging": mh, "vu": gravity + sway}
+
+
+
+
+def _support_anchorage(inputs, sup):
+    """Top (hogging) bars run 0.3 x clear span past each support face; that
+    run must give at least Ld (IS 456 Cl. 26.2.1, 26.2.3.4)."""
+    from database import get_development_length
+
+    top = sup.get("tensionBars")
+    if not (top and top.get("fits")):
+        return
+    ws = inputs.get("supportWidth") or 230
+    ext = SUPPORT_BAR_EXTENSION * (inputs["span"] * 1000 - ws)
+    ld = get_development_length(inputs["fck"], inputs["fy"], top["diameter"])
+    sup["checks"]["developmentLengthTension"] = {
+        "name": "Development Length - Top Bars at Support", "shortName": "Dev Length (Top)",
+        "required": ld, "provided": ext, "status": "SAFE" if ext >= ld else "DETAILING REQUIRED",
+        "unit": "mm", "comparator": "\u2265",
+        "note": f"Top bars extend {SUPPORT_BAR_EXTENSION:g} x clear span = {ext:.0f} mm beyond the support face; "
+                f"Ld = {ld:.0f} mm.",
+    }
+    sup["verdict"], sup["verdictReason"] = _compute_verdict(sup["checks"])
 
 
 def _summarise_support(sup, forces):

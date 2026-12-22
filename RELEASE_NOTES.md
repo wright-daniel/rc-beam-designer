@@ -2,6 +2,24 @@
 
 ---
 
+## Unreleased: Phase 1 step 6 (trustworthy results)
+
+- **Anchorage at supports now follows IS 456 Cl. 26.2.3.3.** At a simple
+  support: bars enter the support at least Ld/3, and Ld <= 1.3 M1/V + L0.
+  Interior spans: bottom bars run through. Cantilevers: full Ld beyond the
+  face. Compression bars are only checked where they are stressed at the
+  support (cantilevers). Support top bars: 0.3 x clear span >= Ld. The old
+  check demanded the full Ld inside the support and flagged nearly every
+  beam "Detailing required" (510 of 576 sweep cases; now 0).
+- **Economic bar choice.** Single-layer bars are ranked by steel provided
+  over steel required plus a small charge per bar, avoiding main bars under
+  12 mm. Example: 1052 mm2 in a 300 mm beam now gets 4-20 (19% over)
+  instead of 2-32 (53% over).
+- **Redesign at the real bar depth.** When the bars need two or three
+  layers, or the top bars sit lower than assumed, the design is repeated at
+  the actual d and d' (up to four times, keeping the best). All 270
+  rectangular and 512 flanged sweep cases now pass flexure.
+
 ## Unreleased: Phase 1 step 5 (design from loads)
 
 - **Design from loads** (`beam_loads.py`, input `loads: {dead, live, selfWeight, spanPosition}`):
