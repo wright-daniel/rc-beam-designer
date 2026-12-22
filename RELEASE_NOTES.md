@@ -2,6 +2,22 @@
 
 ---
 
+## Unreleased: Phase 1 step 7 (runs in the browser)
+
+- **In-browser build.** `npm run build:browser` (in `web/`) builds the page
+  so it runs the Python engine itself with Pyodide, with no server. The
+  runtime loads from jsDelivr (pinned to Pyodide 314.0.8); the engine's .py
+  files are served beside the page (`browser/build_engine.py` copies them).
+  The PDF report and Excel BBS are made in the page with jsPDF 3.0.4,
+  jsPDF-AutoTable 5.0.9 and SheetJS 0.18.5, from the same checks, steps,
+  drawing and schedule the server uses. Inside Claude, files are saved
+  through Claude's download prompt, and the form survives a page reload.
+- **One service layer.** `service/beam_service.py` holds the design and
+  export calls; the FastAPI app and the browser bridge (`service/browser.py`)
+  both use it.
+
+---
+
 ## Unreleased: Phase 1 step 6 (trustworthy results)
 
 - **Anchorage at supports now follows IS 456 Cl. 26.2.3.3.** At a simple

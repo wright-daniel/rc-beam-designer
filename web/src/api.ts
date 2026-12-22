@@ -139,7 +139,18 @@ export class ApiError extends Error {
   }
 }
 
+/** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
+export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
+
+async function inBrowser<T>(fn: 'rc_design', ...args: string[]): Promise<T> {
+  const { callEngine } = await import('./engine')
+  const reply = await callEngine<T>(fn, ...args)
+  if (!reply.ok) throw new ApiError(reply.errors)
+  return reply.data
+}
+
 export async function designBeam(input: BeamInput): Promise<BeamResponse> {
+  if (IN_BROWSER) return inBrowser<BeamResponse>('rc_design', JSON.stringify(input))
   const res = await fetch('/api/beam/design', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -164,7 +175,14 @@ async function errorFrom(res: Response): Promise<ApiError> {
 }
 
 /** Ask the server for the PDF report or Excel BBS and save it in the browser. */
-export async function downloadExport(kind: 'report.pdf' | 'bbs.xlsx', beam: BeamInput, meta: ReportMeta) {
+export async function downloadExport(kind: 'report.pdf' | 'bbs.xlsx', beam: BeamInput, meta: ReportMeta, shown?: BeamResponse) {
+  if (IN_BROWSER) {
+    // The in-browser build makes the files in the page, from the design on screen.
+    const data = shown ?? (await designBeam(beam))
+    const [{ buildReportPdf, buildBbsXlsx }, { saveFile }] = await Promise.all([import('./browserExports'), import('./engine')])
+    const file = kind === 'report.pdf' ? await buildReportPdf(data, meta) : await buildBbsXlsx(data, meta)
+    return saveFile(file.filename, file.bytes)
+  }
   const res = await fetch(`/api/beam/${kind}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

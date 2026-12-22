@@ -17,7 +17,6 @@ Then open http://localhost:8000/docs for the interactive API docs.
 
 from __future__ import annotations
 
-import math
 import os
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -28,20 +27,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from beam_design import design_beam
-from beam_loads import design_beam_from_loads
-from drawing.context_builder import DrawingContextError, build_beam_drawing_context
-from drawing.svg_renderer import render_beam_cross_section
-from reports.beam_bbs import bbs_to_xlsx, build_beam_bbs
-from reports.beam_calc_steps import build_beam_calc_steps
-from reports.beam_pdf import generate_beam_calc_pdf
-from ui.notes import build_beam_notes
-from ui.recommendations import build_recommendations
-from validation import validate_beam_input
+from service import beam_service
+from service.beam_service import DESIGN_CODE, ENGINE_VERSION, InputError
 
 API_VERSION = "0.1.0"
-ENGINE_VERSION = "1.2.0-dev"
-DESIGN_CODE = "IS 456:2000"
 
 app = FastAPI(
     title="RC Design Suite API",
@@ -116,106 +105,42 @@ class BeamExportRequest(BaseModel):
     meta: ReportMeta = ReportMeta()
 
 
-def _clean(value: Any) -> Any:
-    """Make the engine's result JSON-safe: NaN/inf become null, tuples lists."""
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, dict):
-        return {str(k): _clean(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_clean(v) for v in value]
-    return value
-
-
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "api": API_VERSION, "engine": ENGINE_VERSION, "code": DESIGN_CODE}
 
 
-def _run_design(payload: BeamInput) -> tuple[dict[str, Any], dict[str, Any]]:
-    inputs = payload.model_dump(exclude_none=True)
-    loads = inputs.get("loads")
-    errors = []
-    if loads:
-        inputs.pop("mu", None)
-        inputs.pop("vu", None)
-        if not inputs.get("span"):
-            errors.append({"field": "span", "message": "Enter the span to design from loads."})
-        if not (loads.get("dead") or loads.get("live") or loads.get("selfWeight", True)):
-            errors.append({"field": "loads", "message": "Enter at least one load."})
-    elif not inputs.get("mu"):
-        errors.append({"field": "mu", "message": "Enter the factored moment Mu, or design from loads."})
-
-    validation = validate_beam_input({**inputs, "mu": inputs.get("mu") or 1})
-    errors += [{"field": e.field, "message": e.message} for e in validation.errors]
-    if errors:
-        raise HTTPException(status_code=422, detail=errors)
-
+def _call(fn, *args):
     try:
-        if loads:
-            result = design_beam_from_loads(inputs)
-            # Downstream reports read the main section's Mu and Vu from the input.
-            inputs["mu"] = (result["loads"]["muHogging"] if result["designSection"].startswith("support")
-                            else result["loads"]["muSagging"])
-            inputs["vu"] = result["loads"]["designShear"]
-        else:
-            result = design_beam(inputs)
-    except (ValueError, ZeroDivisionError) as exc:  # engine refuses the section
-        raise HTTPException(status_code=422, detail=[{"field": None, "message": str(exc)}])
-    return inputs, result
+        return fn(*args)
+    except InputError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors)
 
 
 @app.post("/api/beam/design")
 def beam_design(payload: BeamInput) -> dict[str, Any]:
-    inputs, result = _run_design(payload)
-
-    try:
-        svg = render_beam_cross_section(build_beam_drawing_context(inputs, result))
-    except DrawingContextError:
-        svg = None
-
-    return _clean({
-        "meta": {"engine": ENGINE_VERSION, "code": DESIGN_CODE},
-        "input": inputs,
-        "result": result,
-        "steps": build_beam_calc_steps(inputs, result),
-        "bbs": build_beam_bbs(inputs, result),
-        "notes": [{"category": c, "text": t} for c, t in build_beam_notes(result)],
-        "recommendations": build_recommendations(result),
-        "svg": svg,
-    })
-
-
-def _safe_name(meta: ReportMeta) -> str:
-    raw = meta.member or "beam"
-    return "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in raw)[:40] or "beam"
+    return _call(beam_service.design_response, payload.model_dump(exclude_none=True))
 
 
 @app.post("/api/beam/report.pdf")
 def beam_report(req: BeamExportRequest) -> Response:
-    inputs, result = _run_design(req.beam)
-    pdf = generate_beam_calc_pdf(inputs, result, req.meta.model_dump(exclude_none=True))
+    meta = req.meta.model_dump(exclude_none=True)
+    pdf = _call(beam_service.report_pdf, req.beam.model_dump(exclude_none=True), meta)
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{_safe_name(req.meta)}-calculation.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="{beam_service.safe_name(meta)}-calculation.pdf"'},
     )
 
 
 @app.post("/api/beam/bbs.xlsx")
 def beam_bbs(req: BeamExportRequest) -> Response:
-    inputs, result = _run_design(req.beam)
     meta = req.meta.model_dump(exclude_none=True)
-    bbs = build_beam_bbs(inputs, result, meta.get("member") or "B1")
-    if bbs is None:
-        raise HTTPException(
-            status_code=422,
-            detail=[{"field": "span", "message": "Enter the span to generate a bar bending schedule."}],
-        )
+    data = _call(beam_service.bbs_xlsx, req.beam.model_dump(exclude_none=True), meta)
     return Response(
-        content=bbs_to_xlsx(bbs, meta),
+        content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{_safe_name(req.meta)}-BBS.xlsx"'},
+        headers={"Content-Disposition": f'attachment; filename="{beam_service.safe_name(meta)}-BBS.xlsx"'},
     )
 
 

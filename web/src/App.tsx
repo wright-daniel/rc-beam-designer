@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, designBeam, downloadExport } from './api'
+import { ApiError, IN_BROWSER, designBeam, downloadExport } from './api'
 import type { Bbs, BeamInput, BeamResponse, Check, ReportMeta, Status } from './api'
 import './App.css'
 
@@ -179,9 +179,10 @@ function Exports(props: { data: BeamResponse; meta: ReportMeta; setMeta: (m: Rep
     setBusy(kind)
     setError(null)
     try {
-      await downloadExport(kind, data.input, meta)
+      await downloadExport(kind, data.input, meta, data)
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Download failed. Is the API running?')
+      if (err instanceof ApiError || IN_BROWSER) setError(err instanceof Error ? err.message : 'Download failed.')
+      else setError('Download failed. Is the API running?')
     } finally {
       setBusy(null)
     }
@@ -339,13 +340,45 @@ function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta
   )
 }
 
-export default function App() {
-  const [form, setForm] = useState<Form>(DEFAULTS)
+type EngineState = 'loading' | 'ready' | 'failed'
+
+const ENGINE_LABEL: Record<EngineState, string> = {
+  loading: 'Loading the design engine…',
+  ready: 'Engine ready · runs in your browser',
+  failed: 'The design engine could not load. Reload the page to try again.',
+}
+
+/** In the in-browser build, start loading the engine at once and report its state. */
+function useEngineStatus(): EngineState | null {
+  const [state, setState] = useState<EngineState | null>(IN_BROWSER ? 'loading' : null)
+  useEffect(() => {
+    if (!IN_BROWSER) return
+    let live = true
+    import('./engine')
+      .then((m) => m.loadEngine())
+      .then(() => live && setState('ready'), () => live && setState('failed'))
+    return () => { live = false }
+  }, [])
+  return state
+}
+
+/** What the page keeps across a reload inside Claude: the form and the report details. */
+export interface Saved {
+  form?: Form
+  meta?: ReportMeta
+}
+
+export default function App(props: { saved?: Saved; onChange?: (s: Saved) => void } = {}) {
+  const { saved, onChange } = props
+  const [form, setForm] = useState<Form>(() => ({ ...DEFAULTS, ...saved?.form }))
   const [data, setData] = useState<BeamResponse | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [general, setGeneral] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [meta, setMeta] = useState<ReportMeta>(META_DEFAULTS)
+  const [meta, setMeta] = useState<ReportMeta>(() => ({ ...META_DEFAULTS, ...saved?.meta }))
+  useEffect(() => { onChange?.({ form, meta }) }, [form, meta, onChange])
+
+  const engine = useEngineStatus()
 
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }))
 
@@ -368,7 +401,9 @@ export default function App() {
         setErrors(byField)
         setGeneral(other.length ? other.join(' ') : null)
       } else {
-        setGeneral('Could not reach the design server. Is the API running?')
+        setGeneral(IN_BROWSER
+          ? 'The design engine could not start in this browser. Reload the page to try again.'
+          : 'Could not reach the design server. Is the API running?')
       }
     } finally {
       setBusy(false)
@@ -383,6 +418,7 @@ export default function App() {
           <h1>RC Design Suite</h1>
           <p className="subtitle">Beam design (rectangular, T and L) · IS 456:2000 · IS 13920:2016</p>
         </div>
+        {engine && <p className={`engine-status ${engine}`} role="status">{ENGINE_LABEL[engine]}</p>}
       </header>
 
       <main>
@@ -475,7 +511,7 @@ export default function App() {
           </fieldset>
 
           {general && <div className="form-error">{general}</div>}
-          <button type="submit" disabled={busy}>{busy ? 'Designing…' : 'Design beam'}</button>
+          <button type="submit" disabled={busy}>{busy ? (engine === 'loading' ? 'Loading engine…' : 'Designing…') : 'Design beam'}</button>
         </form>
 
         <div className="output">
