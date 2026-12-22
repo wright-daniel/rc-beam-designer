@@ -308,6 +308,15 @@ def _filter_candidates_by_quality(adequate, ast_required, max_excess_ratio):
     return filtered, len(filtered) < len(adequate)
 
 
+BAR_COUNT_COST = 0.04      # per bar, as a fraction of the steel required
+SMALL_BAR_PENALTY = 0.3    # main bars under 12 mm
+
+
+def _bar_cost(c, ast_required):
+    ratio = c["totalArea"] / ast_required if ast_required > 0 else 0.0
+    return ratio + BAR_COUNT_COST * c["count"] + (SMALL_BAR_PENALTY if c["diameter"] < 12 else 0.0)
+
+
 def select_beam_bars(ast_required, b, cover, stirrup_dia=8, agg_size=20, min_bars=2, max_bars=8):
     """Select a practical single-diameter, SINGLE-LAYER bar combination for
     beam tension or compression steel.
@@ -379,8 +388,11 @@ def select_beam_bars(ast_required, b, cover, stirrup_dia=8, agg_size=20, min_bar
             ),
         }
 
-    # Fewest bars first (cleaner detailing), then least excess area.
-    candidates.sort(key=lambda c: (c["count"], c["excessArea"]))
+    # Rank by a simple cost: steel provided relative to steel required, plus
+    # a small charge per bar (cutting, bending, placing) and a penalty for
+    # main bars under 12 mm. "Fewest bars first" used to pick e.g. 2-32
+    # (53% excess) over 4-20 (19%) for 1052 mm2.
+    candidates.sort(key=lambda c: (_bar_cost(c, ast_required), c["count"]))
     recommended = candidates[0]
 
     return {

@@ -41,8 +41,10 @@ CASES = {
     # DETAILING REQUIRED, doubly reinforced, compression steel needs two
     # layers -> drawing omits it and raises a "not shown" warning.
     "detailing_doubly_unverified_compression": {
+        # vu 100 (was 150): since the design is repeated at the real bar
+        # depths, d is lower and 150 kN would fail shear outright.
         "b": 200, "D": 350, "cover": 25, "mainBarDia": 25,
-        "fck": 20, "fy": 415, "mu": 250, "vu": 150,
+        "fck": 20, "fy": 415, "mu": 250, "vu": 100,
     },
     # DETAILING REQUIRED, singly reinforced, narrow/deep proportions.
     "detailing_narrow_deep": {"b": 200, "D": 900, "cover": 25, "mainBarDia": 20,

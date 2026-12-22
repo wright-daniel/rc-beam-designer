@@ -102,7 +102,12 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
         "steps": [
             _step("Effective depth", "d = D - c - phi_st - phi/2",
                   f"{_n(D,0)} - {_n(c,0)} - {_n(phi_st,0)} - {_n(phi,0)}/2", d, "mm",
-                  "Cl. 26.4.1", "Nominal cover is measured to the stirrup.", key="d"),
+                  "Cl. 26.4.1", "Nominal cover is measured to the stirrup.", key="d")
+            if not result.get("redesign") else
+            _step("Effective depth (redesigned)", "d = centroid of the bars provided", None, d, "mm",
+                  "Cl. 26.4.1", result["redesign"]["reason"] + (
+                      f" Top steel centroid d' = {_n(result['redesign']['dPrimeDesign'],0)} mm."
+                      if result["redesign"].get("dPrimeDesign") else ""), key="d"),
             _step("Limiting neutral axis depth", "xu,max = (xu,max/d) x d",
                   f"{ratio} x {_n(d)}", xu_max, "mm", "Cl. 38.1", f"xu,max/d = {ratio} for Fe{fy}.",
                   key="xuMax"),
@@ -150,7 +155,7 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
             _step("Stress in concrete at steel level", "fcc = 0.447 fck", f"0.447 x {fck}",
                   result["fcc"], "N/mm2", "Cl. 38.1", key="fcc"),
             _step("Compression steel required", "Asc = Mu2 / ((fsc - fcc)(d - d'))",
-                  f"{_n(m2)}x10^6 / (({_n(result['fsc'])} - {_n(result['fcc'])}) x ({_n(d)} - {_n(inputs.get('dPrime') or 40,0)}))",
+                  f"{_n(m2)}x10^6 / (({_n(result['fsc'])} - {_n(result['fcc'])}) x ({_n(d)} - {_n((result.get('redesign') or {}).get('dPrimeDesign') or inputs.get('dPrime') or 40,0)}))",
                   result["asc"], "mm2", "Annex G-1.2", key="asc"),
             _step("Additional tension steel", "Ast2 = Asc (fsc - fcc) / (0.87 fy)",
                   f"{_n(result['asc'])} x ({_n(result['fsc'])} - {_n(result['fcc'])}) / (0.87 x {fy})",
@@ -282,19 +287,37 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
     dl = (result.get("checks") or {}).get("developmentLengthTension")
     if dl and dl.get("breakdown"):
         bk = dl["breakdown"]
-        tau_bd = None
-        if dl.get("required"):
-            tau_bd = bk["barDia"] * 0.87 * fy / (4 * dl["required"])
-        sections.append({"title": "Development length (bottom bars)", "steps": [
+        ld = bk.get("ld") or dl["required"]
+        tau_bd = bk["barDia"] * 0.87 * fy / (4 * ld) if ld else None
+        verdict_note = dl.get("message") or ("OK." if dl["status"] == "SAFE" else "Detailing review required.")
+        dsteps = [
             _step("Design bond stress", "tau_bd (Cl. 26.2.1.1) x 1.6 for deformed bars", f"M{fck}",
                   tau_bd, "N/mm2", "Cl. 26.2.1.1"),
             _step("Development length", "Ld = phi (0.87 fy) / (4 tau_bd)",
-                  f"{bk['barDia']} x 0.87 x {fy} / (4 x {_n(tau_bd,2)})", dl["required"], "mm", "Cl. 26.2.1"),
-            _step("Anchorage available", "(support width - cover) + 8 phi (90 deg bend)",
-                  f"({_n(bk['supportWidth'],0)} - {_n(bk['cover'],0)}) + {_n(bk['bendAnchorageValue'],0)}",
-                  dl["provided"], "mm", "Cl. 26.2.2.1",
-                  dl.get("message") or ("OK." if dl["status"] == "SAFE" else "Detailing review required.")),
-        ]})
+                  f"{bk['barDia']} x 0.87 x {fy} / (4 x {_n(tau_bd,2)})", ld, "mm", "Cl. 26.2.1", key="ld"),
+        ]
+        method = bk.get("method", "full")
+        if method == "simple":
+            dsteps += [
+                _step("Embedment into support", "(support width - cover) + 8 phi >= Ld/3",
+                      f"({_n(bk['supportWidth'],0)} - {_n(bk['cover'],0)}) + {_n(bk['bendAnchorageValue'],0)}",
+                      bk["embedment"], "mm", "Cl. 26.2.3.3(b)", f"Ld/3 = {_n(ld / 3,0)} mm."),
+                _step("Anchorage beyond support centre", "L0 = (support width/2 - cover) + 8 phi",
+                      f"({_n(bk['supportWidth'],0)}/2 - {_n(bk['cover'],0)}) + {_n(bk['bendAnchorageValue'],0)}",
+                      bk["l0"], "mm", "Cl. 26.2.3.3(c)"),
+                _step("Limit on Ld at simple support", "1.3 M1 / V + L0",
+                      f"1.3 x {_n(bk['m1'])}x10^6 / ({_n(bk['vu'])}x10^3) + {_n(bk['l0'],0)}",
+                      bk["limit"], "mm", "Cl. 26.2.3.3(c)",
+                      "M1: moment of resistance of the bars reaching the support. " + verdict_note, key="ldLimit"),
+            ]
+        elif method == "continuous":
+            dsteps.append(_step("Embedment into support", ">= Ld/3; bars continue into the next span",
+                                None, bk["embedment"], "mm", "Cl. 26.2.3.3(a)", dl.get("note")))
+        else:
+            dsteps.append(_step("Anchorage available", "(support width - cover) + 8 phi (90 deg bend)",
+                                f"({_n(bk['supportWidth'],0)} - {_n(bk['cover'],0)}) + {_n(bk['bendAnchorageValue'],0)}",
+                                dl["provided"], "mm", "Cl. 26.2.2.1", verdict_note))
+        sections.append({"title": "Development length (bottom bars)", "steps": dsteps})
 
     # 7. Ductile detailing ---------------------------------------------------
     du = result.get("ductile")

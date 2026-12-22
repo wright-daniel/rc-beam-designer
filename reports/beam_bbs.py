@@ -28,7 +28,7 @@ import math
 from typing import Any
 
 HANGER_DIA = 12
-SUPPORT_BAR_EXTENSION = 0.3  # x clear span, each side of a continuous support
+from constants import SUPPORT_BAR_EXTENSION  # x clear span, each side of a support
 
 
 def unit_weight(dia: float) -> float:

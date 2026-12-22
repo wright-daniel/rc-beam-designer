@@ -139,3 +139,19 @@ def test_small_moment_gets_minimum_steel():
     assert r["tensionBars"]["totalArea"] >= ast_min
     assert r["checks"]["minimumSteel"]["status"] == "SAFE"
     assert r["checks"]["minimumSteel"]["provided"] == r["tensionBars"]["totalArea"]
+
+
+def test_support_top_bar_anchorage():
+    from database import get_development_length
+    r = run(supportType="continuous", loads={"dead": 15, "live": 10})
+    c = r["supportSection"]["checks"]["developmentLengthTension"]
+    dia = r["supportSection"]["topBars"]["diameter"]
+    assert c["required"] == pytest.approx(get_development_length(25, 500, dia))
+    assert c["provided"] == pytest.approx(0.3 * (6000 - 300))
+    assert c["status"] == "SAFE"
+
+
+def test_typical_beams_now_come_out_safe():
+    for sup in ("simply_supported", "continuous"):
+        r = run(supportType=sup, loads={"dead": 15, "live": 10})
+        assert r["verdict"] == "SAFE", r["verdictReason"]
