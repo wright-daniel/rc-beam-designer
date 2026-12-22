@@ -1,21 +1,33 @@
 :root {
-  --bg: #f5f6f8;
-  --card: #ffffff;
-  --text: #1d2430;
-  --muted: #5d6878;
-  --line: #e2e6ec;
-  --accent: #1f5fbf;
-  --ok: #1e7a3c;
-  --ok-bg: #e6f4ea;
-  --warn: #8a5a00;
-  --warn-bg: #fff3d6;
-  --bad: #b42318;
-  --bad-bg: #fde8e6;
+  /* Light and dark palettes: the page follows the system setting, or the
+     data-theme that Claude sets on the page when it is shown inside Claude. */
+  color-scheme: light dark;
+  --bg: light-dark(#f5f6f8, #12161c);
+  --card: light-dark(#ffffff, #1b2129);
+  --field: light-dark(#ffffff, #10151b);
+  --text: light-dark(#1d2430, #e6e9ee);
+  --muted: light-dark(#5d6878, #a3adba);
+  --line: light-dark(#e2e6ec, #313a46);
+  --accent: light-dark(#1f5fbf, #7aa7ff);
+  --on-accent: light-dark(#ffffff, #0b1220);
+  --ok: light-dark(#1e7a3c, #6fd896);
+  --ok-bg: light-dark(#e6f4ea, #15301f);
+  --ok-line: light-dark(#b7dfc3, #2d5c3d);
+  --warn: light-dark(#8a5a00, #f2c661);
+  --warn-bg: light-dark(#fff3d6, #33280f);
+  --warn-line: light-dark(#f0d48e, #6b5320);
+  --bad: light-dark(#b42318, #ff8f85);
+  --bad-bg: light-dark(#fde8e6, #3a1714);
+  --bad-line: light-dark(#f4b8b1, #74302a);
+  --muted-bg: light-dark(#eef0f3, #262d37);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: var(--text);
   background: var(--bg);
   line-height: 1.45;
 }
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 body { margin: 0; }
