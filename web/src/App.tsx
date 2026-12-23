@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, IN_BROWSER, designBeam, downloadExport } from './api'
 import type { Bbs, BeamInput, BeamResponse, Check, ReportMeta, Status } from './api'
+import { Learn } from './Learn'
 import './App.css'
 
 const BARS = [8, 10, 12, 16, 20, 25, 32]
@@ -11,7 +12,7 @@ const STEEL = [250, 415, 500, 550]
 type Form = Record<string, string>
 
 const DEFAULTS: Form = {
-  b: '230', D: '450', cover: '25', mainBarDia: '16', fck: '25', fy: '500', mu: '95',
+  b: '230', D: '450', cover: '30', exposure: 'moderate', mainBarDia: '16', fck: '25', fy: '500', mu: '95',
   vu: '80', stirrupDia: '8', stirrupLegs: '2', stirrupFy: '',
   span: '5', supportType: 'simply_supported', supportWidth: '230', dPrime: '',
   ductile: '', sectionType: 'rectangular', Df: '125', bf: '',
@@ -19,6 +20,14 @@ const DEFAULTS: Form = {
 }
 
 const META_DEFAULTS: ReportMeta = { project: '', member: 'B1', preparedBy: '' }
+
+const EXPOSURE: Record<string, string> = {
+  mild: 'Mild (dry, indoors)',
+  moderate: 'Moderate (sheltered from heavy rain)',
+  severe: 'Severe (heavy rain, wetting and drying)',
+  very_severe: 'Very severe (sea spray)',
+  extreme: 'Extreme (tidal zone, chemicals)',
+}
 
 const STATUS_LABEL: Record<Status, string> = {
   SAFE: 'Safe',
@@ -46,6 +55,7 @@ function toInput(f: Form): BeamInput {
   }
   if (input.span !== undefined) input.supportType = f.supportType as BeamInput['supportType']
   if (f.ductile === 'yes') input.ductile = true
+  if (f.exposure) input.exposure = f.exposure as BeamInput['exposure']
   if (f.from === 'loads') {
     input.loads = { dead: num('dead') ?? 0, live: num('live') ?? 0, selfWeight: f.selfWeight === 'yes' }
     if (f.supportType === 'continuous') input.loads.spanPosition = f.spanPosition as 'end' | 'interior'
@@ -244,6 +254,7 @@ function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta
           <div><dt>Bottom bars</dt><dd>{r.tensionBars?.notation ?? 'No arrangement found'}</dd></div>
           <div><dt>Top bars</dt><dd>{r.compressionBars?.notation ?? r.topBars?.notation ?? (r.isDoubly ? 'No arrangement found' : 'Nominal hanger bars')}</dd></div>
           <div><dt>{r.ductile ? 'Hoops (IS 13920)' : 'Stirrups'}</dt><dd>{r.ductile?.notation ?? r.shear?.notation ?? 'Not designed (no Vu given)'}</dd></div>
+          {r.sideFaceBars && <div><dt>Side-face bars</dt><dd>{r.sideFaceBars.notation}</dd></div>}
           <div><dt>Ast required / provided</dt><dd>{fmt(r.astTotal, 0)} / {fmt(r.tensionBars?.totalArea, 0)} mm²</dd></div>
           <div><dt>Effective depth</dt><dd>{fmt(ps?.dProvided ?? r.d, 0)} mm</dd></div>
           <div><dt>Moment Mu / Mu,R</dt><dd>{fmt(data.input.mu)} / {fmt(ps?.muR)} kN·m{utilisation !== null && ` (${fmt(utilisation, 0)}% used)`}</dd></div>
@@ -379,6 +390,8 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [general, setGeneral] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [runs, setRuns] = useState(0)
+  const [view, setView] = useState<'design' | 'learn'>('design')
   const [meta, setMeta] = useState<ReportMeta>(() => ({ ...META_DEFAULTS, ...saved?.meta }))
   useEffect(() => { onChange?.({ form, meta }) }, [form, meta, onChange])
 
@@ -393,6 +406,7 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
     setGeneral(null)
     try {
       setData(await designBeam(toInput(form)))
+      setRuns((n) => n + 1)
     } catch (err) {
       setData(null)
       if (err instanceof ApiError) {
@@ -457,6 +471,10 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
             <legend>Materials</legend>
             <SelectField name="fck" label="Concrete" options={CONCRETE} render={(o) => `M${o}`} error={errors.fck} {...fieldProps} />
             <SelectField name="fy" label="Main steel" options={STEEL} render={(o) => `Fe${o}`} error={errors.fy} {...fieldProps} />
+            <div className="wide">
+              <SelectField name="exposure" label="Surroundings (exposure)" options={Object.keys(EXPOSURE)} allowBlank="Do not check cover"
+                render={(o) => EXPOSURE[o as string]} error={errors.exposure} {...fieldProps} />
+            </div>
           </fieldset>
 
           <fieldset>
@@ -524,7 +542,16 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
         </form>
 
         <div className="output">
-          {data ? <Results data={data} meta={meta} setMeta={setMeta} /> : (
+          <div className="view-switch" role="group" aria-label="View">
+            <button type="button" aria-pressed={view === 'design'} onClick={() => setView('design')}>Design results</button>
+            <button type="button" aria-pressed={view === 'learn'} onClick={() => setView('learn')}>Learn step by step</button>
+          </div>
+          {data ? (view === 'learn' ? <Learn key={runs} data={data} /> : <Results data={data} meta={meta} setMeta={setMeta} />) : view === 'learn' ? (
+            <div className="card empty">
+              <h2>Enter a beam and press Design</h2>
+              <p>Learn mode then walks through the whole design of your beam: what each step is for, the formula, your numbers in it, and the code clause. You can also hide the answers and work them out yourself.</p>
+            </div>
+          ) : (
             <div className="card empty">
               <h2>Enter the beam and press Design</h2>
               <p>You'll get the bars, stirrups, every IS 456 check with its clause, a cross-section drawing, a bar bending schedule, what to change if it fails, and a PDF calculation report to download.</p>

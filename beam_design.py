@@ -21,6 +21,10 @@ from validation import validate_beam_input
 from reinforcement_optimizer import select_beam_bars, select_beam_bars_with_layers
 from schema import standardize_result
 from ductile_beam import DUCTILE_CHECK_KEYS, apply_is13920_beam, required_bottom_area
+from code_limits import (
+    CODE_LIMIT_DETAILING_KEYS, DURABILITY_CHECK_KEYS, add_code_limit_checks, compression_link_limit,
+    long_span_factor, max_clear_gap,
+)
 from flanged_beam import (
     flange_geometry, flanged_note, limiting, solve_for_moment, solve_for_force, deflection_factor,
 )
@@ -139,6 +143,11 @@ def _design_beam_once(input_dict):
     # multi-layer "review manually" flag with real checks: actual xu vs
     # xu,max (Cl. 38.1) and moment of resistance Mu,R >= Mu.
     result = _verify_provided_section(input_dict, result)
+
+    # Step 4c: code limits outside the strength equations (cover, bar gaps,
+    # side-face bars, sideways stability).
+    add_code_limit_checks(input_dict, result)
+    result["verdict"], result["verdictReason"] = _compute_verdict(result["checks"])
 
     # Step 5: Shear Design (Priority 1 gap identified in the beam-design
     # audit: flexural design alone is incomplete per IS 456 -- every beam
@@ -319,7 +328,7 @@ def _calculate_fcc(fck, esc):
         return 0.447 * fck
 
 
-_SHEAR_CHECK_KEYS = {"shearSectionAdequacy", "shearReinforcementSpacing", "shearMaxSpacing"}
+_SHEAR_CHECK_KEYS = {"shearSectionAdequacy", "shearReinforcementSpacing", "shearMaxSpacing", "compressionLinks"}
 _SERVICEABILITY_CHECK_KEYS = {"deflection"}
 _DEV_LENGTH_CHECK_KEYS = {"developmentLengthTension", "developmentLengthCompression"}
 
@@ -328,7 +337,7 @@ _FLEXURAL_CHECK_KEYS = {
     "neutralAxis", "momentCapacity", "minimumSteel", "maximumSteel", "compressionSteel",
     "providedTensionSteel", "providedCompressionSteel",
 }
-_DETAILING_CHECK_KEYS = {"effectiveDepthTension", "effectiveDepthCompression"}
+_DETAILING_CHECK_KEYS = {"effectiveDepthTension", "effectiveDepthCompression"} | CODE_LIMIT_DETAILING_KEYS
 
 
 def _build_verdict_breakdown(checks):
@@ -351,7 +360,8 @@ def _build_verdict_breakdown(checks):
         ("Shear Capacity", _SHEAR_CHECK_KEYS),
         ("Serviceability", _SERVICEABILITY_CHECK_KEYS),
         ("Development Length", _DEV_LENGTH_CHECK_KEYS),
-        ("Detailing (Effective Depth)", _DETAILING_CHECK_KEYS),
+        ("Detailing", _DETAILING_CHECK_KEYS),
+        ("Durability", DURABILITY_CHECK_KEYS),
         ("Ductile Detailing (IS 13920)", DUCTILE_CHECK_KEYS),
     ]
     breakdown = []
@@ -395,37 +405,45 @@ def _compute_verdict(checks):
                 unsafe_areas.add("deflection")
             elif key in DUCTILE_CHECK_KEYS:
                 unsafe_areas.add("ductile")
+            elif key in DURABILITY_CHECK_KEYS:
+                unsafe_areas.add("durability")
             else:
                 unsafe_areas.add("flexure")
         elif status == "DETAILING REQUIRED":
             if key in _DEV_LENGTH_CHECK_KEYS:
                 detailing_areas.add("development length")
+            elif key == "lateralStability":
+                detailing_areas.add("sideways restraint")
+            elif key in _SERVICEABILITY_CHECK_KEYS:
+                detailing_areas.add("deflection")
+            elif key == "barSpacingMax":
+                detailing_areas.add("bar spacing")
             else:
                 detailing_areas.add("bar arrangement")
 
     if unsafe_areas:
-        labels = {"flexure": "flexural", "shear": "shear", "deflection": "deflection"}
-        ordered = [labels[a] for a in ("flexure", "shear", "deflection") if a in unsafe_areas]
-        if unsafe_areas == {"ductile"}:
-            reason = "Beam does not meet IS 13920 ductile detailing requirements."
-        elif len(ordered) == 1 and ordered[0] == "deflection" and "ductile" not in unsafe_areas:
-            reason = "Beam fails the deflection (serviceability) limit."
-        elif len(ordered) <= 2:
-            reason = f"Section fails {' and '.join(ordered)} capacity."
-        else:
-            reason = f"Section fails {', '.join(ordered[:-1])}, and {ordered[-1]} capacity."
-        if "ductile" in unsafe_areas and ordered:
-            reason += " IS 13920 ductile detailing is also not met."
-        return "UNSAFE", reason
+        capacity = [a for a in ("flexure", "shear") if a in unsafe_areas]
+        reasons = []
+        if capacity:
+            names = {"flexure": "flexural", "shear": "shear"}
+            reasons.append(f"Section fails {' and '.join(names[a] for a in capacity)} capacity.")
+        if "deflection" in unsafe_areas:
+            reasons.append("Beam fails the deflection (serviceability) limit.")
+        if "ductile" in unsafe_areas:
+            reasons.append("Beam does not meet IS 13920 ductile detailing requirements.")
+        if "durability" in unsafe_areas:
+            reasons.append("Cover or concrete grade is below the durability minimum.")
+        return "UNSAFE", " ".join(reasons)
 
     if detailing_areas:
-        if detailing_areas == {"development length"}:
-            reason = "Development length / anchorage requires detailing review."
-        elif detailing_areas == {"bar arrangement"}:
-            reason = "Reinforcement does not fit as a single practical bar group; detailing review required."
-        else:
-            reason = "Bar arrangement and development length both require detailing review."
-        return "DETAILING REQUIRED", reason
+        texts = {
+            "bar arrangement": "Reinforcement does not fit as a single practical bar group; detailing review required.",
+            "development length": "Development length / anchorage requires detailing review.",
+            "bar spacing": "Tension bars are too far apart for crack control.",
+            "sideways restraint": "The beam needs sideways restraint between its supports.",
+            "deflection": "Deflection must be calculated for this span.",
+        }
+        return "DETAILING REQUIRED", " ".join(texts[a] for a in texts if a in detailing_areas)
 
     return "SAFE", "All strength and serviceability checks satisfied."
 
@@ -527,7 +545,8 @@ def _design_shear(input_dict, result, vu):
     b = input_dict["b"]
     fck = input_dict["fck"]
     fy = input_dict["fy"]
-    d = result["d"]
+    # The depth the chosen bars actually sit at.
+    d = (result.get("providedSection") or {}).get("dProvided") or result["d"]
 
     # pt for the Table 19 tau_c lookup is based on the tension steel actually
     # provided at the section (astTotal from the flexural design above) --
@@ -553,6 +572,7 @@ def _design_shear(input_dict, result, vu):
 
     shear = {
         "vu": vu,
+        "d": d,
         "tauV": tau_v,
         "tauC": tau_c,
         "tauCMax": tau_c_max,
@@ -589,17 +609,31 @@ def _design_shear(input_dict, result, vu):
     # whether tau_v > tau_c (IS 456 Cl. 26.5.1.6): Asv / (b * Sv) >= 0.4/(0.87 fy)
     sv_min = (asv * 0.87 * fyv) / (0.4 * b)
 
-    if tau_v <= tau_c:
+    # IS 13920:2016 Cl. 6.3.4: in an earthquake-resisting frame the concrete's
+    # own shear strength is not counted; the hoops carry all of Vu.
+    tau_c_used = 0.0 if input_dict.get("ductile") else tau_c
+    shear["tauCUsed"] = tau_c_used
+
+    if tau_v <= tau_c_used:
         sv_required = sv_min
         shear["designBasis"] = "Minimum shear reinforcement governs (\u03c4v \u2264 \u03c4c)"
     else:
-        vus = (tau_v - tau_c) * b * d  # N, balance of shear concrete can't carry
+        vus = (tau_v - tau_c_used) * b * d  # N, balance of shear concrete can't carry
         sv_calc = (0.87 * fyv * asv * d) / vus
         sv_required = min(sv_calc, sv_min)
         shear["vus"] = vus / 1000  # kN, reported for transparency
-        shear["designBasis"] = "Designed shear reinforcement governs (\u03c4v > \u03c4c)"
+        shear["designBasis"] = ("Stirrups designed for all of Vu (IS 13920 Cl. 6.3.4)" if input_dict.get("ductile")
+                                else "Designed shear reinforcement governs (\u03c4v > \u03c4c)")
 
-    sv_required = min(sv_required, max_spacing_clause)
+    # Links also have to hold any compression bars in place, and must be no
+    # wider apart than the support section of the same beam needs.
+    link_limit = compression_link_limit(b, result.get("compressionBars"))
+    support_limit = input_dict.get("_maxStirrupSpacing")
+    if link_limit is not None:
+        shear["compressionLinkLimit"] = link_limit
+    if support_limit is not None:
+        shear["supportSectionLimit"] = support_limit
+    sv_required = min(sv_required, max_spacing_clause, link_limit or math.inf, support_limit or math.inf)
     # Round down to a practical 10mm increment a site engineer would mark out.
     sv_adopted = max(math.floor(sv_required / 10) * 10, 50)
 
@@ -621,6 +655,15 @@ def _design_shear(input_dict, result, vu):
         "provided": sv_adopted,
         "status": "SAFE" if sv_adopted <= max_spacing_clause else "UNSAFE",
     }
+
+    if link_limit is not None:
+        checks["compressionLinks"] = {
+            "name": "Links holding compression bars \u2264 min(b, 16 x bar, 300) (Cl. 26.5.1.2, 26.5.3.2(c))",
+            "shortName": "Compression links",
+            "required": link_limit,
+            "provided": sv_adopted,
+            "status": "SAFE" if sv_adopted <= link_limit else "UNSAFE",
+        }
 
     result["shear"] = shear
     result["checks"] = checks
@@ -710,8 +753,8 @@ def _design_development_length(input_dict, result):
             available_ld_compression = straight_length
 
             dev_compression = {
-                "name": "Development Length (Simplified) - Top Compression Bars",
-                "shortName": "Dev Length (Top)",
+                "name": "Development Length (Simplified) - Bottom Compression Bars",  # cantilever only
+                "shortName": "Dev Length (Bottom)",
                 "required": ld_compression,
                 "provided": available_ld_compression,
                 "status": "SAFE" if available_ld_compression >= ld_compression else "DETAILING REQUIRED",
@@ -782,11 +825,28 @@ def _tension_anchorage(input_dict, result, tension_bars):
     vu = input_dict.get("vu")
     breakdown = {"supportWidth": ws, "cover": cover, "straightLength": straight, "barDia": dia,
                  "bendAnchorageValue": bend, "ld": ld}
-    base = {"name": "Development Length - Bottom Tension Bars", "shortName": "Dev Length (Bottom)",
+    face = "Top" if support_type == "cantilever" else "Bottom"
+    base = {"name": f"Development Length - {face} Tension Bars", "shortName": f"Dev Length ({face})",
             "unit": "mm", "comparator": "\u2264"}
+
+    # Continuous beams, at the point of zero moment: Ld <= M1/V + L0, with L0
+    # the larger of d and 12 phi. V there is taken as the support shear,
+    # which is on the safe side.
+    pi_ok, pi_limit = True, None
+    if support_type == "continuous" and m1 and vu:
+        d_prov = result["providedSection"]["dProvided"]
+        pi_l0 = max(d_prov, 12 * dia)
+        pi_limit = m1 * 1e6 / (vu * 1e3) + pi_l0
+        pi_ok = ld <= pi_limit
+        breakdown.update(piLimit=pi_limit, piL0=pi_l0, m1=m1, vu=vu)
+    pi_message = ("Use smaller bars, or more bottom steel: the bars are not anchored well enough at the point "
+                  "of zero moment (Cl. 26.2.3.3(c)).")
 
     if support_type == "continuous" and position == "interior":
         breakdown.update(method="continuous", embedment=embed)
+        if not pi_ok:
+            return {**base, "required": ld, "provided": pi_limit, "status": "DETAILING REQUIRED",
+                    "breakdown": breakdown, "message": pi_message}
         return {**base, "required": ld / 3, "provided": embed, "status": "SAFE" if embed >= ld / 3 else
                 "DETAILING REQUIRED", "breakdown": breakdown,
                 "note": "Interior span: the bottom bars run through the supports into the adjoining spans "
@@ -799,7 +859,7 @@ def _tension_anchorage(input_dict, result, tension_bars):
         ok_b = embed >= ld / 3
         breakdown.update(method="simple", m1=m1, vu=vu, l0=l0, limit=limit, embedment=embed)
         check = {**base, "required": ld, "provided": limit,
-                 "status": "SAFE" if ok_b and ok_c else "DETAILING REQUIRED", "breakdown": breakdown,
+                 "status": "SAFE" if ok_b and ok_c and pi_ok else "DETAILING REQUIRED", "breakdown": breakdown,
                  "note": (f"At the simple support Ld = {ld:.0f} mm must not exceed 1.3 M1/V + L0 = {limit:.0f} mm "
                           f"(Cl. 26.2.3.3(c)), and bars must enter the support at least Ld/3 = {ld / 3:.0f} mm "
                           f"(available {embed:.0f} mm with the 90\u00b0 bend).")}
@@ -808,10 +868,12 @@ def _tension_anchorage(input_dict, result, tension_bars):
                                 "the support so that M1 rises.")
         elif not ok_b:
             check["message"] = "Widen the support or add a bend so the bars enter it by Ld/3."
+        elif not pi_ok:
+            check["message"] = pi_message
         return check
 
     breakdown.update(method="full", totalAvailable=embed)
-    check = {**base, "name": "Development Length (Simplified) - Bottom Tension Bars", "required": ld,
+    check = {**base, "name": f"Development Length (Simplified) - {face} Tension Bars", "required": ld,
              "provided": embed, "status": "SAFE" if embed >= ld else "DETAILING REQUIRED",
              "breakdown": breakdown,
              "note": ("Cantilever: tension bars need Ld beyond the support face (straight + 90\u00b0 bend)."
@@ -859,7 +921,8 @@ def _design_deflection(input_dict, result, span):
     """
     b = input_dict["b"]
     support_type = input_dict.get("supportType") or "simply_supported"
-    d = result["d"]
+    # The depth the chosen bars actually sit at.
+    d = (result.get("providedSection") or {}).get("dProvided") or result["d"]
     checks = result["checks"]
 
     tension_bars = result.get("tensionBars")
@@ -905,7 +968,8 @@ def _design_deflection(input_dict, result, span):
 
     basic_ratio = BEAM_BASIC_SPAN_DEPTH_RATIO.get(support_type, BEAM_BASIC_SPAN_DEPTH_RATIO["simply_supported"])
     flange_factor = deflection_factor(geo) if geo else 1.0
-    allowable_ld = basic_ratio * flange_factor * mt * mc
+    span_factor = long_span_factor(span, support_type)
+    allowable_ld = basic_ratio * span_factor * flange_factor * mt * mc
     actual_ld = (span * 1000) / d
 
     deflection_check = {
@@ -918,7 +982,9 @@ def _design_deflection(input_dict, result, span):
             "span": span,
             "supportType": support_type,
             "basicRatio": basic_ratio,
+            "spanFactor": span_factor,
             "flangeFactor": flange_factor,
+            "d": d,
             "pt": pt,
             "fs": fs,
             "modificationFactorTension": mt,
@@ -940,7 +1006,7 @@ def _design_deflection(input_dict, result, span):
         main_bar_dia = input_dict["mainBarDia"]
         cover = input_dict["cover"]
         d_required = (span * 1000) / allowable_ld
-        new_overall_depth = d_required + cover + main_bar_dia / 2
+        new_overall_depth = d_required + cover + (input_dict.get("stirrupDia") or 8) + main_bar_dia / 2
         new_overall_depth = math.ceil(new_overall_depth / 5) * 5
         deflection_check["recommendation"] = (
             f"Recommended starting depth (recheck after redesign): increase beam overall "
@@ -949,6 +1015,11 @@ def _design_deflection(input_dict, result, span):
             "the final depth -- rerun the full design once the depth is updated.)"
         )
         deflection_check["recommendedOverallDepth"] = new_overall_depth
+
+    if support_type == "cantilever" and span > 10 and deflection_check["status"] == "SAFE":
+        deflection_check["status"] = "DETAILING REQUIRED"
+        deflection_check["message"] = ("For a cantilever longer than 10 m the span/depth rule is not enough: "
+                                       "calculate the deflection (Cl. 23.2.1(b), Annex C).")
 
     checks["deflection"] = deflection_check
     result["checks"] = checks
@@ -981,6 +1052,8 @@ def _design_detailing(input_dict, result):
 
     checks = result["checks"]
 
+    gap = max_clear_gap(input_dict["fy"])
+
     # IS 456 Cl. 26.5.1.1(a): never provide less than the minimum tension
     # steel, even where the moment needs less (common for flanged beams).
     ast_target = max(result["astTotal"], 0.85 * b * result["d"] / input_dict["fy"])
@@ -990,9 +1063,10 @@ def _design_detailing(input_dict, result):
         ast_target = max(ast_target, required_bottom_area(input_dict, result["d"]),
                          input_dict.get("minBottomSteel") or 0)
         from ductile_beam import select_ductile_bars
-        tension_selection = select_ductile_bars(ast_target, b, D, cover, stirrup_dia)
+        tension_selection = select_ductile_bars(ast_target, b, D, cover, stirrup_dia, gap)
     else:
-        tension_selection = select_beam_bars_with_layers(ast_target, b, D, cover, stirrup_dia)
+        tension_selection = select_beam_bars_with_layers(ast_target, b, D, cover, stirrup_dia,
+                                                         max_clear_gap=gap)
     min_dia = 12 if input_dict.get("ductile") else 0
     asc_for_limit = 0.0
     if result["isDoubly"]:
@@ -1075,7 +1149,7 @@ def _cover_actual_depth(input_dict, result, selection, stirrup_dia, min_dia):
             return selection
         if selection["totalArea"] >= ast_act:
             return selection
-        nxt = select_beam_bars_with_layers(ast_act, b, D, cover, stirrup_dia)
+        nxt = select_beam_bars_with_layers(ast_act, b, D, cover, stirrup_dia, max_clear_gap=max_clear_gap(fy))
         nxt = _prefer_under_reinforced(input_dict, nxt, stirrup_dia, 0.0, min_dia)
         if not nxt.get("fits") or nxt["totalArea"] <= selection["totalArea"]:
             return selection

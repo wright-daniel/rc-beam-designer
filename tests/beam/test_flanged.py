@@ -151,7 +151,7 @@ def test_flanged_needs_less_steel_than_rectangular_web():
 def test_shear_and_min_steel_use_web_width():
     r = run()
     d = r["d"]
-    assert r["shear"]["tauV"] == pytest.approx(150e3 / (300 * d))
+    assert r["shear"]["tauV"] == pytest.approx(150e3 / (300 * r["providedSection"]["dProvided"]))
     assert r["checks"]["minimumSteel"]["required"] == pytest.approx(0.85 * 300 * d / 500)
 
 
@@ -159,7 +159,7 @@ def test_deflection_uses_bf_and_flange_factor():
     r = run()
     bd = r["checks"]["deflection"]["breakdown"]
     ps = r["providedSection"]
-    assert bd["pt"] == pytest.approx(100 * r["tensionBars"]["totalArea"] / (2020 * r["d"]))
+    assert bd["pt"] == pytest.approx(100 * r["tensionBars"]["totalArea"] / (2020 * ps["dProvided"]))
     ratio = 300 / 2020  # < 0.3
     assert ratio < 0.3 and bd["flangeFactor"] == pytest.approx(0.8)
     assert bd["allowableLd"] == pytest.approx(20 * 0.8 * bd["modificationFactorTension"]

@@ -17,6 +17,7 @@ export interface BeamInput {
   supportType?: 'simply_supported' | 'continuous' | 'cantilever'
   supportWidth?: number
   ductile?: boolean
+  exposure?: 'mild' | 'moderate' | 'severe' | 'very_severe' | 'extreme'
   loads?: { dead: number; live: number; selfWeight: boolean; spanPosition?: 'end' | 'interior' }
   sectionType?: 'rectangular' | 'T' | 'L'
   Df?: number
@@ -61,6 +62,7 @@ export interface BeamResult {
   topBars?: BarSelection
   flange?: { type: 'T' | 'L'; bw: number; bf: number; Df: number; bfCode: number | null; governs: string }
   flangeNote?: string
+  sideFaceBars?: { notation: string; required: number; area: number }
   designSection?: string
   loads?: {
     deadLoad: number; liveLoad: number; selfWeight: number; gk: number; qk: number; wu: number
@@ -93,6 +95,14 @@ export interface CalcStep {
   unit: string
   clause: string | null
   note: string | null
+  /** Plain-language reason for the step (Learn mode). */
+  why: string | null
+}
+
+export interface CalcSection {
+  title: string
+  intro: string | null
+  steps: CalcStep[]
 }
 
 export interface BbsRow {
@@ -126,7 +136,7 @@ export interface BeamResponse {
   result: BeamResult
   notes: { category: string; text: string }[]
   recommendations: Recommendation[]
-  steps: { title: string; steps: CalcStep[] }[]
+  steps: CalcSection[]
   bbs: Bbs | null
   svg: string | null
 }

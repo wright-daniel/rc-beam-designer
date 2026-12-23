@@ -101,6 +101,7 @@ def build_beam_drawing_context(
         "is_doubly": result["isDoubly"],
         "asc": result["asc"],
         "top_bars": top_bars,
+        "side_bars": result.get("sideFaceBars"),
         # Flanged (T/L) beams: the slab flange is drawn on top of the web.
         # Cantilever: hogging, so the engine's tension bars sit at the top.
         "hogging": (inputs.get("supportType") == "cantilever"),

@@ -82,6 +82,8 @@ class BeamInput(BaseModel):
     supportType: Optional[Literal["simply_supported", "continuous", "cantilever"]] = None
     supportWidth: Optional[float] = Field(None, gt=0, description="Support width (mm) for anchorage")
     ductile: Optional[bool] = Field(None, description="Apply IS 13920:2016 ductile detailing (seismic frames)")
+    exposure: Optional[Literal["mild", "moderate", "severe", "very_severe", "extreme"]] = Field(
+        None, description="Exposure (IS 456 Table 3); checks cover and concrete grade. Omit to skip")
     loads: Optional[BeamLoads] = Field(
         None, description="Design from loads: Mu and Vu are worked out from the span and these loads")
     sectionType: Optional[Literal["rectangular", "T", "L"]] = Field(

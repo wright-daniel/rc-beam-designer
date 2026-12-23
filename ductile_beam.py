@@ -33,7 +33,7 @@ DUCTILE_CHECK_KEYS = {
     "ductileWidth", "ductileWidthDepth", "ductileDepthSpan", "ductileMinBarsBottom",
     "ductileMinBarsTop", "ductileMinSteelBottom", "ductileMinSteelTop", "ductileMaxSteelBottom",
     "ductileMaxSteelTop", "ductileHoopDia", "ductileHoopSpacingEnd", "ductileHoopSpacingMid",
-    "ductileJointFaceSteel", "ductileCapacityShear",
+    "ductileJointFaceSteel", "ductileCapacityShear", "ductileConcreteGrade", "ductileSeismicForces",
 }
 
 
@@ -42,10 +42,11 @@ def min_steel_ratio(fck: float, fy: float) -> float:
     return 0.24 * math.sqrt(fck) / fy
 
 
-def select_ductile_bars(area: float, b: float, D: float, cover: float, stirrup_dia: float) -> dict[str, Any]:
+def select_ductile_bars(area: float, b: float, D: float, cover: float, stirrup_dia: float,
+                        max_clear_gap: float | None = None) -> dict[str, Any]:
     """Bar selection with at least two bars of 12 mm or more."""
     target = max(area, 2 * math.pi / 4 * MIN_LONG_DIA ** 2)
-    sel = select_beam_bars_with_layers(target, b, D, cover, stirrup_dia)
+    sel = select_beam_bars_with_layers(target, b, D, cover, stirrup_dia, max_clear_gap=max_clear_gap)
     if sel.get("fits") and sel.get("layerCount") == 1 and sel["diameter"] < MIN_LONG_DIA:
         for alt in sel.get("alternatives") or []:
             if alt["diameter"] >= MIN_LONG_DIA and alt["totalArea"] >= target:
@@ -125,6 +126,9 @@ def apply_is13920_beam(inputs: dict[str, Any], result: dict[str, Any]) -> dict[s
         checks["ductileDepthSpan"] = _chk("Depth D ≤ clear span / 4 (IS 13920 Cl. 6.1)", "D vs span",
                                           clear / 4, D, D <= clear / 4, "mm", "≤")
 
+    checks["ductileConcreteGrade"] = _chk("Concrete M20 or better (IS 13920 Cl. 5.2)", "Seismic concrete", 20, fck,
+                                          fck >= 20, "N/mm²", "≥")
+
     # --- longitudinal steel, each face ---
     for face, sel in (("Bottom", bottom), ("Top", top)):
         n, dmin = _count(sel), _min_dia(sel)
@@ -186,7 +190,8 @@ def apply_is13920_beam(inputs: dict[str, Any], result: dict[str, Any]) -> dict[s
                      f"from each face (first at {FIRST_HOOP} mm), @ {s_mid:.0f} c/c elsewhere"),
         "advisories": [
             "Use ductile reinforcement (IS 1786 'D' grades) and concrete of at least M20 (IS 13920 Cl. 5); "
-            "M25 for taller buildings in higher zones.",
+            "M25 for buildings over 15 m tall in zones III to V.",
+            "Stirrups are designed to carry all the shear: IS 13920 Cl. 6.3.4 does not count the concrete.",
             "Hoops: 135° hooks with 6×dia extension, not less than 65 mm.",
             "Laps: not within the joint or 2d of its face; hoops @ 150 mm max over the lap; "
             "not more than 50% of bars lapped at one section.",

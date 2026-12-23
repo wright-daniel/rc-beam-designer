@@ -86,6 +86,9 @@ def compute_beam_cross_section_layout(context: dict[str, Any]) -> dict[str, Any]
     if flange:
         cut = " (flange cut short)" if right_px < over_px - 1e-6 else ""
         metadata_lines.insert(0, f"{flange['type']}-beam: bf = {flange['bf']:.0f}, Df = {flange['Df']:.0f}{cut}")
+    side = context.get("side_bars")
+    if side:
+        metadata_lines.append(f"Sides: {side['notation']}")
     bottom_notation = recommended.get("notation", "N/A")
     warnings = compute_beam_warnings(
         geo["bottom_congested"], bottom_notation,
@@ -131,6 +134,15 @@ def compute_beam_cross_section_layout(context: dict[str, Any]) -> dict[str, Any]
             "kind": "as_label", "x": x0 + bw + AS_LABEL_GAP, "y": y0 + max(last_y, (df_px + 12) if flange else 0),
             "text": "As\u2032",
         })
+
+    if side:
+        scale = geo["scale"]
+        r = max(2.5, side["dia"] * scale / 2)
+        inset = (cover + (stirrup_dia or 0)) * scale
+        for i in range(1, side["perFace"] + 1):
+            cy = y0 + inset + (bh - 2 * inset) * i / (side["perFace"] + 1)
+            for cx in (x0 + inset + r, x0 + bw - inset - r):
+                shapes.append({"kind": "bar", "cx": cx, "cy": cy, "r": r})
 
     # Dimension lines (Phase 7) — horizontal below, vertical to the left.
     dim_h = geo["dim_h"]

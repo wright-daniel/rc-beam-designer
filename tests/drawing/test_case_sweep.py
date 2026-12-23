@@ -74,6 +74,8 @@ def test_bar_count_always_matches_recommended(name, inputs):
         compression_bars = result.get("compressionBars") or {}
         if compression_bars.get("fits") and compression_bars.get("layerCount") == 1:
             expected += compression_bars["layers"][0]["count"]
+    if result.get("sideFaceBars"):
+        expected += 2 * result["sideFaceBars"]["perFace"]
     assert len(bars) == expected, name
 
 

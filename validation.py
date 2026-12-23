@@ -159,6 +159,9 @@ def validate_beam_input(input_dict):
             "dPrime", "Effective cover for compression steel must be less than overall depth"
         ))
 
+    if input_dict.get("exposure") is not None and input_dict["exposure"] not in VALID_EXPOSURES:
+        errors.append(ValidationError("exposure", f"Exposure must be one of: {', '.join(VALID_EXPOSURES)}"))
+
     if vu is not None and vu < 0:
         errors.append(ValidationError("vu", "Factored shear force (Vu) cannot be negative (kN)"))
 

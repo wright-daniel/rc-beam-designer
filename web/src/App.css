@@ -86,3 +86,36 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
   .field input, .field select { font-size: 16px; }
   header { gap: 12px; }
 }
+
+.form .wide { grid-column: 1 / -1; }
+
+/* Design results / Learn switch */
+.view-switch { display: flex; gap: 4px; margin-bottom: 16px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.view-switch button { flex: 1; padding: 8px; background: transparent; color: var(--muted); }
+.view-switch button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+
+.learn { scroll-margin-top: 8px; }
+.learn-bar { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: flex-end; margin-bottom: 18px; }
+.learn-bar .field { flex: 1 1 240px; }
+.learn-bar .check { padding-bottom: 8px; }
+.intro { margin: 0 0 8px; max-width: 65ch; line-height: 1.5; }
+.learn-steps { list-style: none; margin: 0; padding: 0; }
+.learn-step { padding: 16px 0; border-top: 1px solid var(--line); }
+.learn-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; align-items: baseline; }
+.learn-head h3 { margin: 0; font-size: 1rem; }
+.clause { color: var(--muted); font-size: 0.8rem; }
+.why { margin: 4px 0 10px; max-width: 65ch; line-height: 1.5; color: var(--muted); }
+.formula, .working { font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; line-height: 1.6; overflow-wrap: anywhere; }
+.working { color: var(--muted); }
+.answer { margin-top: 4px; font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.answer .right { color: var(--ok); font-size: 0.9rem; }
+.step-note { margin: 6px 0 0; font-size: 0.85rem; max-width: 65ch; }
+.try { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.try input { width: 130px; padding: 7px 8px; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
+.try button { width: auto; padding: 8px 14px; }
+.learn-nav { display: flex; gap: 10px; border-top: 1px solid var(--line); padding-top: 16px; }
+.learn-nav button { flex: 1; }
+.learn-nav button:first-child { flex: 0 1 110px; }
+.learn button:disabled { cursor: default; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 600px) { .try input { font-size: 16px; } }
