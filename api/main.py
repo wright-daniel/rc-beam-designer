@@ -327,7 +327,8 @@ class BuildingInput(BaseModel):
 
     xs: list[float]
     ys: list[float]
-    off: list[tuple[int, int]] = Field(default_factory=list, description="Bays without a slab")
+    off: list[list[int]] = Field(default_factory=list, description="Bays [i, j] with no room, or [i, j, k] with rooms on the lowest k storeys")
+    sizes: dict[str, list[float]] = Field(default_factory=dict, description="Members sized by hand, mm: beams [b, D], columns [side]")
     floors: int
     storeyHeight: float
     use: str = "home"

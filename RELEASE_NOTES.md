@@ -2,6 +2,17 @@
 
 ---
 
+## Unreleased: Phase 1 step 15 (floor-by-floor plans)
+
+- Every floor has its own rooms. Rooms can be added inside or outside the plan,
+  removed, split and joined, so L, T, U and stepped shapes work. A room always
+  stands on rooms below it. "L shaped" also works in the description box.
+- Sizes are typed on the plan itself. Floors are added and picked above it, and
+  tapping a floor in 3D opens its plan. Undo steps back through changes.
+- Beams and columns are sized from their load and an estimated earthquake, and
+  can be set by hand; one that is too small for its load turns red.
+- Roofs over lower floors, parapets and the outer walls at a step are counted.
+
 ## Unreleased: Phase 1 step 14 (Building page)
 
 - New Building page: describe a building in a sentence, or drag the column lines

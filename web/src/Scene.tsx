@@ -2,9 +2,10 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { BuildingLoads } from './api'
+import { storeys } from './grid'
 import type { Grid, Pick } from './grid'
 
-const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, slab: 0xd7dce3, footing: 0x9a7b55, wall: 0xd9a27c, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff }
+const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, slab: 0xd7dce3, floor: 0x9cc3ff, footing: 0x9a7b55, wall: 0xd9a27c, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff }
 
 interface View { scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; draw: () => void; model: THREE.Group; size: string }
 
@@ -19,8 +20,8 @@ function clear(group: THREE.Group) {
 }
 
 /** The building in 3D: drag to turn, pinch or scroll to zoom, tap a part to see its loads. */
-export default function Scene({ grid, storeyHeight, floors, loads, picked, onPick, walls }: {
-  grid: Grid; storeyHeight: number; floors: number; loads: BuildingLoads; picked: Pick | null; onPick: (p: Pick) => void; walls: boolean
+export default function Scene({ grid, storeyHeight, level, below, loads, picked, onPick, walls }: {
+  grid: Grid; storeyHeight: number; level: number; below: boolean; loads: BuildingLoads; picked: Pick | null; onPick: (p: Pick | null, level: number) => void; walls: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const view = useRef<View | null>(null)
@@ -64,8 +65,8 @@ export default function Scene({ grid, storeyHeight, floors, loads, picked, onPic
       const r = renderer.domElement.getBoundingClientRect()
       const ray = new THREE.Raycaster()
       ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera)
-      const hit = ray.intersectObjects(model.children).find((h) => h.object.userData.kind)
-      if (hit) pick.current(hit.object.userData as Pick)
+      const hit = ray.intersectObjects(model.children).find((h) => h.object.userData.level)
+      if (hit) pick.current(hit.object.userData.part ?? null, hit.object.userData.level)
     }
     renderer.domElement.addEventListener('pointerdown', down)
     renderer.domElement.addEventListener('pointerup', up)
@@ -85,15 +86,15 @@ export default function Scene({ grid, storeyHeight, floors, loads, picked, onPic
     clear(v.model)
     const along = (gaps: number[]) => gaps.reduce((out, g) => [...out, out[out.length - 1] + g], [0])
     const X = along(grid.xs), Y = along(grid.ys)
-    const W = X[X.length - 1], D = Y[Y.length - 1], H = floors * storeyHeight
-    const { sizes } = loads
-    const slab = sizes.slab / 1000, bD = sizes.beamD / 1000, bB = sizes.beamB / 1000
-    const add = (size: [number, number, number], at: [number, number, number], colour: number, part?: Pick, see = 1) => {
+    const W = X[X.length - 1], D = Y[Y.length - 1], H = grid.floors * storeyHeight
+    const slab = loads.slab / 1000
+    const add = (size: [number, number, number], at: [number, number, number], colour: number, on: number, part?: Pick, see = 1) => {
+      if (below && on > level) return
       const chosen = part && picked?.kind === part.kind && picked.id === part.id
       const material = new THREE.MeshLambertMaterial({ color: chosen ? COLOURS.picked : colour, transparent: see < 1 && !chosen, opacity: chosen ? 1 : see, depthWrite: see === 1 || !!chosen })
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material)
       mesh.position.set(at[0] - W / 2, at[1], at[2] - D / 2)
-      mesh.userData = part ? { ...part } : {}
+      mesh.userData = { part, level: on }
       v.model.add(mesh)
     }
     // The outcome of the engine is for the last grid it saw; skip parts that a newer grid no longer has.
@@ -105,26 +106,31 @@ export default function Scene({ grid, storeyHeight, floors, loads, picked, onPic
       const part: Pick = { kind: 'column', id: c.id }
       for (const st of c.storeys) {
         const heat = new THREE.Color(COLOURS.light).lerp(new THREE.Color(COLOURS.heavy), (st.dead + st.live) / most).getHex()
-        add([s, storeyHeight, s], [px, (st.level - 0.5) * storeyHeight, pz], heat, part)
+        add([s, storeyHeight, s], [px, (st.level - 0.5) * storeyHeight, pz], heat, st.level, part)
       }
-      add([s, 1, s], [px, -0.5, pz], COLOURS.column, part)
-      add([c.footing.side / 1000, 0.4, c.footing.side / 1000], [px, -1.2, pz], COLOURS.footing, part)
+      add([s, 1, s], [px, -0.5, pz], COLOURS.column, 1, part)
+      add([c.footing.side / 1000, 0.4, c.footing.side / 1000], [px, -1.2, pz], COLOURS.footing, 1, part)
     }
-    for (let level = 1; level <= floors; level++) {
-      const top = level * storeyHeight
-      for (const b of loads.beams.filter((b) => has(b.from) && has(b.to))) {
-        const x = b.from[1] === b.to[1]
-        const L = x ? X[b.to[0]] - X[b.from[0]] : Y[b.to[1]] - Y[b.from[1]]
-        const mid: [number, number] = [(X[b.from[0]] + X[b.to[0]]) / 2, (Y[b.from[1]] + Y[b.to[1]]) / 2]
-        add(x ? [L, bD, bB] : [bB, bD, L], [mid[0], top - bD / 2 - 0.005, mid[1]], COLOURS.beam, { kind: 'beam', id: b.id })
-        if (walls && b.outer) {
+    for (const b of loads.beams.filter((b) => has(b.from) && has(b.to))) {
+      const x = b.from[1] === b.to[1]
+      const L = x ? X[b.to[0]] - X[b.from[0]] : Y[b.to[1]] - Y[b.from[1]]
+      const mid: [number, number] = [(X[b.from[0]] + X[b.to[0]]) / 2, (Y[b.from[1]] + Y[b.to[1]]) / 2]
+      const bD = b.D / 1000, bB = b.b / 1000
+      const [i, j] = b.from
+      const beside = x ? [storeys(grid, i, j - 1), storeys(grid, i, j)] : [storeys(grid, i - 1, j), storeys(grid, i, j)]
+      for (const { level: on } of b.levels) {
+        const top = on * storeyHeight
+        add(x ? [L, bD, bB] : [bB, bD, L], [mid[0], top - bD / 2 - 0.005, mid[1]], b.small ? COLOURS.heavy : COLOURS.beam, on, { kind: 'beam', id: b.id })
+        if (walls && beside.filter((h) => h >= on).length === 1) { // a room on one side only: an outer wall
           const h = storeyHeight - bD
-          add(x ? [L, h, 0.1] : [0.1, h, L], [mid[0], top - storeyHeight + h / 2, mid[1]], COLOURS.wall, undefined, 0.35)
+          add(x ? [L, h, 0.1] : [0.1, h, L], [mid[0], top - storeyHeight + h / 2, mid[1]], COLOURS.wall, on, undefined, 0.35)
         }
       }
-      for (const s of loads.slabs.filter((s) => s.bay[0] < grid.xs.length && s.bay[1] < grid.ys.length)) {
-        const [i, j] = s.bay
-        add([grid.xs[i], slab, grid.ys[j]], [X[i] + grid.xs[i] / 2, top - slab / 2, Y[j] + grid.ys[j] / 2], COLOURS.slab, { kind: 'slab', id: s.id }, 0.75)
+    }
+    for (const s of loads.slabs.filter((s) => s.bay[0] < grid.xs.length && s.bay[1] < grid.ys.length)) {
+      const [i, j] = s.bay
+      for (let on = 1; on <= s.storeys; on++) {
+        add([grid.xs[i], slab, grid.ys[j]], [X[i] + grid.xs[i] / 2, on * storeyHeight - slab / 2, Y[j] + grid.ys[j] / 2], on === level ? COLOURS.floor : COLOURS.slab, on, { kind: 'slab', id: s.id }, 0.75)
       }
     }
     const ground = new THREE.GridHelper(Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, 0x888888, 0x888888)
@@ -143,7 +149,7 @@ export default function Scene({ grid, storeyHeight, floors, loads, picked, onPic
       v.size = size
     }
     v.draw()
-  }, [grid, storeyHeight, floors, loads, picked, walls])
+  }, [grid, storeyHeight, level, below, loads, picked, walls])
 
   return <div ref={box} className="scene" role="img" aria-label="The building in 3D" />
 }

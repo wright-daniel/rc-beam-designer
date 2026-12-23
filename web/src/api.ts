@@ -328,20 +328,20 @@ export interface BeamResponse extends DesignResponse {
   recommendations: Recommendation[]
 }
 
-/** A regular building on a column grid (building.py). Gaps in m; `off` lists the bays without a slab. */
+/** A regular building on a column grid (building.py). Gaps in m; `off` lists rooms with fewer storeys ([i, j, storeys]), `sizes` the members sized by hand (mm). */
 export interface BuildingInput {
   xs: number[]; ys: number[]; off: number[][]
-  floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number
+  sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number
 }
 
 interface Load { dead: number; live: number }
 type Spot = [number, number]
 
 export interface BuildingLoads {
-  sizes: { slab: number; beamD: number; beamB: number }
-  slabs: { id: string; bay: Spot; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes }[]
-  beams: { id: string; from: Spot; to: Spot; span: number; outer: boolean; floor: Load & { wall: number } | null; roof: Load & { wall: number }; send: Changes }[]
-  columns: { id: string; at: Spot; size: number; storeys: (Load & { level: number })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]
+  slab: number
+  slabs: { id: string; bay: Spot; storeys: number; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes }[]
+  beams: { id: string; from: Spot; to: Spot; span: number; b: number; D: number; auto: [number, number]; mine: boolean; small: boolean; levels: (Load & { level: number; wall: number; roof: boolean })[]; send: Changes }[]
+  columns: { id: string; at: Spot; size: number; auto: number; mine: boolean; small: boolean; storeys: (Load & { level: number })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]
   earthquake: { weight: number; zone: string; x: { force: number; share: number }; y: { force: number; share: number } }
   total: Load & { area: number; perArea: number }
   warnings: string[]
