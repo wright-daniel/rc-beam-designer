@@ -212,6 +212,7 @@ def generate_beam_calc_pdf(inputs: dict[str, Any], result: dict[str, Any],
            ["Factored load wu", f"{result['loads']['wu']:.2f} kN/m"]] if result.get("loads") else []),
         ["Factored moment Mu" + (f" ({result['designSection']})" if result.get("designSection") else ""),
          f"{inputs['mu']:.2f} kN.m"],
+        *([["Factored twisting moment Tu", f"{result['torsion']['tu']:.2f} kN.m"]] if result.get("torsion") else []),
         *([["Support moment Mu (hogging)", f"{result['supportSection']['mu']:.2f} kN.m"]]
           if result.get("supportSection") else []),
         ["Factored shear Vu", f"{inputs['vu']:.2f} kN" if inputs.get("vu") is not None else "Not given"],

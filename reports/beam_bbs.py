@@ -82,7 +82,8 @@ def build_beam_bbs(inputs: dict[str, Any], result: dict[str, Any], member: str =
             long_bar(f"{other_face} main bars" + (f", layer {i + 1}" if i else ""), n, dia, "Compression reinforcement")
     elif seismic_top:
         for i, (n, dia) in enumerate(seismic_top):
-            long_bar(f"{other_face} bars" + (f", layer {i + 1}" if i else ""), n, dia, "IS 13920 minimum steel")
+            long_bar(f"{other_face} bars" + (f", layer {i + 1}" if i else ""), n, dia,
+                     result["topBars"].get("role") or "IS 13920 minimum steel")
     else:
         long_bar(f"{other_face} hanger bars", 2, HANGER_DIA, "Nominal, holds stirrups")
 

@@ -13,6 +13,8 @@ from typing import Any
 SECTION_INTRO = {
     "Loads and design forces": "First find out how hard the beam is being bent and sheared. Everything after this is about "
                                "giving the beam enough strength for these two numbers.",
+    "Twisting (torsion)": "A load to one side of a beam, such as a balcony, twists it. The code turns the twist into extra "
+                          "shear and extra bending, so the usual steps can be used.",
     "T-beam flange": "A slab cast with the beam helps it carry compression, so the beam behaves like a letter T. The code "
                      "limits how much of the slab may be counted.",
     "L-beam flange": "A slab on one side of the beam helps it carry compression. The code limits how much of the slab may "
@@ -47,6 +49,17 @@ STEP_WHY = {
     "Span moment": "Continuous beams share load with their neighbours, so the code gives ready-made coefficients.",
     "Support moment": "Over the support the beam bends the other way, stretching the top face.",
     "Shear at support": "Shear is largest at the support, where the load passes into the column or wall.",
+    "Twisting moment at support": "The twist adds up along the beam and is largest where the support holds it.",
+    "Equivalent shear": "Twisting puts shear on the sides of the beam. This counts it as extra shear force.",
+    "Equivalent shear stress": "Shear and twisting together, spread over the web.",
+    "Moment from twisting": "Twisting also stretches the bars along the beam. This counts it as extra bending.",
+    "Equivalent moment, main steel": "Bending and twisting both pull on the main bars, so they are added.",
+    "Equivalent moment, opposite face": "Twisting stretches every face. If it outweighs the bending, the other face needs steel too.",
+    "Equivalent moment with twisting": "The support moment plus the extra bending from twisting.",
+    "Opposite-face bars for twisting": "Whole bars for the face that bending alone would leave compressed.",
+    "Core between corner bars": "Closed stirrups and corner bars work like a cage. This is the size of the cage.",
+    "Spacing for shear and twisting": "Each stirrup has to resist the twist and the shear at the same time.",
+    "Maximum spacing with twisting": "Twisting cracks spiral round the beam, so stirrups must be close enough to cross every one.",
     "Effective flange width by code": "Slab far from the beam does little work, so only a limited width counts.",
     "Flange width available": "You cannot count more slab than there is before the next beam's share begins.",
     "Effective flange width used": "The smaller of the code width and the width available.",

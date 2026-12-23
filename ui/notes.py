@@ -63,10 +63,22 @@ def build_beam_notes(result):
                 f"minimum requirement ({excess_pct:.0f}% above minimum).",
             ))
 
+    if result.get("torsion"):
+        notes.append((
+            "Twisting",
+            "Stirrups must be closed, with a bar in every corner, and the supports must be able to hold the beam against "
+            "twisting: design them for the same twisting moment.",
+        ))
+    else:
+        notes.append((
+            "Twisting",
+            "No twisting moment was entered. A beam that carries a slab or balcony on one side only is usually twisted: "
+            "enter the twisting moment for it.",
+        ))
     notes.append((
         "Not covered",
-        "This design does not check torsion (beams carrying a slab or balcony on one side only), point loads, "
-        "openings through the web, or calculated crack widths. Check these separately where they apply.",
+        "This design does not check point loads, openings through the web, or calculated crack widths. Check these "
+        "separately where they apply.",
     ))
     if result.get("ductile"):
         notes.append((

@@ -9,6 +9,7 @@ export interface BeamInput {
   fy: number
   mu?: number
   vu?: number
+  tu?: number
   stirrupDia?: number
   stirrupLegs?: number
   stirrupFy?: number
@@ -18,7 +19,7 @@ export interface BeamInput {
   supportWidth?: number
   ductile?: boolean
   exposure?: 'mild' | 'moderate' | 'severe' | 'very_severe' | 'extreme'
-  loads?: { dead: number; live: number; selfWeight: boolean; spanPosition?: 'end' | 'interior' }
+  loads?: { dead: number; live: number; selfWeight: boolean; torsion?: number; spanPosition?: 'end' | 'interior' }
   sectionType?: 'rectangular' | 'T' | 'L'
   Df?: number
   bf?: number
@@ -62,6 +63,7 @@ export interface BeamResult {
   topBars?: BarSelection
   flange?: { type: 'T' | 'L'; bw: number; bf: number; Df: number; bfCode: number | null; governs: string }
   flangeNote?: string
+  torsion?: { tu: number; mt: number; me1: number; me2: number; ve: number }
   sideFaceBars?: { notation: string; required: number; area: number }
   designSection?: string
   loads?: {
@@ -70,7 +72,7 @@ export interface BeamResult {
     capacityShear?: { vu: number; gravityShear: number; swayShear: number }
   }
   supportSection?: {
-    mu: number; label: string; verdict: Status; verdictReason?: string; astTotal: number
+    mu: number; torsion?: { me1: number } | null; label: string; verdict: Status; verdictReason?: string; astTotal: number
     topBars?: BarSelection; bottomBars?: BarSelection
     providedSection?: { muR: number; xu: number; xuMax: number; dProvided: number }
   }

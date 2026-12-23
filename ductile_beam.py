@@ -111,7 +111,7 @@ def apply_is13920_beam(inputs: dict[str, Any], result: dict[str, Any]) -> dict[s
             result["compressionBars"] = top
     else:
         top = select_ductile_bars(top_select, b, D, cover, stirrup_dia)
-        top["role"] = "IS 13920 minimum top steel"
+        top["role"] = "Torsion and IS 13920 minimum" if result.get("torsion") else "IS 13920 minimum steel"
         result["topBars"] = top
     bottom = result.get("tensionBars")
 

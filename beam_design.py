@@ -25,6 +25,7 @@ from code_limits import (
     CODE_LIMIT_DETAILING_KEYS, DURABILITY_CHECK_KEYS, add_code_limit_checks, compression_link_limit,
     long_span_factor, max_clear_gap,
 )
+from torsion import TORSION_FLEXURE_KEYS, add_opposite_steel, equivalent_forces, stirrup_requirements
 from flanged_beam import (
     flange_geometry, flanged_note, limiting, solve_for_moment, solve_for_force, deflection_factor,
 )
@@ -89,6 +90,12 @@ def _design_beam_once(input_dict):
         messages = ", ".join(e.message for e in validation.errors)
         raise ValueError(f"Validation failed: {messages}")
 
+    # Step 0: twisting (Cl. 41). The section is designed for the equivalent
+    # moment Me1 in place of Mu.
+    tor = equivalent_forces(input_dict)
+    if tor:
+        input_dict = {**input_dict, "mu": tor["me1"]}
+
     b = input_dict["b"]
     D = input_dict["D"]
     cover = input_dict["cover"]
@@ -122,6 +129,8 @@ def _design_beam_once(input_dict):
         result = _design_singly_reinforced_beam(input_dict, d, mu_lim, xu_max)
     else:
         result = _design_doubly_reinforced_beam(input_dict, d, mu_lim, xu_max)
+    if tor:
+        result["torsion"] = tor
     if geo:
         result["flange"] = geo
     note = flanged_note(input_dict)
@@ -136,6 +145,8 @@ def _design_beam_once(input_dict):
     # "provided >= required" checks for both tension and (if applicable)
     # compression steel.
     result = _design_detailing(input_dict, result)
+    if tor:
+        add_opposite_steel(input_dict, result, xu_max_ratio)
 
     # Step 4b: Re-verify flexure with the bars actually provided, at the
     # effective depth they actually sit at (single or multi-layer). This
@@ -183,6 +194,9 @@ def _design_beam_once(input_dict):
     # seismic minimum, designs confinement hoops at the ends and adds the
     # IS 13920 checks.
     if input_dict.get("ductile"):
+        opposite = result.get("topBars")
+        if opposite and opposite.get("fits"):  # keep the bars twisting needs
+            input_dict = {**input_dict, "minTopSteel": max(input_dict.get("minTopSteel") or 0, opposite["totalArea"])}
         result = apply_is13920_beam(input_dict, result)
         result["verdict"], result["verdictReason"] = _compute_verdict(result["checks"])
 
@@ -328,7 +342,8 @@ def _calculate_fcc(fck, esc):
         return 0.447 * fck
 
 
-_SHEAR_CHECK_KEYS = {"shearSectionAdequacy", "shearReinforcementSpacing", "shearMaxSpacing", "compressionLinks"}
+_SHEAR_CHECK_KEYS = {"shearSectionAdequacy", "shearReinforcementSpacing", "shearMaxSpacing", "compressionLinks",
+                     "torsionStirrups"}
 _SERVICEABILITY_CHECK_KEYS = {"deflection"}
 _DEV_LENGTH_CHECK_KEYS = {"developmentLengthTension", "developmentLengthCompression"}
 
@@ -336,7 +351,7 @@ _DEV_LENGTH_CHECK_KEYS = {"developmentLengthTension", "developmentLengthCompress
 _FLEXURAL_CHECK_KEYS = {
     "neutralAxis", "momentCapacity", "minimumSteel", "maximumSteel", "compressionSteel",
     "providedTensionSteel", "providedCompressionSteel",
-}
+} | TORSION_FLEXURE_KEYS
 _DETAILING_CHECK_KEYS = {"effectiveDepthTension", "effectiveDepthCompression"} | CODE_LIMIT_DETAILING_KEYS
 
 
@@ -554,7 +569,10 @@ def _design_shear(input_dict, result, vu):
     # section and resists shear-induced tension, per Cl. 40.2.1.
     pt = (100 * result["astTotal"]) / (b * d)
 
-    tau_v = (vu * 1000) / (b * d)  # Vu (kN) -> N, then N/mm^2
+    # With twisting, the equivalent shear Ve (Cl. 41.3.1) takes the place of Vu.
+    tor = result.get("torsion")
+    v_design = tor["ve"] if tor else vu
+    tau_v = (v_design * 1000) / (b * d)  # kN -> N, then N/mm^2
     tau_c = interpolate_tau_c(fck, pt)
     tau_c_max = get_tau_c_max(fck)
 
@@ -589,7 +607,8 @@ def _design_shear(input_dict, result, vu):
     # Section adequacy: if tau_v exceeds tau_c,max, no amount of stirrup
     # reinforcement can make the section safe -- b or D must be increased.
     checks["shearSectionAdequacy"] = {
-        "name": "Shear Section Adequacy (\u03c4v \u2264 \u03c4c,max -- Cl. 40.2.3)",
+        "name": ("Equivalent shear stress (\u03c4ve \u2264 \u03c4c,max -- Cl. 41.3.1)" if tor else
+                 "Shear Section Adequacy (\u03c4v \u2264 \u03c4c,max -- Cl. 40.2.3)"),
         "shortName": "Shear Adequacy",
         "required": tau_c_max,
         "provided": tau_v,
@@ -633,6 +652,13 @@ def _design_shear(input_dict, result, vu):
         shear["compressionLinkLimit"] = link_limit
     if support_limit is not None:
         shear["supportSectionLimit"] = support_limit
+    if tor:
+        tor["stirrups"] = tor_st = stirrup_requirements(input_dict, result, fyv)
+        if tau_v > tau_c_used:
+            tor_st["governsStrength"] = True
+            sv_required = min(sv_required, tor_st["spacingStrength"])
+            shear["designBasis"] = "Closed stirrups designed for shear and twisting (Cl. 41.4.3)"
+        sv_required = min(sv_required, tor_st["spacingLimit"])
     sv_required = min(sv_required, max_spacing_clause, link_limit or math.inf, support_limit or math.inf)
     # Round down to a practical 10mm increment a site engineer would mark out.
     sv_adopted = max(math.floor(sv_required / 10) * 10, 50)
@@ -655,6 +681,16 @@ def _design_shear(input_dict, result, vu):
         "provided": sv_adopted,
         "status": "SAFE" if sv_adopted <= max_spacing_clause else "UNSAFE",
     }
+
+    if tor:
+        checks["torsionStirrups"] = {
+            "name": "Closed stirrups for shear and twisting (Cl. 41.4.3, 26.5.1.7(a))",
+            "shortName": "Torsion stirrups",
+            "required": min(tor_st["spacingLimit"], tor_st["spacingStrength"] if tau_v > tau_c_used else math.inf),
+            "provided": sv_adopted,
+        }
+        c = checks["torsionStirrups"]
+        c["status"] = "SAFE" if sv_adopted <= c["required"] else "UNSAFE"
 
     if link_limit is not None:
         checks["compressionLinks"] = {
@@ -1057,11 +1093,11 @@ def _design_detailing(input_dict, result):
     # IS 456 Cl. 26.5.1.1(a): never provide less than the minimum tension
     # steel, even where the moment needs less (common for flanged beams).
     ast_target = max(result["astTotal"], 0.85 * b * result["d"] / input_dict["fy"])
+    ast_target = max(ast_target, input_dict.get("minBottomSteel") or 0)
     if input_dict.get("ductile"):
         # IS 13920 minimum on the bottom face (0.24 sqrt(fck)/fy b d), and at
         # least two bars of 12 mm or more.
-        ast_target = max(ast_target, required_bottom_area(input_dict, result["d"]),
-                         input_dict.get("minBottomSteel") or 0)
+        ast_target = max(ast_target, required_bottom_area(input_dict, result["d"]))
         from ductile_beam import select_ductile_bars
         tension_selection = select_ductile_bars(ast_target, b, D, cover, stirrup_dia, gap)
     else:

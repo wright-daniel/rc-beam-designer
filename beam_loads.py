@@ -20,6 +20,8 @@ Design forces
   with DL and LL the factored loads per metre and L the effective span.
   Shear is taken at the support face, a little conservative compared with
   the critical section at d from the face (Cl. 22.6.2.1).
+- Twisting, if the caller gives an even twisting moment t (kN.m per metre):
+  Tu = 1.5 t L/2 at each support, or 1.5 t L for a cantilever (torsion.py).
 
 A continuous beam is designed at two sections: mid-span (sagging; T or L
 action if flanged) and the support (hogging; slab in tension, so a
@@ -80,6 +82,12 @@ def design_forces(inputs: dict[str, Any]) -> dict[str, Any]:
         "deadLoad": loads.get("dead") or 0.0, "liveLoad": qk, "selfWeight": sw,
         "gk": gk, "qk": qk, "loadFactor": LOAD_FACTOR, "wu": w, "span": span, "supportType": support,
     }
+    # Twisting moment spread evenly along the beam (e.g. from a balcony),
+    # with the beam held against twist at its supports.
+    twist = loads.get("torsion") or 0.0
+    if twist:
+        out["torsionLoad"] = twist
+        out["tu"] = LOAD_FACTOR * twist * span * (1 if support == "cantilever" else 0.5)
     if support == "cantilever":
         out.update(muSagging=0.0, muHogging=w * span ** 2 / 2, vu=w * span,
                    method="Cantilever: Mu = wL²/2, Vu = wL")
@@ -124,6 +132,8 @@ def design_beam_from_loads(inputs: dict[str, Any]) -> dict[str, Any]:
     support = forces["supportType"]
     vu = forces["vu"]
     base = {k: v for k, v in inputs.items() if k not in ("loads", "mu", "vu")}
+    if forces.get("tu"):
+        base.update(tu=forces["tu"], _fullReverseTorsion=True)
     if support == "continuous":
         base["spanPosition"] = forces.get("spanPosition") or "end"
 
@@ -165,6 +175,14 @@ def design_beam_from_loads(inputs: dict[str, Any]) -> dict[str, Any]:
             # mid-span bottom bars carried through.
             sup_floors = {"minTopSteel": _area(mid.get("tensionBars"))}
             sup = run_sup(sup_floors)
+
+    # Where the support section needs its bottom bars in compression, the
+    # mid-span bars that run through have to supply that area.
+    if sup is not None:
+        need = _area(sup.get("compressionBars"))
+        if need > _area(mid.get("tensionBars")):
+            mid_floors["minBottomSteel"] = max(mid_floors.get("minBottomSteel") or 0, need)
+            mid = run_mid(mid_floors)
 
     if ductile and sup is not None:
         cap = _capacity_shear(inputs, forces, mid, sup)
@@ -254,6 +272,7 @@ def _summarise_support(sup, forces):
         "verdict": sup["verdict"],
         "verdictReason": sup.get("verdictReason"),
         "ductile": sup.get("ductile"),
+        "torsion": sup.get("torsion"),
     }
 
 

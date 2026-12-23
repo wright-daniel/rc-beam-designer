@@ -2,6 +2,21 @@
 
 ---
 
+## Unreleased: Phase 1 step 9 (torsion)
+
+- **Torsion, IS 456 Cl. 41** (`torsion.py`): equivalent shear and moments,
+  bars on the opposite face, closed-stirrup strength and spacing limits
+  (Cl. 41.4.3, 26.5.1.7), side-face bars from 450 mm depth. Enter Tu with
+  Mu and Vu, or an even twisting moment per metre with the loads.
+- From loads, the span is designed for the largest twist everywhere, on both
+  faces, because the bending is small where the twist is largest.
+- **Continuous beams:** mid-span bottom bars are never less than the
+  compression steel the support section relies on.
+- Checked against a published worked example (IIT Kharagpur, lesson 16) in
+  `tests/beam/test_torsion.py`.
+
+---
+
 ## Unreleased: Phase 1 step 8 (compliance audit and Learn mode)
 
 Corrections:

@@ -18,6 +18,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from torsion import SIDE_FACE_DEPTH_TORSION
+
 # Exposure -> (nominal cover mm, minimum grade for reinforced concrete)
 EXPOSURE = {
     "mild": (20, 20),
@@ -79,8 +81,9 @@ def long_span_factor(span: float, support_type: str) -> float:
     return 10 / span if span > 10 and support_type != "cantilever" else 1.0
 
 
-def side_face_bars(b: float, D: float, cover: float, stirrup_dia: float) -> dict[str, Any] | None:
-    if D <= SIDE_FACE_DEPTH:
+def side_face_bars(b: float, D: float, cover: float, stirrup_dia: float,
+                   over: float = SIDE_FACE_DEPTH) -> dict[str, Any] | None:
+    if D <= over:
         return None
     required = SIDE_FACE_RATIO * b * D
     max_gap = min(SIDE_FACE_MAX_GAP, b)
@@ -135,10 +138,12 @@ def add_code_limit_checks(inputs: dict[str, Any], result: dict[str, Any]) -> Non
             fail="DETAILING REQUIRED")
 
     # Deep webs
-    side = side_face_bars(b, D, cover, stirrup_dia)
+    twisted = bool(inputs.get("tu"))
+    side = side_face_bars(b, D, cover, stirrup_dia, SIDE_FACE_DEPTH_TORSION if twisted else SIDE_FACE_DEPTH)
     if side:
         result["sideFaceBars"] = side
         checks["sideFaceSteel"] = _check(
+            "Side-face steel, twisted beam over 450 mm deep (Cl. 26.5.1.7(b))" if twisted else
             "Side-face steel, depth over 750 mm (Cl. 26.5.1.3)", "Side-face steel", side["required"], side["area"],
             True, "mm\u00b2", "\u2265",
             f"Provide {side['notation']}, spread over the depth, not more than {side['maxSpacing']:.0f} mm apart.")
