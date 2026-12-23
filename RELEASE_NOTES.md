@@ -2,6 +2,16 @@
 
 ---
 
+## Unreleased: Phase 1 step 16
+
+- Building page: every edit can be kept to the open floor. Rooms over open ground become a porch (columns only); the old way, through all floors, is a choice beside each tool.
+- Balconies (`balconies`): cantilever slabs hung from an outer beam, no columns, up to 2 m.
+- Split one room (`splits`): a wall and a secondary beam that rests on the beams at its ends. Its end reactions go to those beams as point loads. Splitting with a whole line of columns is still there.
+- Footing depth (`footDepth`): the soil and the buried column count in the footing size.
+- Steps: a list of every change; tap one to go back to it or forward again.
+- Draw the walls (`sketch.py`, `web/src/Sketch.tsx`): columns, beams, slabs and footings are placed from drawn walls, with the reasons.
+- Suggestions (`building.ideas`): cheaper or safer layouts with the reason and one tap to apply.
+
 ## Unreleased: Phase 1 step 15 (floor-by-floor plans)
 
 - Every floor has its own rooms. Rooms can be added inside or outside the plan,

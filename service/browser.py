@@ -36,6 +36,14 @@ def building_loads(building_json: str) -> str:
     return _reply(building_service.building_response, building_json)
 
 
+def building_ideas(building_json: str) -> str:
+    return _reply(building_service.ideas_response, building_json)
+
+
+def building_from_sketch(sketch_json: str) -> str:
+    return _reply(building_service.sketch_response, sketch_json)
+
+
 def describe_building(text_json: str) -> str:
     return _reply(building_service.describe_response, text_json)
 

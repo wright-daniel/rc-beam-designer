@@ -331,11 +331,21 @@ class BuildingInput(BaseModel):
     sizes: dict[str, list[float]] = Field(default_factory=dict, description="Members sized by hand, mm: beams [b, D], columns [side]")
     floors: int
     storeyHeight: float
+    open: list[list[int]] = Field(default_factory=list, description="[i, j, storey] with columns only")
+    splits: list[tuple[int, int, int, str, float]] = Field(default_factory=list, description="[i, j, storey, direction, share] extra beam in a room")
+    partitions: list[tuple[int, int, int, float]] = Field(default_factory=list, description="[i, j, storey, metres of wall on the slab]")
+    balconies: list[tuple[str, int, int, int, float]] = Field(default_factory=list, description="[direction, i, j, storey, metres out]")
+    footDepth: float = 1.5
     use: str = "home"
     walls: str = "brick"
     zone: str = "III"
     soil: str = "medium"
     sbc: float
+
+
+class Sketch(BaseModel):
+    walls: list[tuple[float, float, float, float]] = Field(..., max_length=200)
+    floors: int = Field(..., ge=1, le=10)
 
 
 class BuildingText(BaseModel):
@@ -345,6 +355,16 @@ class BuildingText(BaseModel):
 @app.post("/api/building/loads")
 def building_loads(payload: BuildingInput) -> dict[str, Any]:
     return _call(building_service.building_response, payload.model_dump())
+
+
+@app.post("/api/building/ideas")
+def building_ideas(payload: BuildingInput) -> list[dict[str, Any]]:
+    return _call(building_service.ideas_response, payload.model_dump())
+
+
+@app.post("/api/building/sketch")
+def building_sketch(payload: Sketch) -> dict[str, Any]:
+    return _call(building_service.sketch_response, payload.model_dump())
 
 
 @app.post("/api/building/describe")
