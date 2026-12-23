@@ -5,8 +5,8 @@ h1 { margin: 0; font-size: 1.5rem; }
 .subtitle { margin: 2px 0 0; color: var(--muted); }
 h2 { font-size: 1.05rem; margin: 0 0 12px; }
 
-main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; align-items: start; }
-@media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+main { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
 .output .card + .card, .results > * + * { margin-top: 16px; }
@@ -79,3 +79,10 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 .engine-detail { margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; user-select: all; }
 .engine-status.ready { color: var(--ok); }
 .engine-status.failed { color: var(--bad); }
+
+/* Phones: 16px inputs stop iPhones zooming in when a field is tapped. */
+@media (max-width: 600px) {
+  .app { padding: 12px; }
+  .field input, .field select { font-size: 16px; }
+  header { gap: 12px; }
+}
