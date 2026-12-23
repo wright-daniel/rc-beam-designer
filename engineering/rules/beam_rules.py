@@ -122,6 +122,34 @@ BEAM_RECOMMENDATION_RULES = {
             ("Re-check after redesign -- Mt/Mc shift with the new depth", "Low"),
         ],
     },
+    "nominalCover": {
+        "title": "Cover Too Small for the Exposure",
+        "required_label": "Cover Required", "provided_label": "Cover Given", "unit": "mm",
+        "actions": [("Increase the nominal cover", "High")],
+    },
+    "concreteGrade": {
+        "title": "Concrete Grade Too Low",
+        "required_label": "Minimum fck", "provided_label": "fck Given", "unit": "N/mm\u00b2",
+        "actions": [("Use a higher concrete grade", "High")],
+    },
+    "barSpacingMax": {
+        "title": "Tension Bars Too Far Apart",
+        "required_label": "Largest Gap Allowed", "provided_label": "Gap", "unit": "mm",
+        "actions": [("Use more, smaller bars across the width", "High")],
+    },
+    "lateralStability": {
+        "title": "Beam Needs Sideways Restraint",
+        "required_label": "Longest Free Length", "provided_label": "Free Length", "unit": "mm",
+        "actions": [
+            ("Hold the beam sideways at closer points, for example by casting the slab with it", "High"),
+            ("Increase beam width b", "Medium"),
+        ],
+    },
+    "compressionLinks": {
+        "title": "Links Too Far Apart to Hold Compression Bars",
+        "required_label": "Max Allowed", "provided_label": "Spacing Adopted", "unit": "mm",
+        "actions": [("Reduce stirrup spacing", "High")],
+    },
 }
 
 

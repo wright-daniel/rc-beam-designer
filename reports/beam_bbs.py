@@ -28,6 +28,7 @@ import math
 from typing import Any
 
 HANGER_DIA = 12
+from code_limits import compression_link_limit
 from constants import SUPPORT_BAR_EXTENSION  # x clear span, each side of a support
 
 
@@ -101,12 +102,22 @@ def build_beam_bbs(inputs: dict[str, Any], result: dict[str, Any], member: str =
             })
             mark += 1
 
+    side = result.get("sideFaceBars")
+    if side:
+        rows.append({
+            "mark": f"{member}-{mark}", "description": "Side-face bars", "shape": "Straight",
+            "shapeDims": f"{overall - 2 * c:.0f} straight", "dia": side["dia"], "count": 2 * side["perFace"],
+            "cuttingLength": overall - 2 * c, "note": f"{side['perFace']} on each side face (IS 456 Cl. 26.5.1.3)",
+        })
+        mark += 1
+
     shear = result.get("shear") or {}
     st_dia = int(inputs.get("stirrupDia") or shear.get("stirrupDia") or 8)
     spacing = shear.get("spacingAdopted")
     if not spacing:
         d = result.get("d") or (D - c)
-        spacing = math.floor(min(0.75 * d, 300) / 10) * 10
+        links = compression_link_limit(b, result.get("compressionBars")) or 300
+        spacing = math.floor(min(0.75 * d, 300, links) / 10) * 10
         st_note = "Minimum stirrups (no Vu given): max spacing per Cl. 26.5.1.5"
     else:
         st_note = shear.get("notation", "")

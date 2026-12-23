@@ -2,6 +2,36 @@
 
 ---
 
+## Unreleased: Phase 1 step 8 (compliance audit and Learn mode)
+
+Corrections:
+
+- **Seismic beams: stirrups now carry all the shear** (IS 13920:2016
+  Cl. 6.3.4). The concrete's share used to be counted, which gave hoops too
+  far apart.
+- **Spans over 10 m:** the span/depth limit is multiplied by 10/span
+  (Cl. 23.2.1(b)). Cantilevers over 10 m ask for a calculated deflection.
+- **Depth of the bars actually chosen** is used for shear and deflection.
+- **One stirrup spacing along a continuous beam:** mid-span is no wider than
+  the support section needs.
+
+New checks: cover and concrete grade for the exposure (Tables 5 and 16),
+largest gap between tension bars (Table 15, also used when choosing bars),
+links that hold compression bars (Cl. 26.5.3.2(c)), side-face bars over
+750 mm deep (Cl. 26.5.1.3, also in the schedule and drawing), sideways
+stability (Cl. 23.3), and anchorage at the point of zero moment
+(Cl. 26.2.3.3(c)). Seismic designs from gravity loads say that earthquake
+moments are not included, and the notes list what the design does not cover.
+
+Verification: bending strength is checked against a separate
+strain-compatibility calculation (`tests/beam/test_independent_capacity.py`).
+
+**Learn mode:** walks through the design of the beam entered, with the
+reason, formula, numbers and clause for each step, and can hide the answers
+so students work them out (`reports/beam_learn.py`, `web/src/Learn.tsx`).
+
+---
+
 ## Unreleased: Phase 1 step 7 (runs in the browser)
 
 - **In-browser build.** `npm run build:browser` (in `web/`) builds the page

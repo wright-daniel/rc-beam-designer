@@ -63,6 +63,18 @@ def build_beam_notes(result):
                 f"minimum requirement ({excess_pct:.0f}% above minimum).",
             ))
 
+    notes.append((
+        "Not covered",
+        "This design does not check torsion (beams carrying a slab or balcony on one side only), point loads, "
+        "openings through the web, or calculated crack widths. Check these separately where they apply.",
+    ))
+    if result.get("ductile"):
+        notes.append((
+            "Not covered",
+            "Earthquake moments are not worked out here. Use the Mu and Vu from a frame analysis to IS 1893, and "
+            "check the beam-column joints and column strengths separately.",
+        ))
+
     return notes
 
 

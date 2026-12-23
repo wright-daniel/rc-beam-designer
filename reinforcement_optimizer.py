@@ -317,7 +317,8 @@ def _bar_cost(c, ast_required):
     return ratio + BAR_COUNT_COST * c["count"] + (SMALL_BAR_PENALTY if c["diameter"] < 12 else 0.0)
 
 
-def select_beam_bars(ast_required, b, cover, stirrup_dia=8, agg_size=20, min_bars=2, max_bars=8):
+def select_beam_bars(ast_required, b, cover, stirrup_dia=8, agg_size=20, min_bars=2, max_bars=8,
+                     max_clear_gap=None):
     """Select a practical single-diameter, SINGLE-LAYER bar combination for
     beam tension or compression steel.
 
@@ -388,6 +389,14 @@ def select_beam_bars(ast_required, b, cover, stirrup_dia=8, agg_size=20, min_bar
             ),
         }
 
+    # Tension bars must also not be too far apart (IS 456 Table 15, crack
+    # control). If nothing meets that, keep the bars that fit; the caller's
+    # check reports it.
+    if max_clear_gap is not None:
+        close = [c for c in candidates
+                 if (available_width - c["count"] * c["diameter"]) / max(c["count"] - 1, 1) <= max_clear_gap]
+        candidates = close or candidates
+
     # Rank by a simple cost: steel provided relative to steel required, plus
     # a small charge per bar (cutting, bending, placing) and a penalty for
     # main bars under 12 mm. "Fewest bars first" used to pick e.g. 2-32
@@ -404,7 +413,7 @@ def select_beam_bars(ast_required, b, cover, stirrup_dia=8, agg_size=20, min_bar
 
 
 def select_beam_bars_with_layers(ast_required, b, D, cover, stirrup_dia=8, agg_size=20,
-                                  max_layers=3, max_bars_per_layer=8):
+                                  max_layers=3, max_bars_per_layer=8, max_clear_gap=None):
     """Phase D engine: try a single layer first (reusing select_beam_bars()
     unchanged), and if nothing fits, automatically try 2 and then 3 layers
     before giving up. This is what replaces most "DETAILING REQUIRED"
@@ -425,7 +434,8 @@ def select_beam_bars_with_layers(ast_required, b, D, cover, stirrup_dia=8, agg_s
     - Mixed-diameter layers (e.g. "3Y25 + 2Y20") -- only single-diameter,
       multi-layer combinations are tried here.
     """
-    single = select_beam_bars(ast_required, b, cover, stirrup_dia, agg_size, max_bars=max_bars_per_layer)
+    single = select_beam_bars(ast_required, b, cover, stirrup_dia, agg_size, max_bars=max_bars_per_layer,
+                              max_clear_gap=max_clear_gap)
     if single["fits"]:
         rec = single["recommended"]
         return {

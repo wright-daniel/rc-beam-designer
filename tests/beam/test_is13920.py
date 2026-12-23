@@ -37,7 +37,9 @@ def test_hoop_spacing_hand_calc():
     end_limit = min(d / 4, 6 * smallest, 100)
     assert r["checks"]["ductileHoopSpacingEnd"]["required"] == pytest.approx(end_limit)
     assert r["ductile"]["endSpacing"] == math.floor(end_limit / 5) * 5
-    assert r["ductile"]["midSpacing"] == 200  # d/2 = 203.5 -> 200
+    # Concrete's shear is not counted (Cl. 6.3.4): Sv = 0.87 fyv Asv d / Vu
+    strength = 0.87 * 415 * (2 * math.pi / 4 * 8 ** 2) * d / 80e3
+    assert r["ductile"]["midSpacing"] == math.floor(min(strength, d / 2) / 10) * 10 == 180
     assert r["ductile"]["endZoneLength"] == pytest.approx(2 * d)
 
 

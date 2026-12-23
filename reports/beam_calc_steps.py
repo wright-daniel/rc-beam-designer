@@ -19,6 +19,7 @@ import math
 from typing import Any
 
 from database import get_tau_c_max, get_xu_max_ratio
+from reports.beam_learn import explain
 
 
 def _n(x: float | None, digits: int = 1) -> str:
@@ -228,13 +229,13 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
     sh = result.get("shear")
     if sh:
         st = [
-            _step("Nominal shear stress", "tau_v = Vu / (b d)", f"{_n(sh['vu'])}x10^3 / ({_n(b,0)} x {_n(d)})",
+            _step("Nominal shear stress", "tau_v = Vu / (b d)", f"{_n(sh['vu'])}x10^3 / ({_n(b,0)} x {_n(sh['d'])})",
                   sh["tauV"], "N/mm2", "Cl. 40.1", key="tauV"),
             _step("Maximum shear stress", "tau_c,max (Table 20)", f"M{fck}", sh["tauCMax"], "N/mm2",
                   "Cl. 40.2.3, Table 20",
                   "OK: section adequate." if sh["tauV"] <= sh["tauCMax"]
                   else "Not OK: increase b or D.", key="tauCMax"),
-            _step("Tension steel ratio", "pt = 100 Ast / (b d)", f"100 x {_n(result['astTotal'])} / ({_n(b,0)} x {_n(d)})",
+            _step("Tension steel ratio", "pt = 100 Ast / (b d)", f"100 x {_n(result['astTotal'])} / ({_n(b,0)} x {_n(sh['d'])})",
                   sh["pt"], "%", None, key="pt"),
             _step("Design shear strength of concrete", "tau_c (Table 19)", f"M{fck}, pt = {_n(sh['pt'],2)}%",
                   sh["tauC"], "N/mm2", "Table 19", key="tauC"),
@@ -244,19 +245,31 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
             st.append(_step("Stirrup steel design strength", "fyv <= 415 N/mm2", None, fyv, "N/mm2", "Cl. 40.4"))
             st.append(_step("Stirrup area", "Asv = legs x pi/4 x phi_st^2",
                             f"{sh['legs']} x pi/4 x {sh['stirrupDia']}^2", sh["asv"], "mm2"))
-            if sh.get("vus") is not None:
+            if sh.get("vus") is not None and inputs.get("ductile"):
+                st.append(_step("Shear carried by stirrups", "Vus = Vu (concrete not counted)",
+                                f"{_n(sh['tauV'],3)} x {_n(b,0)} x {_n(sh['d'])} / 10^3",
+                                sh["vus"], "kN", "IS 13920 Cl. 6.3.4",
+                                "In an earthquake-resisting frame the stirrups carry all the shear.", key="vus"))
+            elif sh.get("vus") is not None:
                 st.append(_step("Shear carried by stirrups", "Vus = (tau_v - tau_c) b d",
-                                f"({_n(sh['tauV'],3)} - {_n(sh['tauC'],3)}) x {_n(b,0)} x {_n(d)} / 10^3",
-                                sh["vus"], "kN", "Cl. 40.4(a)"))
+                                f"({_n(sh['tauV'],3)} - {_n(sh['tauC'],3)}) x {_n(b,0)} x {_n(sh['d'])} / 10^3",
+                                sh["vus"], "kN", "Cl. 40.4(a)", key="vus"))
+            if sh.get("vus"):
                 st.append(_step("Spacing for strength", "Sv = 0.87 fyv Asv d / Vus",
-                                f"0.87 x {fyv} x {_n(sh['asv'])} x {_n(d)} / ({_n(sh['vus'])}x10^3)",
-                                0.87 * fyv * sh["asv"] * d / (sh["vus"] * 1000), "mm", "Cl. 40.4(a)"))
+                                f"0.87 x {fyv} x {_n(sh['asv'])} x {_n(sh['d'])} / ({_n(sh['vus'])}x10^3)",
+                                0.87 * fyv * sh["asv"] * sh["d"] / (sh["vus"] * 1000), "mm", "Cl. 40.4(a)"))
             st += [
                 _step("Spacing for minimum shear steel", "Sv = 0.87 fyv Asv / (0.4 b)",
                       f"0.87 x {fyv} x {_n(sh['asv'])} / (0.4 x {_n(b,0)})",
                       0.87 * fyv * sh["asv"] / (0.4 * b), "mm", "Cl. 26.5.1.6"),
-                _step("Maximum spacing", "Sv,max = min(0.75 d, 300)", f"min(0.75 x {_n(d)}, 300)",
+                _step("Maximum spacing", "Sv,max = min(0.75 d, 300)", f"min(0.75 x {_n(sh['d'])}, 300)",
                       sh["maxSpacingClause"], "mm", "Cl. 26.5.1.5"),
+                *([_step("Spacing to hold compression bars", "Sv <= min(b, 16 x smallest bar, 300)", None,
+                         sh["compressionLinkLimit"], "mm", "Cl. 26.5.1.2, 26.5.3.2(c)", key="compressionLinks")]
+                  if sh.get("compressionLinkLimit") else []),
+                *([_step("Spacing needed at the support section", None, None, sh["supportSectionLimit"], "mm", None,
+                         "The same spacing is used along the beam.", key="supportSpacing")]
+                  if sh.get("supportSectionLimit") else []),
                 _step("Stirrups provided", None, sh["notation"], sh["spacingAdopted"], "mm c/c", None,
                       sh.get("designBasis"), key="spacingAdopted"),
             ]
@@ -269,6 +282,8 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
         sections.append({"title": "Deflection (span/depth)", "steps": [
             _step("Basic span/depth ratio", None, bd["supportType"].replace("_", " "), bd["basicRatio"], "",
                   "Cl. 23.2.1(a)"),
+            *([_step("Long span factor", "10 / span, for spans over 10 m", f"10 / {_n(bd['span'],2)}",
+                     bd["spanFactor"], "", "Cl. 23.2.1(b)", key="spanFactor")] if bd.get("spanFactor", 1) != 1 else []),
             _step("Steel stress at service", "fs = 0.58 fy (Ast,req / Ast,prov)", None, bd["fs"], "N/mm2",
                   "Cl. 23.2.1(c), Fig. 4"),
             *([_step("Flanged beam factor", "0.8 at bw/bf <= 0.3, linear to 1.0 at bw/bf = 1",
@@ -278,9 +293,10 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
                   bd["modificationFactorTension"], "", "Fig. 4"),
             _step("Compression modification factor", "Mc (Fig. 5)", f"pc = {_n(bd['pc'],2)}%",
                   bd["modificationFactorCompression"], "", "Fig. 5"),
-            _step("Allowable L/d", "basic x flange factor x Mt x Mc" if geo else "basic x Mt x Mc", None, bd["allowableLd"], "", None, key="allowableLd"),
-            _step("Actual L/d", "L / d", f"{_n(bd['span'],2)}x10^3 / {_n(d)}", bd["actualLd"], "", None,
-                  "OK." if dc["status"] == "SAFE" else "Not OK: increase depth.", key="actualLd"),
+            _step("Allowable L/d", "basic x " + ("span factor x " if bd.get("spanFactor", 1) != 1 else "") +
+                  ("flange factor x " if geo else "") + "Mt x Mc", None, bd["allowableLd"], "", None, key="allowableLd"),
+            _step("Actual L/d", "L / d", f"{_n(bd['span'],2)}x10^3 / {_n(bd['d'])}", bd["actualLd"], "", None,
+                  "OK." if dc["status"] == "SAFE" else dc.get("message") or "Not OK: increase depth.", key="actualLd"),
         ]})
 
     # 6. Development length -----------------------------------------------
@@ -317,7 +333,46 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
             dsteps.append(_step("Anchorage available", "(support width - cover) + 8 phi (90 deg bend)",
                                 f"({_n(bk['supportWidth'],0)} - {_n(bk['cover'],0)}) + {_n(bk['bendAnchorageValue'],0)}",
                                 dl["provided"], "mm", "Cl. 26.2.2.1", verdict_note))
-        sections.append({"title": "Development length (bottom bars)", "steps": dsteps})
+        if bk.get("piLimit") is not None:
+            dsteps.append(_step("Limit on Ld at the point of zero moment", "M1 / V + L0, L0 = max(d, 12 phi)",
+                                f"{_n(bk['m1'])}x10^6 / ({_n(bk['vu'])}x10^3) + {_n(bk['piL0'],0)}", bk["piLimit"], "mm",
+                                "Cl. 26.2.3.3(c)", "V is taken as the support shear, on the safe side. " +
+                                ("OK." if ld <= bk["piLimit"] else "Not OK: use smaller bars."), key="piLimit"))
+        sections.append({"title": "Development length (top bars)" if inputs.get("supportType") == "cantilever"
+                         else "Development length (bottom bars)", "steps": dsteps})
+
+    # Detailing and durability limits ------------------------------------------
+    ch = result.get("checks") or {}
+
+    def verdict_of(c):
+        return "OK." if c["status"] == "SAFE" else c.get("message") or "Not OK."
+    lim: list[dict[str, Any]] = []
+    if ch.get("nominalCover"):
+        c = ch["nominalCover"]
+        lim.append(_step("Cover for the exposure", f"cover >= {_n(c['required'],0)} mm", inputs["exposure"].replace("_", " "),
+                         c["provided"], "mm", "Cl. 26.4.2, Table 16", verdict_of(c), key="nominalCover"))
+    if ch.get("concreteGrade"):
+        c = ch["concreteGrade"]
+        lim.append(_step("Concrete grade", f"fck >= {_n(c['required'],0)}", None, c["provided"], "N/mm2",
+                         "Table 5" if inputs.get("exposure") else "Cl. 6.1.2", verdict_of(c), key="concreteGrade"))
+    if ch.get("barSpacingMax"):
+        c = ch["barSpacingMax"]
+        lay = result["tensionBars"]["layers"][0]
+        lim.append(_step("Clear gap between tension bars", "(b - 2c - 2 phi_st - n phi) / (n - 1)",
+                         f"({_n(b,0)} - 2 x {_n(inputs['cover'],0)} - 2 x {_n(phi_st,0)} - {lay['count']} x {lay['diameter']}) / {lay['count'] - 1}",
+                         c["provided"], "mm", "Cl. 26.3.3, Table 15",
+                         f"Limit {_n(c['required'],0)} mm for Fe{fy}. " + verdict_of(c), key="barGap"))
+    side = result.get("sideFaceBars")
+    if side:
+        lim.append(_step("Side-face steel", "0.1% of the web area, half on each face", f"0.001 x {_n(b,0)} x {_n(D,0)}",
+                         side["required"], "mm2", "Cl. 26.5.1.3", f"Provide {side['notation']}.", key="sideFace"))
+    if ch.get("lateralStability"):
+        c = ch["lateralStability"]
+        k = "min(25 b, 100 b^2/d)" if inputs.get("supportType") == "cantilever" else "min(60 b, 250 b^2/d)"
+        lim.append(_step("Longest length without sideways support", k, None, c["required"], "mm", "Cl. 23.3",
+                         f"This beam: {_n(c['provided'],0)} mm. " + verdict_of(c), key="lateral"))
+    if lim:
+        sections.append({"title": "Detailing and durability limits", "steps": lim})
 
     # 7. Ductile detailing ---------------------------------------------------
     du = result.get("ductile")
@@ -384,6 +439,7 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
                    f"Mu = {_n(sup['mu'])} kN.m."), key="supportMuR"),
         ]})
 
+    explain(sections)
     return sections
 
 

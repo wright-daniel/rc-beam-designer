@@ -48,6 +48,7 @@ CONCRETE_UNIT_WEIGHT = 25.0  # kN/m3, IS 875 (Part 1)
 LOAD_FACTOR = 1.5
 SEISMIC_GRAVITY_FACTOR = 1.2
 CAPACITY_FACTOR = 1.4
+GRAVITY_ONLY = "All checks satisfied for the gravity loads entered. Earthquake moments are not included."
 
 # (DL, LL) coefficients, IS 456 Tables 12 and 13
 _CONT = {
@@ -132,6 +133,10 @@ def design_beam_from_loads(inputs: dict[str, Any]) -> dict[str, Any]:
         result = design_beam({**base, "mu": forces["muHogging"], "vu": vu})
         forces["designShear"] = vu
         result["loads"] = forces
+        if inputs.get("ductile"):
+            _seismic_forces_note(result["checks"])
+            if result["verdict"] == "SAFE":
+                result["verdictReason"] = GRAVITY_ONLY
         result["designSection"] = "support (hogging)"
         return result
 
@@ -173,6 +178,14 @@ def design_beam_from_loads(inputs: dict[str, Any]) -> dict[str, Any]:
             forces["designShear"] = vu
     else:
         forces["designShear"] = vu
+
+    # One stirrup spacing runs along the beam, so mid-span may not be wider
+    # than the support section needs (its tension steel, and so its shear
+    # strength, differs, and it has compression bars to hold).
+    s_mid = (mid.get("shear") or {}).get("spacingAdopted")
+    s_sup = ((sup or {}).get("shear") or {}).get("spacingAdopted")
+    if s_mid and s_sup and s_sup < s_mid:
+        mid = run_mid({**mid_floors, "_maxStirrupSpacing": s_sup}, forces["designShear"])
 
     result = mid
     result["loads"] = forces
@@ -244,8 +257,19 @@ def _summarise_support(sup, forces):
     }
 
 
+def _seismic_forces_note(checks):
+    checks["ductileSeismicForces"] = {
+        "name": "Bending moments from the earthquake itself (IS 1893, load combinations)",
+        "shortName": "Earthquake moments", "required": None, "provided": None, "status": "NOT EVALUATED",
+        "note": ("The loads entered here are gravity loads only. A frame that resists earthquakes also has sway "
+                 "moments, which come from a frame analysis. Design with the Mu and Vu from that analysis "
+                 "before relying on this beam in a seismic frame."),
+    }
+
+
 def _ductile_multi_section_checks(inputs, result, mid, sup, forces):
     checks = result["checks"]
+    _seismic_forces_note(checks)
     if sup is not None:
         top_face = _area(sup.get("tensionBars"))
         bottom = _area(mid.get("tensionBars"))
@@ -295,6 +319,8 @@ def _combine_verdict(result):
             verdict, reason = sv, f"Support section: {sr}"
         elif rank[sv] == rank[verdict] and sv != "SAFE":
             reason = f"{reason} Support section: {sr}"
+    if verdict == "SAFE" and "ductileSeismicForces" in result["checks"]:
+        reason = GRAVITY_ONLY
     result["verdict"], result["verdictReason"] = verdict, reason
     result["verdictBreakdown"] = breakdown
     result.pop("summary", None)
