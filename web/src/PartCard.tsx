@@ -255,6 +255,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
   const [low, high] = cutRange(whole, false)
   const part = parts.get(slab ? partKey('slab', slab.id) : beam ? partKey('beam', beam.id) : partKey('column', column!.id))
   const footing = column && parts.get(partKey('footing', `${column.id}/f`))
+  const shared = (footing?.columns?.length ?? 0) > 1
   const over = (n: number, roof: boolean) => `Over ${floorName(n).toLowerCase()} floor${roof ? ', roof' : ''}`
   const mark = (n: number) => (n === level ? 'now' : undefined)
   const here = floorName(level).toLowerCase()
@@ -275,7 +276,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
       </p>
       <Result part={part} />
       <Forces part={part} />
-      {column && footing && <Result part={footing} title="Its footing" />}
+      {column && footing && <Result part={footing} title={shared ? `Its footing, shared by ${footing.columns!.join(', ')}` : 'Its footing'} />}
       {slab && <SizeRow id="slab" lists={[SLABS]} names={['Thickness of all slabs']} size={[loads.slab]} auto={[loads.slabAuto]} mine={loads.slabMine} onSize={onSize} />}
       {beam && <SizeRow id={beam.id} lists={[WIDTHS, DEPTHS]} names={['Width', 'Depth']} size={[beam.b, beam.D]} auto={beam.auto} mine={beam.mine} onSize={onSize}
         note={beam.levels.length > 1 ? 'It has one size on every floor.' : ''} />}
@@ -309,7 +310,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
         {slab && <button type="button" onClick={() => open('slab', part?.send ?? slab.send, `slab ${slab.id}`)}>Open its full design</button>}
         {beam && <button type="button" onClick={() => open('beam', part?.send ?? beam.send, `beam ${beam.id}`)}>Open its full design</button>}
         {column && <button type="button" onClick={() => open('column', part?.send ?? column.send, `column ${column.id}`)}>Open its full design</button>}
-        {column && <button type="button" className="secondary" onClick={() => open('footing', footing?.send ?? column.footing.send, `column ${column.id}`)}>Open its footing</button>}
+        {column && !shared && <button type="button" className="secondary" onClick={() => open('footing', footing?.send ?? column.footing.send, `column ${column.id}`)}>Open its footing</button>}
       </div>
       {beam && beam.levels.some((l) => l.points.length > 0) && <p className="row-note">It also holds the end of an extra beam, or a column above, as a point load.</p>}
       {leave.length > 0 && <Remove key={`remove ${picked!.id} ${level}`} options={leave} onTry={onTry} onDo={onGrid} />}

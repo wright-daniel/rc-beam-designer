@@ -196,6 +196,7 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
   /* One column: the chosen part sits between the plan and the 3D view, next to where it was tapped. */
   main.building > .output { display: contents; }
   main.building .plan-card { order: 1; }
+  main.building .fixes { order: 1; }
   main.building .part { order: 2; }
   main.building .part.empty { display: none; }
   main.building .view-card { order: 3; }
@@ -378,3 +379,15 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .field textarea { width: 100%; min-height: 70px; padding: 8px; border: 0; outline: none; font: inherit; color: inherit; background: transparent; resize: vertical; }
 @media (max-width: 600px) { .field textarea { font-size: 16px; } }
 .small-button { width: auto; padding: 8px 14px; }
+
+.tag { display: inline-block; margin-left: 8px; padding: 1px 8px; font-size: 0.75rem; font-weight: 600; color: var(--ok); background: var(--ok-bg); border: 1px solid var(--ok-line); border-radius: 999px; }
+.fixes { border-color: var(--warn-line); }
+.fixes h2 { margin-top: 0; }
+.fixes .idea, .fixes .trial { margin-top: 16px; }
+.fix-option { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.fix-option p { margin: 4px 0 8px; font-size: 0.9rem; }
+.fix-option button { width: auto; padding: 8px 18px; }
+.layouts tr.now td { background: var(--muted-bg); }
+@media (max-width: 640px) {
+  .view-switch.small button { padding: 6px 4px; font-size: 0.78rem; }
+}

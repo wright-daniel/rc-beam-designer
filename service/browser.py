@@ -44,6 +44,14 @@ def design_building(building_json: str) -> str:
     return _reply(building_service.design_response, building_json)
 
 
+def building_fixes(building_json: str) -> str:
+    return _reply(building_service.fixes_response, building_json)
+
+
+def rearrange_building(building_json: str) -> str:
+    return _reply(building_service.rearrange_response, building_json)
+
+
 def part_advice(part_json: str) -> str:
     return _reply(building_service.advice_response, part_json)
 

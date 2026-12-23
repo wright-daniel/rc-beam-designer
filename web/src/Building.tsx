@@ -1,8 +1,10 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, buildingIdeas, buildingLoads, describeBuilding, designBuilding, sketchBuilding } from './api'
+import { ApiError, buildingIdeas, buildingLoads, describeBuilding, designBuilding, findFixes, rearrangeBuilding, sketchBuilding } from './api'
 import type { BuildingDesign, BuildingInput, BuildingLoads, Idea, Changes, Member, Part, ReportMeta, Sketched, Spacing } from './api'
 import { Checks, Legend } from './Checks'
+import { Fixes } from './Fixes'
+import { Layouts } from './Layouts'
 import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, setFloors } from './grid'
 import type { Dir, Grid, Pick } from './grid'
 import { PartCard } from './PartCard'
@@ -21,11 +23,13 @@ import { toast } from './toast'
 import { NumberBox, NumberField, SelectField } from './ui'
 import { floorsOf, floorsText, planOf, wallsOf } from './walls'
 
+import type { View3d } from './Scene'
+
 const Scene = lazy(() => import('./Scene'))
 
 const DEFAULTS: Form = {
   text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
-  heights: '', goneColumns: '', goneBeams: '', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
+  heights: '', goneColumns: '', goneBeams: '', foot: 'auto', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
 }
 /** For buildings saved before these boxes existed: what was assumed then. */
@@ -34,8 +38,11 @@ const BEFORE: Form = { inner: 'beams', soilKind: '', sbcSource: 'own', soil: 'me
 const USUAL_WALLS: Record<string, [number, number]> = { brick: [230, 115], block: [200, 100] }
 const INNER: Record<string, string> = { usual: 'Not decided yet (usual amount)', many: 'Many small rooms', none: 'None, open floor', beams: 'One on every inner beam' }
 const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own figure' }
+const FEET: Record<string, string> = { auto: 'Join them under one footing', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
 const MODES: Record<string, string> = { guided: 'Guided', pro: 'Professional' }
 const SOIL: Record<string, string> = { auto: 'From the kind of soil', hard: 'Rock or hard', medium: 'Medium', soft: 'Soft' }
+
+type Pick2 = { kind: Part['kind']; id: string; storey?: number }
 
 function toInput(f: Form): BuildingInput {
   const n = (k: string) => Number(f[k])
@@ -46,7 +53,7 @@ function toInput(f: Form): BuildingInput {
     xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'),
     footDepth: n('footDepth'), floors: n('floors'), storeyHeight: n('storeyHeight'), use: f.use, walls: f.walls, zone: f.zone, soil: f.soil,
     sbc: maybe('sbc'), sbcSource: f.sbcSource || null, soilKind: f.soilKind || null, water: maybe('water'), settlement: maybe('settlement'), salts: f.salts || null, slope: f.slope || null,
-    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'),
+    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto',
   }
 }
 
@@ -62,6 +69,7 @@ interface Step { label: string; key?: string; form: Form }
 
 const text = (c: Changes): Form => Object.fromEntries(Object.entries(c).map(([k, v]) => [k, String(v)]))
 
+const VIEWS: Record<View3d, string> = { all: 'Everything', frame: 'Structure', ground: 'Foundations', problems: 'Problems' }
 const TOOLS: Record<Tool, string> = { loads: 'Parts', rooms: 'Rooms', split: 'Split', balcony: 'Balcony' }
 const HELP: Record<Tool, string> = {
   loads: 'Tap a part to see its checks, change its size or take it out. Type a size in the boxes, or drag a circle to move that line of columns. Press Delete to take out the chosen part, and tap a dashed part to put it back.',
@@ -76,9 +84,9 @@ const REACH: Record<Exclude<Tool, 'loads'>, string> = { rooms: 'With floors belo
 const FIELD: Record<string, string> = {
   storeyHeight: 'Usual floor height', footDepth: 'Footing depth', sbc: 'Safe bearing capacity', use: 'Used as', walls: 'Walls', zone: 'Earthquake zone', soil: 'Soil for earthquakes',
   wallOut: 'Outer walls', wallIn: 'Inner walls', inner: 'Inner walls', fck: 'Concrete', fy: 'Steel', mode: 'Way of working', soilKind: 'Kind of soil', sbcSource: 'Soil strength from', water: 'Ground water',
-  settlement: 'Settlement', salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
+  settlement: 'Settlement', foot: 'Footings that would touch', salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
 }
-const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, mode: MODES }
+const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, foot: FEET, mode: MODES }
 
 /** Everything done so far, newest first. Tapping one goes back, or forward again, to just after it. */
 function Steps({ steps, at, go }: { steps: Step[]; at: number; go: (k: number) => void }) {
@@ -122,6 +130,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const [{ steps, now }, setHistory] = useState<{ steps: Step[]; now: number }>(() => ({ steps: [{ label: 'Start', form }], now: 0 }))
   const planCard = useRef<HTMLElement>(null)
   const [walls, setWalls] = useState(false)
+  const [show3d, setShow3d] = useState<View3d>('all')
+  const [compare, setCompare] = useState(false)
   const [heard, setHeard] = useState<string | null>(null)
   const turn = useRef(0)
   useEffect(() => { onChange({ form, meta }) }, [form, meta, onChange])
@@ -208,6 +218,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   function onUse({ id, size, form: more }: { id?: string; size?: number[]; form?: Form }, label: string) {
     commit(label, { ...gridText(id && size ? { ...grid, sizes: { ...grid.sizes, [id]: size } } : grid), ...more })
   }
+  const findFor = useCallback((live: () => boolean) => findFixes(toInput(JSON.parse(key)), live), [key])
   /** Design the building without a part, to show what that does before it is done. */
   async function onTry(without: Grid, label: string): Promise<Trial> {
     const fail = (line: string) => ({ grid: without, label, lines: [line], refused: true })
@@ -232,8 +243,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
       return fail('This could not be worked out. Check the boxes marked red, then try again.')
     }
   }
-  const mainFor = (p: Part): Pick => (p.kind === 'footing' ? { kind: 'column', id: p.id.replace('/f', '') } : { kind: p.kind, id: p.id })
-  function show(p: Part) {
+  const mainFor = (p: Pick2): Pick => (p.kind === 'footing' ? { kind: 'column', id: p.id.split('/')[0].split('-')[0] } : { kind: p.kind, id: p.id })
+  function show(p: Pick2) {
     if (p.storey) setLevel(p.storey)
     setPicked(mainFor(p))
     setTool('loads')
@@ -250,10 +261,13 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     if (!drawnFloor) return commit(label, { sketch: v }, key)
     commit(`${label}, ${floorName(drawnFloor).toLowerCase()} floor`, { sketchFloors: floorsText({ ...ownPlans, [drawnFloor]: v }) }, key && `${key}-${drawnFloor}`)
   }
+  const drawnPlans = () => Array.from({ length: grid.floors }, (_, k) => wallsOf(planFor(k + 1)))
+  // Everything but the layout that decides how the choices compare.
+  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.foot])
   async function make(spacing: Spacing) {
     setSpacing(spacing)
     try {
-      const made = await sketchBuilding(Array.from({ length: grid.floors }, (_, k) => wallsOf(planFor(k + 1))), spacing)
+      const made = await sketchBuilding(drawnPlans(), spacing)
       setOffer({ of: drawings, made })
     } catch (err) {
       const e = err instanceof ApiError ? err.fields[0] : null
@@ -416,16 +430,11 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             {offered?.made && (
               <div className="offer" role="status">
                 <h3>Your structure is ready to look at</h3>
-                <p className="row-note">Squares are columns, each on its own footing. Blue lines are beams. {levels.some((n) => n in ownPlans) ? 'Choose a floor above to see its part. ' : ''}Nothing has changed yet.</p>
-                <div className="reach-row">
-                  <label>Columns
-                    <select value={spacing} onChange={(e) => make(e.target.value as Spacing)}>
-                      <option value="usual">Balanced, follows the rooms</option>
-                      <option value="fewer">Fewer columns, larger beams</option>
-                      <option value="closer">More columns, shorter beams</option>
-                    </select>
-                  </label>
-                </div>
+                <p className="row-note">Squares are columns, each on a footing. Blue lines are beams. {levels.some((n) => n in ownPlans) ? 'Choose a floor above to see its part. ' : ''}Nothing has changed yet.</p>
+                <Layouts of={`${drawings}${basis}`} chosen={spacing} onChoose={make} design={async (s, live) => {
+                  const { changes } = await sketchBuilding(drawnPlans(), s)
+                  return designBuilding(toInput({ ...form, ...fromEngine(changes) }), live)
+                }} />
                 <ul className="notes">{offered.made.why.map((w) => <li key={w}>{w}</li>)}</ul>
                 <div className="size-boxes">
                   <button type="button" onClick={() => accept(offered.made!)}>Use this structure</button>
@@ -543,6 +552,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <SelectField name="zone" label="Earthquake zone" options={['II', 'III', 'IV', 'V']} {...p} />
               <SelectField name="soilKind" label="Kind of soil" options={Object.keys(SOIL_KINDS)} render={(o) => SOIL_KINDS[o]} {...p} {...(form.soilKind ? {} : { allowBlank: 'Not given' })} />
               <NumberField name="sbc" label="Safe bearing capacity" unit="kN/m²" optional hint="Empty: a careful value is assumed" error={errors.sbc} {...p} />
+              <SelectField name="foot" label="Footings that would touch" options={Object.keys(FEET)} render={(o) => FEET[o]} {...p} />
               <SelectField name="sbcSource" label="That figure is from" options={Object.keys(SOURCES)} render={(o) => SOURCES[o]} {...p} />
               {loads && loads.ground.source !== 'report' && (
                 <p className="wide assumed" role="status">
@@ -570,6 +580,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
           </div>
         </div>
         <div className="output">
+          {design && bad > 0 && <Fixes key={key} bad={bad} find={findFor} onApply={(set, label) => { commit(label, fromEngine(set)); setPicked(null); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }}
+            onPick={(kind, id) => show({ kind, id })} />}
           <section className="card view-card">
             <div className="project-head">
               <h2>3D view</h2>
@@ -577,6 +589,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 <label className="check"><input type="checkbox" checked={byLoad} onChange={(e) => setByLoad(e.target.checked)} /><span>Colour by load</span></label>
                 <label className="check"><input type="checkbox" checked={walls} onChange={(e) => setWalls(e.target.checked)} /><span>Walls</span></label>
               </div>
+            </div>
+            <div className="view-switch small" role="group" aria-label="What to show in 3D">
+              {(Object.keys(VIEWS) as View3d[]).map((v) => <button key={v} type="button" aria-pressed={show3d === v} onClick={() => { setShow3d(v); if (v === 'problems') setByLoad(false) }}>{VIEWS[v]}</button>)}
             </div>
             <div className="picks" role="group" aria-label="Floors to show">
               {levels.map((n) => <button key={n} type="button" aria-pressed={!unseen.includes(n)} onClick={() => setHidden((h) => (h.includes(n) ? h.filter((x) => x !== n) : [...h, n]))}>{floorName(n)}</button>)}
@@ -589,7 +604,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             </div>
             {loads ? (
               <Suspense fallback={<div className="scene" />}>
-                <Scene grid={grid} heights={heights} footDepth={Math.min(Math.max(Number(form.footDepth) || 1.5, 0.5), 5)} level={level} hidden={unseen} parts={byLoad ? null : parts} loads={loads} picked={picked} walls={walls}
+                <Scene grid={grid} heights={heights} footDepth={Math.min(Math.max(Number(form.footDepth) || 1.5, 0.5), 5)} level={level} hidden={unseen} parts={byLoad ? null : parts} loads={loads} picked={picked} walls={walls} show={show3d}
                   onPick={(part, on) => { setLevel(on); if (part) { setPicked(part); setTool('loads'); say(null) } }} />
               </Suspense>
             ) : <div className="scene waiting">Getting ready…</div>}
@@ -605,9 +620,23 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             const ids = new Set(list.map((p) => (p.kind === 'slab' ? 'slab' : p.id)))
             setGrid({ ...grid, sizes: Object.fromEntries(Object.entries(grid.sizes).filter(([id]) => !ids.has(id))) }, `Automatic size for ${[...ids].join(', ')}`)
           }} />}
-          {ideas.length > 0 && (
+          {loads && (
             <section className="card ideas">
               <h2>Suggestions</h2>
+              <div className="idea">
+                <h3>Compare other column layouts</h3>
+                <p>The same rooms with fewer or more columns, each designed in full. Sizes, extra beams and inner walls you placed by hand are worked out again if you use one.</p>
+                {compare ? <Layouts of={key} now={design} chosen="now" design={async (s, live) => {
+                  const set = await rearrangeBuilding(toInput(form), s)
+                  return set && designBuilding(toInput({ ...form, ...fromEngine(set) }), live)
+                }} onChoose={async (s) => {
+                  const set = await rearrangeBuilding(toInput(form), s)
+                  if (!set) return
+                  commit('Columns set out again', fromEngine(set))
+                  setPicked(null)
+                  toast('Columns set out again.', { label: 'Undo', go: () => back.current() })
+                }} /> : <button type="button" className="secondary" onClick={() => setCompare(true)}>Compare layouts</button>}
+              </div>
               {ideas.map((idea) => (
                 <div key={idea.title} className="idea">
                   <h3>{idea.title}</h3>

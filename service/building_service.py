@@ -11,6 +11,7 @@ from typing import Any
 
 import building
 import building_design
+import fixes
 import sketch
 from service.beam_service import InputError, _first_per_field, clean
 
@@ -30,6 +31,18 @@ def design_response(request: dict[str, Any]) -> dict[str, Any]:
     """Every part designed. With "seconds", {"done": false} means: ask again to carry on."""
     seconds = request.pop("seconds", None)
     return clean(building_design.design(_checked(request), seconds))
+
+
+def fixes_response(request: dict[str, Any]) -> dict[str, Any]:
+    """What is wrong and how to put it right. {"done": false} means: ask again to carry on."""
+    seconds = request.pop("seconds", None)
+    return clean(fixes.fixes(_checked(request), seconds))
+
+
+def rearrange_response(request: dict[str, Any]) -> dict[str, Any]:
+    """The fields that set the columns out again on the same rooms, or null where that cannot be done."""
+    spacing = request.pop("spacing", None) or "usual"
+    return {"set": clean(fixes.rearranged(_checked(request), spacing))}
 
 
 def advice_response(request: dict[str, Any]) -> dict[str, Any]:

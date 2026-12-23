@@ -60,7 +60,7 @@ def test_out_of_time_carries_on_to_the_same_answer(house):
 
 def test_the_building_is_never_called_finished(house):
     open_items = {t["name"] for t in house["todo"] if not t["done"]}
-    assert open_items == {"Review by a structural engineer"}
+    assert open_items == {"Review by a structural engineer", "Loads not counted yet"}
 
 
 def test_soil_without_a_report_stays_open():

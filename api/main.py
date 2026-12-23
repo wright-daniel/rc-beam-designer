@@ -354,6 +354,7 @@ class BuildingInput(BaseModel):
     use: str = "home"
     walls: str = "brick"
     zone: str = "III"
+    foot: Optional[str] = Field(None, description="Footings that would touch: auto (join), single, or join along x or y only")
     soil: str = "medium"
     sbc: Optional[float] = Field(None, description="kN/m². Left out: a careful value for soilKind is assumed")
     sbcSource: Optional[str] = Field(None, description="report or own")
@@ -376,6 +377,10 @@ class BuildingDesign(BuildingInput):
     seconds: Optional[float] = Field(None, gt=0, le=60, description="Stop after this long; ask again to carry on")
 
 
+class BuildingLayout(BuildingInput):
+    spacing: Literal["usual", "fewer", "closer"] = "usual"
+
+
 class Part(BaseModel):
     kind: Literal["slab", "balcony", "beam", "column", "footing"]
     form: dict[str, Any]
@@ -393,6 +398,16 @@ class BuildingText(BaseModel):
 @app.post("/api/building/loads")
 def building_loads(payload: BuildingInput) -> dict[str, Any]:
     return _call(building_service.building_response, payload.model_dump())
+
+
+@app.post("/api/building/fixes")
+def building_fixes(payload: BuildingDesign) -> dict[str, Any]:
+    return _call(building_service.fixes_response, payload.model_dump())
+
+
+@app.post("/api/building/rearrange")
+def building_rearrange(payload: BuildingLayout) -> dict[str, Any]:
+    return _call(building_service.rearrange_response, payload.model_dump())
 
 
 @app.post("/api/building/ideas")

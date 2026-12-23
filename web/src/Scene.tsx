@@ -4,10 +4,13 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { BuildingLoads } from './api'
 import { beside, isRoom, storeys } from './grid'
 import type { Grid, Pick } from './grid'
-import { LOOK_COLOURS, footingSide, lookOf, partKey } from './status'
+import { LOOK_COLOURS, footingsOf, lookOf, partKey } from './status'
 import type { Parts } from './status'
 
 const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, extra: 0xc9a13b, balcony: 0xb9a7e0, slab: 0xd7dce3, floor: 0x9cc3ff, footing: 0x9a7b55, wall: 0xd9a27c, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff }
+
+/** What the 3D view shows: everything, the frame, what is in the ground, or only what needs attention. */
+export type View3d = 'all' | 'frame' | 'ground' | 'problems'
 
 interface View { scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; draw: () => void; model: THREE.Group; size: string }
 
@@ -22,10 +25,10 @@ function clear(group: THREE.Group) {
 }
 
 /** The building in 3D: drag to turn, pinch or scroll to zoom, tap a part to see its loads. */
-export default function Scene({ grid, heights, footDepth, level, hidden, parts, loads, picked, onPick, walls }: {
+export default function Scene({ grid, heights, footDepth, level, hidden, parts, loads, picked, onPick, walls, show }: {
   grid: Grid; heights: number[]; footDepth: number; level: number; hidden: number[]
   /** Colour by what the checks found; null colours columns by load. */
-  parts: Parts | null; loads: BuildingLoads; picked: Pick | null; onPick: (p: Pick | null, level: number) => void; walls: boolean
+  parts: Parts | null; loads: BuildingLoads; picked: Pick | null; onPick: (p: Pick | null, level: number) => void; walls: boolean; show: View3d
 }) {
   const box = useRef<HTMLDivElement>(null)
   const view = useRef<View | null>(null)
@@ -92,8 +95,11 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     const X = along(grid.xs), Y = along(grid.ys)
     const W = X[X.length - 1], D = Y[Y.length - 1], tops = heights.reduce((out, h) => [...out, out[out.length - 1] + h], [0]), H = tops[tops.length - 1]
     const slab = loads.slab / 1000
-    const add = (size: [number, number, number], at: [number, number, number], colour: number, on: number, part?: Pick, see = 1) => {
-      if (hidden.includes(on)) return
+    /** Whether a part fails or needs a closer look. */
+    const trouble = (...of: Parameters<typeof partKey>) => { const p = parts?.get(partKey(...of)); return !!p && p.state !== 'ok' }
+    const add = (size: [number, number, number], at: [number, number, number], colour: number, on: number, part?: Pick, see = 1, footing = false) => {
+      if (hidden.includes(on) || (show === 'frame' && footing) || (show === 'ground' && !footing)) return
+      if (show === 'problems' && !(part && (footing ? trouble('footing', `${part.id}/f`) : trouble(part.kind, part.id, part.kind === 'balcony' ? on : undefined)))) see = Math.min(see, 0.1)
       const chosen = part && picked?.kind === part.kind && picked.id === part.id
       const material = new THREE.MeshLambertMaterial({ color: chosen ? COLOURS.picked : colour, transparent: see < 1 && !chosen, opacity: chosen ? 1 : see, depthWrite: see === 1 || !!chosen })
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material)
@@ -116,9 +122,10 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
         const h = heights[st.level - 1]
         add([s, h, s], [px, tops[st.level] - h / 2, pz], tint(heat, 'column', c.id), st.level, part)
       }
-      add([s, footDepth, s], [px, -footDepth / 2, pz], tint(COLOURS.column, 'column', c.id), 1, part)
-      const base = footingSide(parts?.get(partKey('footing', `${c.id}/f`)), c.footing.side)
-      add([base, 0.4, base], [px, 0.2 - footDepth, pz], tint(COLOURS.footing, 'footing', `${c.id}/f`), 1, part)
+      add([s, footDepth, s], [px, -footDepth / 2, pz], tint(COLOURS.column, 'column', c.id), 1, part, 1, show === 'ground')
+    }
+    for (const f of footingsOf(loads.columns.filter((c) => has(c.at)), parts, (c) => [X[c.at[0]], Y[c.at[1]]])) {
+      add([f.w, 0.4, f.h], [f.x + f.w / 2, 0.2 - footDepth, f.y + f.h / 2], tint(COLOURS.footing, 'footing', `${f.id}/f`), 1, { kind: 'column', id: f.id }, 1, true)
     }
     for (const b of loads.beams) { // extra beams inside rooms, each under the wall it carries or caps
       if (!('bay' in b) || b.bay[0] >= grid.xs.length || b.bay[1] >= grid.ys.length) continue
@@ -187,7 +194,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       v.size = size
     }
     v.draw()
-  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls])
+  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show])
 
   return <div ref={box} className="scene" role="img" aria-label="The building in 3D" />
 }
