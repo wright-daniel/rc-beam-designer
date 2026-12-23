@@ -135,6 +135,15 @@ BEAM_RECOMMENDATION_RULES = {
         "required_label": "Me2", "provided_label": "Mu,R", "unit": "kN\u00b7m",
         "actions": [("Increase beam width or depth", "High")],
     },
+    "crackWidth": {
+        "title": "Cracks May Be Too Wide",
+        "required_label": "Limit", "provided_label": "Calculated", "unit": "mm",
+        "actions": [
+            ("Use more, smaller bars", "High"),
+            ("Provide a little more tension steel", "High"),
+            ("Increase beam depth D", "Medium"),
+        ],
+    },
     "nominalCover": {
         "title": "Cover Too Small for the Exposure",
         "required_label": "Cover Required", "provided_label": "Cover Given", "unit": "mm",

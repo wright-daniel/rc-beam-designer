@@ -36,7 +36,7 @@ SIDE_FACE_MAX_GAP = 300     # mm, or the web thickness if less
 SIDE_FACE_DIAS = (10, 12, 16)
 
 DURABILITY_CHECK_KEYS = {"nominalCover", "concreteGrade"}
-CODE_LIMIT_DETAILING_KEYS = {"barSpacingMax", "sideFaceSteel", "lateralStability"}
+CODE_LIMIT_DETAILING_KEYS = {"barSpacingMax", "crackWidth", "sideFaceSteel", "lateralStability"}
 
 
 def _check(name, short, required, provided, ok, unit, comparator, note=None, message=None, fail="UNSAFE"):

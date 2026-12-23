@@ -27,7 +27,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from service import beam_service
+from service import beam_service, slab_service
 from service.beam_service import DESIGN_CODE, ENGINE_VERSION, InputError
 
 API_VERSION = "0.1.0"
@@ -52,12 +52,22 @@ app.add_middleware(
 )
 
 
+class PointLoad(BaseModel):
+    """A load at one spot, such as another beam resting on this one (unfactored, kN)."""
+
+    dead: float = Field(0, ge=0, description="Dead load (kN)")
+    live: float = Field(0, ge=0, description="Live load (kN)")
+    at: float = Field(..., gt=0, description="Distance from the left support (m); from the support for a cantilever, "
+                                             "from the outer support for an end span")
+
+
 class BeamLoads(BaseModel):
     """Characteristic (unfactored) uniformly distributed loads on the span, kN/m."""
 
     dead: float = Field(0, ge=0, description="Dead load excluding the beam's own weight (kN/m)")
     live: float = Field(0, ge=0, description="Live (imposed) load (kN/m)")
     torsion: float = Field(0, ge=0, description="Twisting moment spread along the beam (kN·m per metre, unfactored)")
+    points: list[PointLoad] = Field([], max_length=6, description="Point loads on the span")
     selfWeight: bool = Field(True, description="Add the beam's own weight (25 kN/m³)")
     spanPosition: Optional[Literal["end", "interior"]] = Field(
         None, description="Continuous beams: end span or interior span (IS 456 Tables 12 and 13)")
@@ -96,12 +106,38 @@ class BeamInput(BaseModel):
         "Optional when span is given; the code width (Cl. 23.1.2) is used and capped by this."))
 
 
+class SlabInput(BaseModel):
+    """One slab panel. Spans in m, sizes in mm, loads in kN/m² (unfactored)."""
+
+    lx: float = Field(..., gt=0, description="Short effective span, or the projection of a cantilever (m)")
+    ly: Optional[float] = Field(None, gt=0, description="Long effective span (m); not needed for a cantilever")
+    D: float = Field(..., gt=0, description="Slab thickness (mm)")
+    cover: float = Field(..., gt=0, description="Nominal cover (mm)")
+    barDia: int = Field(..., description="Main bar, short span (mm)")
+    distBarDia: int = Field(..., description="Bar for the long span and distribution steel (mm)")
+    fck: int
+    fy: int
+    floorFinish: float = Field(..., ge=0, description="Finishes and partitions (kN/m²); self-weight is added")
+    liveLoad: float = Field(..., ge=0, description="Live load (kN/m²)")
+    cantilever: Optional[bool] = None
+    longEdges: Optional[int] = Field(None, ge=0, le=2, description="Long edges that carry on into another slab")
+    shortEdges: Optional[int] = Field(None, ge=0, le=2, description="Short edges that carry on into another slab")
+    cornersFree: Optional[bool] = Field(None, description="Nothing holds the corners down (Table 27)")
+    supportWidth: Optional[float] = Field(None, gt=0, description="Support width (mm), default 230")
+    exposure: Optional[Literal["mild", "moderate", "severe", "very_severe", "extreme"]] = None
+
+
 class ReportMeta(BaseModel):
     """Optional title-block details printed on the report and schedule."""
 
     project: Optional[str] = Field(None, max_length=120)
     member: Optional[str] = Field(None, max_length=40)
     preparedBy: Optional[str] = Field(None, max_length=80)
+
+
+class SlabExportRequest(BaseModel):
+    slab: SlabInput
+    meta: ReportMeta = ReportMeta()
 
 
 class BeamExportRequest(BaseModel):
@@ -141,6 +177,22 @@ def beam_report(req: BeamExportRequest) -> Response:
 def beam_bbs(req: BeamExportRequest) -> Response:
     meta = req.meta.model_dump(exclude_none=True)
     data = _call(beam_service.bbs_xlsx, req.beam.model_dump(exclude_none=True), meta)
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{beam_service.safe_name(meta)}-BBS.xlsx"'},
+    )
+
+
+@app.post("/api/slab/design")
+def slab_design(payload: SlabInput) -> dict[str, Any]:
+    return _call(slab_service.design_response, payload.model_dump(exclude_none=True))
+
+
+@app.post("/api/slab/bbs.xlsx")
+def slab_bbs(req: SlabExportRequest) -> Response:
+    meta = req.meta.model_dump(exclude_none=True)
+    data = _call(slab_service.bbs_xlsx, req.slab.model_dump(exclude_none=True), meta)
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

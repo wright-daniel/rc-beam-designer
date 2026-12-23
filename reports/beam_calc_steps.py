@@ -473,6 +473,11 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
                    f"{'Me1' if sup.get('torsion') else 'Mu'} = {_n(sup_mu)} kN.m."), key="supportMuR"),
         ]})
 
+    crack = result.get("crack")
+    if crack:
+        sections.append({"title": "Crack width", "steps": crack_steps(
+            crack, "Ms = Me1 / 1.5" if tor else "Ms = Mu / 1.5", mu, bool(geo), b)})
+
     explain(sections)
     return sections
 
@@ -495,6 +500,65 @@ def _torsion_stirrup_steps(tor: dict[str, Any] | None, fyv: float) -> list[dict[
     return steps
 
 
+def _point_load_steps(lo: dict[str, Any]) -> list[dict[str, Any]]:
+    L, pts, sup = lo["span"], lo["points"], lo["supportType"]
+    steps = [_step(f"Point load {i}", "Pu = 1.5 (dead + live)", f"1.5 x ({_n(p['dead'],2)} + {_n(p['live'],2)})", p["pu"],
+                   "kN", "Table 18", f"At {_n(p['at'],2)} m from the {'support' if sup == 'cantilever' else 'left support'}.")
+             for i, p in enumerate(pts, start=1)]
+    if sup == "continuous":
+        note = ("Worst placing of the live load (Cl. 22.4.1) on five equal spans carrying the same loads "
+                "(elastic analysis). Tables 12 and 13 do not cover point loads.")
+        return steps + [
+            _step("Span moment, largest", None, None, lo["muSagging"], "kN.m", "Cl. 22.4", note, key="muSagging"),
+            _step(f"Support moment, {lo['supLabel']}", None, None, lo["muHogging"], "kN.m", "Cl. 22.4", key="muHogging"),
+            _step("Shear at support", None, None, lo["vu"], "kN", "Cl. 22.4", key="vu"),
+        ]
+    if sup == "cantilever":
+        return steps + [
+            _step("Support moment (hogging)", "Mu = wu L^2 / 2 + sum of Pu a",
+                  f"{_n(lo['wu'],2)} x {_n(L,2)}^2 / 2 + " + " + ".join(f"{_n(p['pu'])} x {_n(p['at'],2)}" for p in pts),
+                  lo["muHogging"], "kN.m", None, key="muHogging"),
+            _step("Shear at support", "Vu = wu L + sum of Pu",
+                  f"{_n(lo['wu'],2)} x {_n(L,2)} + " + " + ".join(_n(p["pu"]) for p in pts), lo["vu"], "kN", key="vu"),
+        ]
+    x = lo["xMax"]
+    left = [p for p in pts if p["at"] < x - 1e-9]
+    return steps + [
+        _step("Reaction at left support", "RA = wu L / 2 + sum of Pu (L - a) / L",
+              f"{_n(lo['wu'],2)} x {_n(L,2)} / 2 + "
+              + " + ".join(f"{_n(p['pu'])} x {_n(L - p['at'],2)} / {_n(L,2)}" for p in pts), lo["ra"], "kN", key="ra"),
+        _step("Reaction at right support", "RB = total load - RA", None, lo["rb"], "kN", key="rb"),
+        _step("Shear at support", "Vu = larger of RA and RB", None, lo["vu"], "kN", key="vu"),
+        _step("Largest span moment", "Mu = RA x - wu x^2 / 2 - Pu (x - a) for loads left of x",
+              f"{_n(lo['ra'],2)} x {_n(x,2)} - {_n(lo['wu'],2)} x {_n(x,2)}^2 / 2"
+              + "".join(f" - {_n(p['pu'])} x {_n(x - p['at'],2)}" for p in left),
+              lo["muSagging"], "kN.m", None, f"Largest at x = {_n(x,2)} m from the left support, where the shear changes "
+              "sign.", key="muSagging"),
+    ]
+
+
+def crack_steps(r: dict[str, Any], moment: str = "Ms = Mu / 1.5", mu: float | None = None, flanged: bool = False,
+                b: float = 1000) -> list[dict[str, Any]]:
+    """Annex F steps from a crack_width() result; used for beams and slabs."""
+    h, d, x = r["h"], r["d"], r["x"]
+    return [
+        _step("Moment under everyday loads", moment, f"{_n(mu)} / 1.5" if mu else None, r["ms"], "kN.m", "Annex F",
+              "The 1.5 load factor is taken off.", key="crackMs"),
+        _step("Modular ratio for cracking", "m = Es / (0.5 x 5000 sqrt(fck))", None, r["m"], "", "Annex F"),
+        _step("Neutral axis, cracked section", None if flanged else "b x^2 / 2 = m As (d - x)", None, x, "mm", "Annex F"),
+        _step("Steel stress under everyday loads", "fs = m Ms (d - x) / Icr",
+              f"{_n(r['m'])} x {_n(r['ms'])}x10^6 x ({_n(d)} - {_n(x)}) / {_n(r['icr'] / 1e6)}x10^6", r["fs"], "N/mm2"),
+        _step("Average strain at the face", "em = fs (h - x) / (Es (d - x)) - b (h - x)^2 / (3 Es As (d - x))", None,
+              r["em"] * 1000, "x 10^-3", "Annex F", "The second part is the help from concrete between cracks."),
+        _step("Distance to the nearest bar", "acr", None, r["acr"], "mm", "Annex F",
+              "From the worst point on the face to the surface of the nearest bar."),
+        _step("Crack width", "wcr = 3 acr em / (1 + 2 (acr - Cmin) / (h - x))",
+              f"3 x {_n(r['acr'])} x {_n(r['em'], 5)} / (1 + 2 x ({_n(r['acr'])} - {_n(r['cmin'],0)}) / ({_n(h,0)} - {_n(x)}))",
+              r["width"], "mm", "Annex F", f"General limit {r['limit']:g} mm; {r['advised']:g} mm suggested for these surroundings (Cl. 35.3.2).",
+              key="crackWidth"),
+    ]
+
+
 def _load_steps(lo: dict[str, Any], inputs: dict[str, Any]) -> list[dict[str, Any]]:
     L = lo["span"]
     steps = [
@@ -508,7 +572,10 @@ def _load_steps(lo: dict[str, Any], inputs: dict[str, Any]) -> list[dict[str, An
               lo["wu"], "kN/m", "Table 18", key="wu"),
     ]
     sup = lo["supportType"]
-    if sup == "continuous":
+    pts = lo.get("points")
+    if pts:
+        steps += _point_load_steps(lo)
+    elif sup == "continuous":
         c = lo["coefficients"]
         wd, wl = 1.5 * lo["gk"], 1.5 * lo["qk"]
         steps += [

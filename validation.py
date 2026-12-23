@@ -195,6 +195,13 @@ def validate_beam_input(input_dict):
             f"Beam support type must be one of: {', '.join(VALID_BEAM_SUPPORT_TYPES)}",
         ))
 
+    for i, p in enumerate((input_dict.get("loads") or {}).get("points") or [], start=1):
+        at, dead, live = p.get("at"), p.get("dead") or 0, p.get("live") or 0
+        if at is None or at <= 0 or (span and (at > span if support_type == "cantilever" else at >= span)):
+            errors.append(ValidationError("points", f"Point load {i}: the distance must be more than 0 and within the span"))
+        if dead < 0 or live < 0 or dead + live <= 0:
+            errors.append(ValidationError("points", f"Point load {i}: enter a dead or live load above 0 kN"))
+
     # Flanged (T/L) beams: flange thickness Df is required, and the
     # effective flange width needs either the span (Cl. 23.1.2) or a
     # flange width given directly.

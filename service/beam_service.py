@@ -66,7 +66,7 @@ def run_design(beam: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         inputs.pop("tu", None)
         if not inputs.get("span"):
             errors.append({"field": "span", "message": "Enter the span to design from loads."})
-        if not (loads.get("dead") or loads.get("live") or loads.get("selfWeight", True)):
+        if not (loads.get("dead") or loads.get("live") or loads.get("points") or loads.get("selfWeight", True)):
             errors.append({"field": "loads", "message": "Enter at least one load."})
     elif not inputs.get("mu"):
         errors.append({"field": "mu", "message": "Enter the factored moment Mu, or design from loads."})

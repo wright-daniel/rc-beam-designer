@@ -23,6 +23,11 @@ Design forces
 - Twisting, if the caller gives an even twisting moment t (kN.m per metre):
   Tu = 1.5 t L/2 at each support, or 1.5 t L for a cantilever (torsion.py).
 
+- Point loads (another beam or a column resting on this one), if given:
+  statics for simple spans and cantilevers. Tables 12 and 13 do not cover
+  them, so a continuous beam is then analysed as five equal spans
+  (beam_analysis.py).
+
 A continuous beam is designed at two sections: mid-span (sagging; T or L
 action if flanged) and the support (hogging; slab in tension, so a
 rectangle of the web width, with the bottom bars as compression steel).
@@ -42,6 +47,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import beam_analysis
 from constants import SUPPORT_BAR_EXTENSION
 from beam_design import _build_verdict_breakdown, _compute_verdict, design_beam
 from schema import standardize_result
@@ -88,7 +94,12 @@ def design_forces(inputs: dict[str, Any]) -> dict[str, Any]:
     if twist:
         out["torsionLoad"] = twist
         out["tu"] = LOAD_FACTOR * twist * span * (1 if support == "cantilever" else 0.5)
-    if support == "cantilever":
+    points = loads.get("points") or []
+    if points:
+        out["points"] = [{"dead": p.get("dead") or 0.0, "live": p.get("live") or 0.0, "at": p["at"],
+                          "pu": LOAD_FACTOR * ((p.get("dead") or 0.0) + (p.get("live") or 0.0))} for p in points]
+        _point_load_forces(inputs, out, wd, wl, points)
+    elif support == "cantilever":
         out.update(muSagging=0.0, muHogging=w * span ** 2 / 2, vu=w * span,
                    method="Cantilever: Mu = wL²/2, Vu = wL")
     elif support == "continuous":
@@ -108,6 +119,42 @@ def design_forces(inputs: dict[str, Any]) -> dict[str, Any]:
         out.update(muSagging=w * span ** 2 / 8, muHogging=0.0, vu=w * span / 2,
                    method="Simply supported: Mu = wL²/8, Vu = wL/2")
     return out
+
+
+def _point_load_forces(inputs, out, wd, wl, points):
+    """Design forces with point loads as well as the even load."""
+    support, span = out["supportType"], out["span"]
+    dead, live = beam_analysis.split_points(points, LOAD_FACTOR)
+    everything = [(p["pu"], p["at"]) for p in out["points"]]
+    if support == "cantilever":
+        r = beam_analysis.cantilever(wd + wl, everything, span)
+        out.update(muSagging=0.0, muHogging=r["mu"], vu=r["vu"],
+                   method="Cantilever: Mu = wL²/2 + sum(P a), Vu = wL + sum(P)")
+    elif support == "continuous":
+        pos = inputs["loads"].get("spanPosition") or "end"
+        # Hogging the two continuous top bars (hangers, at least 2-12) can take.
+        hanger = 0.87 * inputs["fy"] * 226 * 0.9 * 0.9 * inputs["D"] / 1e6
+        r = beam_analysis.continuous(wd, wl, dead, live, span, pos, hanger)
+        c = _CONT[pos]
+        out.update(spanPosition=pos, muSagging=r["muSagging"], muHogging=r["muHogging"], vu=r["vu"],
+                   hogReach=r["hogReach"], midLabel="largest in the span",
+                   supLabel="at support next to end support" if pos == "end" else "at an inner support",
+                   method="Elastic analysis of five equal spans, live load placed for the worst effect (IS 456 Cl. 22.4.1)")
+    else:
+        r = beam_analysis.simply_supported(wd + wl, everything, span)
+        out.update(muSagging=r["mu"], muHogging=0.0, vu=r["vu"], ra=r["ra"], rb=r["rb"], xMax=r["x"],
+                   method="Simply supported, statics")
+
+
+def support_bar_extension(inputs: dict[str, Any], forces: dict[str, Any] | None) -> float:
+    """mm that the top bars at a support run past its face: 0.3 x clear span,
+    or with point loads as far as the hogging reaches plus max(D, 300)."""
+    span, ws = inputs["span"] * 1000, inputs.get("supportWidth") or 230
+    ext = SUPPORT_BAR_EXTENSION * (span - ws)
+    reach = (forces or {}).get("hogReach")
+    if reach:
+        ext = max(ext, reach * 1000 - ws / 2 + max(inputs["D"], 300))
+    return min(ext, (span - ws) / 2)
 
 
 def _area(sel: dict[str, Any] | None) -> float:
@@ -209,7 +256,7 @@ def design_beam_from_loads(inputs: dict[str, Any]) -> dict[str, Any]:
     result["loads"] = forces
     result["designSection"] = "mid-span (sagging)"
     if sup is not None:
-        _support_anchorage(inputs, sup)
+        _support_anchorage(inputs, sup, forces)
         result["supportSection"] = _summarise_support(sup, forces)
     if ductile:
         _ductile_multi_section_checks(inputs, result, mid, sup, forces)
@@ -227,6 +274,10 @@ def _capacity_shear(inputs, forces, mid, sup):
     mh = (sup.get("providedSection") or {}).get("muR") if sup else 0.0
     mh = mh or 0.0
     gravity = SEISMIC_GRAVITY_FACTOR * (forces["gk"] + forces["qk"]) * lc / 2
+    if forces.get("points"):
+        # End reaction of the span, on the clear span the even load above uses.
+        service = [(p["dead"] + p["live"], p["at"]) for p in forces["points"]]
+        gravity += SEISMIC_GRAVITY_FACTOR * beam_analysis.free_shear(0.0, service, inputs["span"])
     sway = CAPACITY_FACTOR * (ms + mh) / lc
     return {"clearSpan": lc, "gravityShear": gravity, "swayShear": sway, "msagging": ms,
             "mhogging": mh, "vu": gravity + sway}
@@ -234,7 +285,7 @@ def _capacity_shear(inputs, forces, mid, sup):
 
 
 
-def _support_anchorage(inputs, sup):
+def _support_anchorage(inputs, sup, forces):
     """Top (hogging) bars run 0.3 x clear span past each support face; that
     run must give at least Ld (IS 456 Cl. 26.2.1, 26.2.3.4)."""
     from database import get_development_length
@@ -242,14 +293,13 @@ def _support_anchorage(inputs, sup):
     top = sup.get("tensionBars")
     if not (top and top.get("fits")):
         return
-    ws = inputs.get("supportWidth") or 230
-    ext = SUPPORT_BAR_EXTENSION * (inputs["span"] * 1000 - ws)
+    ext = support_bar_extension(inputs, forces)
     ld = get_development_length(inputs["fck"], inputs["fy"], top["diameter"])
     sup["checks"]["developmentLengthTension"] = {
         "name": "Development Length - Top Bars at Support", "shortName": "Dev Length (Top)",
         "required": ld, "provided": ext, "status": "SAFE" if ext >= ld else "DETAILING REQUIRED",
         "unit": "mm", "comparator": "\u2265",
-        "note": f"Top bars extend {SUPPORT_BAR_EXTENSION:g} x clear span = {ext:.0f} mm beyond the support face; "
+        "note": f"Top bars extend {ext:.0f} mm beyond the support face; "
                 f"Ld = {ld:.0f} mm.",
     }
     sup["verdict"], sup["verdictReason"] = _compute_verdict(sup["checks"])

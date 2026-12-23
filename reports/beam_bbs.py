@@ -29,7 +29,7 @@ from typing import Any
 
 HANGER_DIA = 12
 from code_limits import compression_link_limit
-from constants import SUPPORT_BAR_EXTENSION  # x clear span, each side of a support
+from beam_loads import support_bar_extension
 
 
 def unit_weight(dia: float) -> float:
@@ -92,7 +92,7 @@ def build_beam_bbs(inputs: dict[str, Any], result: dict[str, Any], member: str =
     n_sup = 0
     if sup and not cantilever:
         n_sup = 2 if (result.get("loads") or {}).get("spanPosition") == "interior" else 1
-        ext = SUPPORT_BAR_EXTENSION * clear
+        ext = support_bar_extension(inputs, result.get("loads"))
         for i, (n, dia) in enumerate(_bars_from_selection(sup.get("topBars"))):
             piece = ws + 2 * ext
             rows.append({
@@ -173,7 +173,7 @@ def build_beam_bbs(inputs: dict[str, Any], result: dict[str, Any], member: str =
               [f"No compression steel designed: 2 x {HANGER_DIA} mm hanger bars scheduled at top."]),
             *([f"Hoops per IS 13920: {ductile['notation']}."] if ductile else []),
             *([f"Top bars at supports: one straight piece per continuous support, extending "
-               f"{SUPPORT_BAR_EXTENSION:g} x clear span from each face into the adjoining spans; schedule each "
+               f"{ext:.0f} mm from each face into the adjoining spans; schedule each "
                f"support once when combining spans. They are in addition to the continuous top bars."]
               if n_sup else []),
             *(["Cantilever: main tension bars at the top, anchored into the support."] if cantilever else []),

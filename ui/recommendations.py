@@ -35,7 +35,9 @@ def _build_single_recommendation_card(key, check, rules, deficit_fallback):
     # would be a negative, confusing number rather than a deficit.
     deficit = None
     if rule.get("deficit_label") and isinstance(required, (int, float)) and isinstance(provided, (int, float)):
-        deficit = required - provided
+        # The check can give its own shortfall where required - provided is
+        # not one; None means a bigger size there would not help.
+        deficit = check["deficit"] if "deficit" in check else required - provided
     # Action text may contain a "{deficit:.0f}"-style placeholder (see
     # BEAM_RECOMMENDATION_RULES, e.g. "Increase support width by at least
     # {deficit:.0f} mm") so the suggestion uses this design's actual
@@ -52,6 +54,8 @@ def _build_single_recommendation_card(key, check, rules, deficit_fallback):
     resolved_actions = []
     for text, impact in rule["actions"]:
         if "{deficit" in text:
+            if check.get("deficit", 0) is None:
+                continue
             if deficit is not None:
                 resolved_actions.append((text.format(deficit=deficit), impact))
             else:
