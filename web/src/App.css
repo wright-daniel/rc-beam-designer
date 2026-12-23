@@ -268,16 +268,53 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .plan .balcony.add { fill: transparent; stroke: var(--accent); stroke-dasharray: 4 4; }
 .plan .balcony.picked { fill: color-mix(in srgb, var(--accent) 45%, transparent); stroke: var(--accent); }
 .plan .drawn { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
-.paper { display: block; width: 100%; max-height: 560px; margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+.paper { display: block; width: 100%; max-height: 640px; margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
 .paper.erase { cursor: pointer; }
+.paper.select { cursor: default; }
+.paper.pan { cursor: grab; }
 .paper .square { stroke: var(--line); stroke-width: 0.02; }
 .paper .square.five { stroke-width: 0.06; }
 .paper .wall { stroke: var(--text); stroke-width: 0.18; stroke-linecap: square; }
-.paper .reach { stroke: transparent; stroke-width: 0.8; }
+.paper .wall.faint { opacity: 0.35; }
+.paper .wall.picked { stroke: var(--accent); stroke-width: 0.26; opacity: 1; }
+.paper .below { stroke: var(--muted); stroke-width: 0.12; opacity: 0.5; stroke-dasharray: 0.3 0.25; }
 .paper .fresh { fill: color-mix(in srgb, var(--accent) 18%, transparent); stroke: var(--accent); stroke-width: 0.14; }
-.paper .length { fill: var(--accent); font-weight: 700; }
-.sketch-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
-.sketch-buttons button { width: auto; padding: 10px 16px; }
+.paper .guide { stroke: var(--accent); stroke-width: 0.04; stroke-dasharray: 0.2 0.2; }
+.paper .box { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: var(--accent); stroke-width: 0.05; stroke-dasharray: 0.2 0.15; }
+.paper .new-beam { fill: color-mix(in srgb, var(--accent) 9%, transparent); stroke: var(--accent); stroke-width: 0.13; }
+.paper .new-column { fill: var(--accent); }
+.paper .mark { fill: color-mix(in srgb, #d99a00 18%, transparent); stroke: #d99a00; stroke-width: 0.1; pointer-events: none; }
+.paper .mark.bad { fill: color-mix(in srgb, #d93a2f 18%, transparent); stroke: #d93a2f; }
+.paper .length { fill: var(--accent); font-weight: 700; paint-order: stroke; stroke: var(--field); stroke-width: 0.12; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.tools button { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 8px 12px; font-size: 0.88rem; color: var(--text); background: transparent; border: 1px solid var(--line); }
+.tools button[aria-pressed='true'] { color: #fff; background: var(--accent); border-color: var(--accent); }
+.tools svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.tools .zoom { display: flex; gap: 6px; margin-left: auto; }
+.start h3 { margin: 14px 0 6px; font-size: 0.95rem; }
+.start .make { width: auto; margin-top: 12px; padding: 10px 16px; }
+.start .chosen { margin-top: 8px; }
+.offer { margin-top: 12px; padding: 4px 14px 12px; border: 1px solid var(--accent); border-radius: 8px; }
+.offer .size-boxes { margin-top: 10px; }
+button.link { width: auto; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; background: none; border: 0; }
+.picked-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.picked-row strong { margin-right: auto; }
+.picked-row button { width: auto; padding: 7px 14px; }
+.keys-button { flex: 0 0 auto !important; width: 40px !important; }
+@media (max-width: 600px) { .keys-button { display: none; } } /* phones have no keys, and no room */
+.reach-row button.secondary { width: auto; padding: 8px 14px; }
+dialog.keys { width: min(560px, calc(100vw - 32px)); max-height: 85vh; padding: 0; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+dialog.keys::backdrop { background: rgb(0 0 0 / 45%); }
+dialog.keys > div { padding: 18px 20px; }
+dialog.keys h3 { margin: 14px 0 6px; font-size: 0.95rem; }
+dialog.keys dl { margin: 0; }
+dialog.keys dl div { display: flex; gap: 12px; padding: 4px 0; }
+dialog.keys dt { flex: 0 0 118px; }
+dialog.keys dd { margin: 0; }
+kbd { padding: 2px 7px; font: inherit; font-size: 0.82rem; white-space: pre; background: var(--muted-bg); border: 1px solid var(--line); border-radius: 5px; }
+.toast-place { position: fixed; z-index: 20; right: 0; bottom: 18px; left: 0; display: flex; justify-content: center; padding: 0 14px; pointer-events: none; }
+.toast { display: flex; align-items: center; gap: 14px; max-width: 560px; padding: 11px 16px; font-size: 0.92rem; color: #fff; background: #1d2733; border: 1px solid #3a4756; border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / 28%); pointer-events: auto; }
+.toast button { width: auto; padding: 4px 8px; font-weight: 700; color: #8ec2ff; background: transparent; }
 .idea + .idea { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .idea h3 { margin: 0; font-size: 1rem; }
 .idea p { margin: 6px 0 10px; font-size: 0.92rem; }

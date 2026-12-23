@@ -354,7 +354,10 @@ export type BuildingBeam = FrameBeam | RoomBeam
 /** A change worth making, with the engine's own fields to set. */
 export interface Idea { title: string; why: string; set: Partial<BuildingInput> }
 
-export interface Sketched { changes: Partial<BuildingInput>; origin: [number, number]; why: string[] }
+/** Column lines in m on the paper. tall: [i, j, storeys] for each bay with a frame. */
+export interface Frame { xs: number[]; ys: number[]; tall: [number, number, number][]; open: [number, number, number][]; columns: number }
+export interface Sketched { changes: Partial<BuildingInput>; origin: [number, number]; why: string[]; marks: { storey: number; at: number[] }[]; frame: Frame }
+export type Spacing = 'usual' | 'fewer' | 'closer'
 
 /** One part of the building after its full design. A footing has the id of its column and "/f". */
 export interface Part {
@@ -394,9 +397,12 @@ export interface BuildingLoads {
 
 export interface Described { changes: Partial<BuildingInput>; understood: string[] }
 
+/** marks and storey: where in a drawing the problem is. */
+export interface FieldError { field: string | null; message: string; marks?: number[][]; storey?: number | null }
+
 export class ApiError extends Error {
-  fields: { field: string | null; message: string }[]
-  constructor(fields: { field: string | null; message: string }[]) {
+  fields: FieldError[]
+  constructor(fields: FieldError[]) {
     super(fields.map((f) => f.message).join('; '))
     this.fields = fields
   }
@@ -445,7 +451,8 @@ export async function designBuilding(input: BuildingInput, live: () => boolean):
   return null
 }
 export const buildingIdeas = (input: BuildingInput) => ask<Idea[]>('building/ideas', 'rc_ideas', input)
-export const sketchBuilding = (walls: number[][], floors: number) => ask<Sketched>('building/sketch', 'rc_sketch', { walls, floors })
+/** plans: the walls of each storey, from the ground up. */
+export const sketchBuilding = (plans: number[][][], spacing: Spacing) => ask<Sketched>('building/sketch', 'rc_sketch', { plans, spacing })
 export const describeBuilding = (text: string) => ask<Described>('building/describe', 'rc_describe', { text })
 
 async function errorFrom(res: Response): Promise<ApiError> {
@@ -453,7 +460,8 @@ async function errorFrom(res: Response): Promise<ApiError> {
   const detail = body?.detail
   if (Array.isArray(detail)) {
     return new ApiError(
-      detail.map((d: { field?: string | null; loc?: string[]; msg?: string; message?: string }) => ({
+      detail.map((d: Partial<FieldError> & { loc?: string[]; msg?: string }) => ({
+        marks: d.marks, storey: d.storey,
         field: d.field ?? (d.loc ? String(d.loc[d.loc.length - 1]) : null),
         message: d.message ?? d.msg ?? 'Invalid value',
       })),

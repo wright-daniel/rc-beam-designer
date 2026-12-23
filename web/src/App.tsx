@@ -6,6 +6,9 @@ import { ColumnPage } from './Column'
 import { FootingPage } from './Footing'
 import { ProjectBar } from './Project'
 import { SlabPage } from './Slab'
+import { Shortcuts, Toast } from './Shortcuts'
+import { useKeys } from './keys'
+import { toast } from './toast'
 import { PAGE_NAMES, readItems, sameItem, title } from './saved'
 import type { Item, PageName } from './saved'
 import type { PageProps } from './shared'
@@ -103,10 +106,11 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
   function save(m: PageName) {
     const { form, meta } = pageOf(m)
     const mark = meta?.member?.trim()
-    if (!form || !mark) return
+    if (!form || !mark) return toast('Type a name for this design first, then save it.')
     const item = { member: m, form, meta: { ...meta, member: mark } }
     const at = items.findIndex((i) => sameItem(i, m, mark))
     changeItems(at < 0 ? [...items, item] : items.map((i, k) => (k === at ? item : i)), `${mark} ${at < 0 ? 'saved' : 'updated'}. Change the name to start another one.`)
+    toast(`${mark} ${at < 0 ? 'saved' : 'updated'}. It is in the list at the top.`)
   }
 
   const send: PageProps['onSend'] = (to, change, note, fresh) => {
@@ -120,6 +124,12 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
   }
 
   const loadingEngine = engine?.state === 'loading'
+  useKeys(true, (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
+      e.preventDefault()
+      save(member)
+    }
+  })
 
   return (
     <div className="app">
@@ -144,6 +154,7 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
         {PAGE_NAMES.map((m) => (
           <button key={m} type="button" aria-pressed={member === m} onClick={() => go(m)}>{title(m)}</button>
         ))}
+        <Shortcuts />
       </nav>
 
       {/* All stay mounted, so switching does not lose a design. */}
@@ -151,12 +162,13 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
         const Page = PAGES[m]
         return (
           <div key={m} hidden={member !== m}>
-            <Page key={starts[m].key} saved={starts[m].saved} note={starts[m].note} onChange={keepers[m]} loadingEngine={loadingEngine}
+            <Page key={starts[m].key} saved={starts[m].saved} note={starts[m].note} onChange={keepers[m]} loadingEngine={loadingEngine} active={member === m}
               onSave={() => save(m)} onSend={send} />
           </div>
         )
       })}
 
+      <Toast />
       <footer>
         Preliminary design aid. Results must be checked and signed by a qualified structural engineer.
         Open source under AGPL-3.0.

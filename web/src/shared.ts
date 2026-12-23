@@ -42,6 +42,8 @@ export interface PageProps {
   saved?: { form?: Form; meta?: ReportMeta }
   onChange: (s: { form: Form; meta: ReportMeta }) => void
   loadingEngine: boolean
+  /** Is this the page on screen? Keys go to it. */
+  active: boolean
   /** Where the loads in the form came from. */
   note?: string
   onSave: () => void

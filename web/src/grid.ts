@@ -315,8 +315,5 @@ export function repeatUp(g: Grid, level: number): Grid {
   return clean(next)
 }
 
-/** Walls of the sketch: [x1, y1, x2, y2] in m. */
-export const wallsOf = (s: string): number[][] => (s ?? '').split(';').filter(Boolean).map((w) => w.split(',').map(Number)).filter((w) => w.length === 4)
-
 /** Height of every storey, m. `usual` is used where none is set. */
 export const heightsOf = (g: Grid, usual: number) => Array.from({ length: g.floors }, (_, k) => g.heights[k + 1] ?? usual)

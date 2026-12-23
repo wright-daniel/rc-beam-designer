@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Literal, Optional, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
@@ -367,8 +367,8 @@ class Part(BaseModel):
 
 
 class Sketch(BaseModel):
-    walls: list[tuple[float, float, float, float]] = Field(..., max_length=200)
-    floors: int = Field(..., ge=1, le=10)
+    plans: list[Annotated[list[tuple[float, float, float, float]], Field(max_length=200)]] = Field(..., min_length=1, max_length=10, description="The walls of each storey, from the ground up")
+    spacing: Literal["usual", "fewer", "closer"] = "usual"
 
 
 class BuildingText(BaseModel):
