@@ -7,7 +7,8 @@ full design then comes out safe. Options are ranked by a rough cost of
 concrete, steel and shuttering.
 
 One change is looked for first. Two changes together are tried only if no
-single change works.
+single change works. If no size works at all, the layout is changed instead:
+a shorter span or projection, a beam or column underneath, or less load.
 """
 
 from __future__ import annotations
@@ -32,6 +33,13 @@ _TOPICS = [
     ("anchorage", ("developmentLength", "anchorage"), "The bars do not run far enough into the support to grip the concrete."),
     ("crack", ("crackWidth", "barSpacingMax"), "Cracks could open too wide."),
     ("sideways", ("lateralStability",), "It is long and narrow, so it could buckle sideways."),
+    ("squash", ("strength", "axialStress"), "The load and bending together are more than the column can carry."),
+    ("slender", ("slenderLimit",), "It is too tall for its thickness, so it could buckle."),
+    ("strongColumn", ("strongColumn",), "The beams are stronger than the column, so in an earthquake the column would fail first."),
+    ("ties", ("tie", "confin"), "The ties cannot hold the bars and the concrete core firmly enough."),
+    ("soil", ("soil", "uplift"), "It presses on the ground harder than the ground can safely take, or lifts at one side."),
+    ("punching", ("punching",), "The column could punch through the footing."),
+    ("transfer", ("transfer",), "The column load cannot pass safely into the footing."),
     ("bending", ("bending", "momentCapacity", "neutralAxis", "maximumSteel", "effectiveDepth", "provided", "ductile", "minimumSteel",
                  "spacing", "barSize"),
      "It is not strong enough in bending, or the steel it needs does not fit."),
@@ -45,7 +53,13 @@ _WHY = {
         "shear": "More depth gives more concrete to carry the shear.",
         "anchorage": "With more depth the bars are pulled less hard, so they need less grip.",
         "crack": "With more depth the steel is stretched less, so cracks stay thinner.",
-        "shape": "The depth then suits the span and width.",
+        "shape": "The proportions then suit an earthquake frame.",
+        "squash": "A bigger column has more concrete to share the load, and bars further apart resist bending better.",
+        "slender": "A thicker column is much harder to buckle.",
+        "strongColumn": "A bigger column is stronger in bending than the beams, so the beams give way first and the building stands.",
+        "ties": "The bars and ties have more room.",
+        "punching": "A thicker footing gives the column more concrete to push through.",
+        "transfer": "The column bars have more length to grip, and the load spreads wider.",
     },
     "b": {
         "bending": "A wider beam has more concrete to take the squeeze and more room for bars.",
@@ -54,7 +68,11 @@ _WHY = {
         "anchorage": "There is room for more, smaller bars, and small bars need less length to grip.",
         "crack": "There is room for more, smaller bars, which keep cracks thin.",
         "sideways": "A wider beam is much harder to push over sideways.",
-        "shape": "The beam is then wide enough for its depth.",
+        "shape": "It is then wide enough for an earthquake frame.",
+        "squash": "A wider column has more concrete to share the load.",
+        "slender": "The thin side decides buckling, so thickening it helps most.",
+        "strongColumn": "A wider column is stronger in bending, so the beams give way first and the building stands.",
+        "ties": "The bars and ties have more room.",
     },
     "fck": {
         "bending": "Stronger concrete takes more squeeze, so the section can use more steel.",
@@ -63,9 +81,34 @@ _WHY = {
         "anchorage": "Stronger concrete grips the bars better, so they need less length.",
         "crack": "Stronger concrete helps to hold cracks closed.",
         "grade": "It meets the smallest grade allowed.",
+        "squash": "Stronger concrete carries more load in the same size.",
+        "strongColumn": "Stronger concrete makes the column a little stronger than the beams.",
+        "punching": "Stronger concrete is harder to punch through.",
+        "transfer": "Stronger concrete can take more pressure under the column.",
+    },
+    "lx": {
+        "bending": "Bending grows with the square of the span, so half the span leaves a quarter of the bending.",
+        "deflection": "A shorter span sags far less for the same thickness.",
+        "shear": "Less load reaches each support.",
+        "anchorage": "The bars are pulled less hard, so they need less grip.",
+        "crack": "The steel is stretched less, so cracks stay thinner.",
+        "sideways": "A shorter beam cannot buckle sideways so easily.",
+    },
+    "load": {
+        "bending": "Bending falls in step with the load.",
+        "deflection": "Less load means less steel stress, which helps the sagging limit.",
+        "shear": "Less load reaches the supports.",
+        "anchorage": "The bars are pulled less hard.",
+        "crack": "The steel is stretched less.",
+    },
+    "size": {
+        "soil": "A bigger base spreads the load over more ground, so the pressure drops.",
+        "transfer": "A bigger base lets the load spread out below the column.",
+        "anchorage": "The bars have more length to grip.",
     },
     "stirrups": {"shear": "Stirrups tie the diagonal cracks together, so more stirrup steel carries more shear."},
     "supportWidth": {"anchorage": "A wider support gives the bars more length to grip."},
+    "depth": {k: "A deeper base leaves room for a thicker footing." for k in ("bending", "shear", "punching", "transfer")},
     "bars": {
         "bending": "Bars of another size fit the space better.",
         "anchorage": "Smaller bars need less length to grip.",
@@ -73,6 +116,7 @@ _WHY = {
         "deflection": "The bars sit slightly lower, which gives a little more working depth.",
     },
 }
+_WHY["both"] = _WHY["D"]
 _CAUTION = {
     "D": "Check the headroom below it.",
     "b": "Check that it still lines up with the wall or column.",
@@ -125,10 +169,15 @@ def _numbers(c: dict[str, Any], like: dict[str, Any] | None = None) -> dict[str,
 
 
 def _suggest(raw, inputs, result, run, levers: dict[str, list[dict[str, Any]]], fixes: dict[str, Any], cost, label,
-             site_note: str | None = None) -> dict[str, Any] | None:
+             site_note: str | None = None, layouts: Callable | None = None, caution: dict[str, str] = _CAUTION,
+             hopeless: str = "Nothing within normal limits makes this pass. Reduce the load, or change the layout.",
+             cost_note: str = COST_NOTE, texts: dict[str, str] | None = None, patience: int = 1000) -> dict[str, Any] | None:
+    """layouts(passes) lists the options to offer when no size works; see
+    _layout. passes(changes) gives the result if that design is safe.
+    patience: how many more passing choices to try after the best so far."""
     if result["verdict"] == "SAFE":
         return None
-    failing = _failing(result)
+    failing = [{**f, "text": (texts or {}).get(f["topic"], f["text"])} for f in _failing(result)]
     if not failing:
         return None
 
@@ -144,13 +193,17 @@ def _suggest(raw, inputs, result, run, levers: dict[str, list[dict[str, Any]]], 
     found: list[dict[str, Any]] = []
 
     def cheapest(names, sets):
-        best = None
+        best, since = None, 0
         for changes in sets:
             got = attempt(changes)
             if got:
+                since += 1
+                if since > patience:
+                    break
                 price = cost(*got)
                 if best is None or price < best["cost"] - 1:
                     best = {"names": names, "changes": {**fixes, **changes}, "cost": price, "result": got[1]}
+                    since = 0
         if best:
             found.append(best)
 
@@ -160,15 +213,17 @@ def _suggest(raw, inputs, result, run, levers: dict[str, list[dict[str, Any]]], 
         for name, choices in levers.items():
             cheapest((name,), choices)
     if not found:
-        for one, two in combinations([n for n in ("D", "b", "fck", "bars", "supportWidth") if n in levers], 2):
+        for one, two in combinations([n for n in ("D", "b", "size", "fck", "bars", "supportWidth") if n in levers], 2):
             cheapest((one, two), _around_first_pass(levers[one], levers[two], attempt) if one == "D" else
                      [{**x, **y} for x, y in product(levers[one], levers[two])])
 
     found.sort(key=lambda f: f["cost"])
+    if not found and layouts:
+        found = [{"cost": None, **f, "changes": {**fixes, **f["changes"]} if f["changes"] else {}} for f in layouts(attempt)]
     options = []
     for f in found[:MAX_OPTIONS]:
         whys = []
-        after = {(w, k): c for w, k, c in _all_checks(f["result"])}
+        after = {(w, k): c for w, k, c in _all_checks(f["result"])} if f.get("result") else {}
         for p in failing:
             text = next((_WHY[n][p["topic"]] for n in f["names"] if p["topic"] in _WHY[n]), None)
             if p["topic"] == "cover" and "cover" in f["changes"]:
@@ -180,19 +235,55 @@ def _suggest(raw, inputs, result, run, levers: dict[str, list[dict[str, Any]]], 
             now = None if p["topic"] == "anchorage" and site_note else after.get((p["where"], p["key"]))
             whys.append({"topic": p["topic"], "text": text, "before": _numbers(p["check"]), "after": _numbers(now, p["check"]) if now else None,
                          "name": p["where"] + (p["check"].get("shortName") or p["check"]["name"])})
-        title = label(f["changes"], inputs) if f["changes"] else ""
-        if site_note:
+        if f.get("why"):
+            whys.insert(0, {"topic": "layout", "text": f["why"], "before": _numbers({}), "after": None, "name": ""})
+        title = f.get("title") or (label(f["changes"], inputs) if f["changes"] else "")
+        if site_note and not f.get("title"):
             title = f"{title}, and {site_note[0].lower()}{site_note[1:]}" if title else site_note
-        options.append({"title": title, "changes": f["changes"], "cost": round(f["cost"], -1), "why": whys,
-                        "caution": " ".join(_CAUTION[n] for n in f["names"] if n in _CAUTION) or None})
+        options.append({"title": title, "changes": f["changes"], "cost": None if f["cost"] is None else round(f["cost"], -1), "why": whys,
+                        "caution": (" ".join(x for x in (f["caution"], site_note and site_note + ".") if x) if f.get("title") else None) or " ".join(caution[n] for n in f["names"] if n in caution) or None})
+    changed_layout = bool(found) and found[0]["cost"] is None
     return {
         "problems": [{"text": p["text"], "name": p["where"] + p["check"]["name"], **_numbers(p["check"])} for p in failing],
         "options": options,
-        "costNote": COST_NOTE,
-        "none": None if options else (
-            "No change of size, concrete or bars within normal limits makes this pass. Shorten the span with another beam or column, "
-            "or reduce the load. Bending grows with the square of the span, so a shorter span helps most."),
+        "costNote": "" if changed_layout else cost_note,
+        "none": hopeless if not options else (
+            "No thickness, concrete or bar size within normal limits makes this pass at this length and load. The layout has to change."
+            if changed_layout else None),
     }
+
+
+def _layout(names, changes, result, title, why=None, caution=None) -> dict[str, Any]:
+    """One change of layout. `changes` is empty if the form cannot make it."""
+    return {"names": names, "changes": changes, "result": result, "title": title, "why": why, "caution": caution}
+
+
+def _largest(values: list[float], sizes: list[dict[str, Any]], make: Callable, attempt: Callable):
+    """The largest value that passes with any of the sizes, as (value,
+    changes, result). Smaller values are easier, so the range is halved."""
+    def passing(v):
+        for size in sizes:
+            changes = {**make(v), **size}
+            got = attempt(changes)
+            if got:
+                return v, changes, got[1]
+        return None
+
+    low, high, best = 0, len(values) - 1, None
+    while low <= high:
+        mid = (low + high) // 2
+        got = passing(values[mid])
+        if got:
+            best, low = got, mid + 1
+        else:
+            high = mid - 1
+    return best
+
+
+def _below(top: float, step: float, bottom: float) -> list[float]:
+    """Round values below top, rising."""
+    n = math.ceil(top / step - 1e-9) - 1
+    return [round(k * step, 3) for k in range(math.ceil(bottom / step - 1e-9), n + 1)]
 
 
 def _around_first_pass(depths, others, attempt) -> list[dict[str, Any]]:
@@ -287,7 +378,67 @@ def suggest_beam(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, 
                 site_note += f" ({anchor['required']:.0f} mm)"
             levers.pop("supportWidth")
     names = {"D": "depth", "b": "width", "cover": "cover", "supportWidth": "support width"}
-    return _suggest(raw, inputs, result, run, levers, fixes, cost, lambda c, i: _describe(c, i, names), site_note)
+    return _suggest(raw, inputs, result, run, levers, fixes, cost, lambda c, i: _describe(c, i, names), site_note,
+                    _beam_layouts(raw, inputs, deepest),
+                    hopeless="Nothing within normal limits makes this pass. Shorten the span with another beam or column, or reduce "
+                             "the load. Bending grows with the square of the span, so a shorter span helps most.")
+
+
+def _beam_layouts(raw: dict[str, Any], i: dict[str, Any], deepest: float) -> Callable:
+    span, loads = i.get("span"), raw.get("loads")
+    cantilever = i.get("supportType") == "cantilever"
+
+    def layouts(attempt):
+        if not span or not loads:  # moments typed in directly do not follow the span
+            return []
+        out = []
+        b, D = i["b"], i["D"]
+        sizes = [{}] + [{"b": max(b, w), "D": x} for w, x in ((b, _up(D * 1.3)), (300, _up(D * 1.7)), (400, _up(deepest)))
+                        if x <= deepest]
+        size = lambda c: f", {c['b']:g} x {c['D']:g} mm" if "D" in c else ""  # noqa: E731
+        points = loads.get("points") or []
+        if cantilever and not points:
+            for s in sizes:
+                changes = {"supportType": "simply_supported", **s}
+                got = attempt(changes)
+                if got:
+                    out.append(_layout(("lx",), changes, got[1], f"Put a column under the free end{size(changes)}",
+                                       "Held at both ends, the same beam bends only a quarter as much and sags far less.",
+                                       "The new column needs its own footing."))
+                    break
+        elif not points:
+            for parts, words in ((2, "one more column in the middle"), (3, "two more columns, evenly spaced")):
+                for s in sizes:
+                    changes = {"span": round(span / parts, 2), **s}
+                    got = attempt(changes)
+                    if got:
+                        out.append(_layout(("lx",), changes, got[1],
+                                           f"Add {words}, so each span is {changes['span']:g} m{size(changes)}", None,
+                                           "The new columns need their own footings."))
+                        break
+                if out:
+                    break
+        reach = max([p["at"] for p in points], default=0.0)
+        best = _largest(_below(span, 0.1, max(0.5, reach + 0.1, span * 0.3)), sizes, lambda v: {"span": v}, attempt)
+        if best and not (out and best[0] <= out[0]["changes"].get("span", 0)):
+            v, changes, r = best
+            out.append(_layout(("lx",), changes, r, f"{'Shorten the projection' if cantilever else 'Shorten the span'} from {span:g} to "
+                               f"{v:g} m{size(changes)}"))
+        live = loads.get("live") or 0
+        if live and not points:
+            best = _largest(_below(live, 0.5, 0.5), sizes, lambda v: {"loads": {**loads, "live": v}}, attempt)
+            if best:
+                v, changes, r = best
+                changes = {k: x for k, x in changes.items() if k != "loads"} | {"live": v}
+                out.append(_layout(("load",), changes, r, f"Limit the live load to {v:g} kN/m{size(changes)}", None,
+                                   "Only if the real use of the floor allows it."))
+        return out
+
+    return layouts
+
+
+def _up(x: float, step: int = 50) -> int:
+    return int(math.ceil(x / step) * step)
 
 
 def suggest_slab(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
@@ -306,4 +457,167 @@ def suggest_slab(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, 
         "supportWidth": [{"supportWidth": x} for x in (230, 300) if x > (inputs.get("supportWidth") or 230)],
     }
     names = {"D": "thickness", "cover": "cover", "supportWidth": "support width", "barDia": "main bars", "distBarDia": "other bars"}
-    return _suggest(raw, inputs, result, run, levers, fixes, cost, lambda c, i: _describe(c, i, names))
+    return _suggest(raw, inputs, result, run, levers, fixes, cost, lambda c, i: _describe(c, i, names),
+                    layouts=_slab_layouts(inputs, run, fixes),
+                    hopeless="Nothing within normal limits makes this pass. Shorten the span with another beam, or reduce the load. "
+                             "Bending grows with the square of the span, so a shorter span helps most.")
+
+
+def _slab_layouts(i: dict[str, Any], run: Callable, fixes: dict[str, Any]) -> Callable:
+    D, lx, ly, live = i["D"], i["lx"], i.get("ly"), i["liveLoad"]
+    bars = [{"barDia": x, "distBarDia": y} for x, y in ((10, 8), (12, 8), (12, 10), (16, 10), (16, 12))]
+    thick = lambda t: [{"D": t, **x} for x in ([{}] + bars if t == D else bars)]  # noqa: E731
+    deepest = max(D, 300)
+    size = lambda c: f", {c['D']:g} mm thick" if c.get("D", D) != D else ""  # noqa: E731
+
+    def cantilever(attempt):
+        out = []
+        ribs = _cantilever_beams(i, run, fixes)
+        if ribs:
+            out.append(ribs)
+        last = None
+        for t in (deepest, D):
+            best = _largest(_below(lx, 0.05, 0.5), thick(t), lambda v: {"lx": v}, attempt)
+            if best and best[0] != last:
+                v, changes, r = best
+                last = v
+                keep = "" if t != D else f" and keep the {D:g} mm thickness"
+                out.append(_layout(("lx",), changes, r, f"Shorten the projection from {lx:g} to {v:g} m{size(changes)}{keep}",
+                                   "A balcony slab is held at one edge only, so it bends four times as much as a slab of the same "
+                                   "span held at both edges."))
+            if t == D == deepest:
+                break
+        if len(out) < MAX_OPTIONS and live:
+            best = _largest(_below(live, 0.5, 1.5), thick(D) + (thick(deepest) if deepest != D else []), lambda v: {"liveLoad": v}, attempt)
+            if best:
+                out.append(_less_load(best))
+        return out
+
+    def _less_load(best):
+        v, changes, r = best
+        return _layout(("load",), changes, r, f"Limit the live load to {v:g} kN/m²{size(changes)}", None,
+                       "Only if the real use of the floor allows it.")
+
+    def panel(attempt):
+        out = []
+        splits = [("one beam underneath, across the middle of the long span", lx, ly / 2),
+                  ("one beam underneath, along the middle of the short span", lx / 2, ly),
+                  ("two beams underneath, in thirds of the long span", lx, ly / 3)]
+        for words, one, two in splits:
+            short, long_ = sorted((round(one, 2), round(two, 2)))
+            edges = {"longEdges": max(i.get("longEdges") or 0, 1) if short != round(lx, 2) else i.get("longEdges") or 0,
+                     "shortEdges": max(i.get("shortEdges") or 0, 1) if short == round(lx, 2) else i.get("shortEdges") or 0}
+            got = next(((c, g) for t in dict.fromkeys((D, min(_up(D * 1.25, 10), deepest), deepest)) for s in thick(t)
+                        for c in [{"lx": short, "ly": long_, **edges, **s}] for g in [attempt(c)] if g), None)
+            if got:
+                changes, (_, r) = got
+                out.append(_layout(("lx",), changes, r, f"Add {words}, so each panel is {short:g} x {long_:g} m{size(changes)}", None,
+                                   "Design the new beam on the Beam page. Check the headroom below it."))
+                break
+        if live:
+            best = _largest(_below(live, 0.5, 1.5), thick(D) + (thick(deepest) if deepest != D else []), lambda v: {"liveLoad": v}, attempt)
+            if best:
+                out.append(_less_load(best))
+        return out
+
+    return cantilever if i.get("cantilever") else panel
+
+
+def _cantilever_beams(i: dict[str, Any], run: Callable, fixes: dict[str, Any]) -> dict[str, Any] | None:
+    """Beams that project from the building with a thin slab across them. The
+    beam and the slab are both designed in full."""
+    from service.beam_service import run_design as run_beam
+
+    lx, base = i["lx"], {**i, **fixes}
+    for spacing in (3.0, 2.5, 2.0):
+        slab = None
+        for t, bar in ((125, 8), (125, 10), (150, 10), (175, 10), (200, 12)):
+            try:
+                _, r = run({**{k: v for k, v in base.items() if k != "cantilever"}, "lx": spacing, "ly": max(2.5 * spacing, lx),
+                            "D": t, "barDia": bar, "distBarDia": 8, "longEdges": 1, "shortEdges": 0, "supportWidth": 300})
+            except Exception:
+                continue
+            if r["verdict"] == "SAFE":
+                slab = (t, bar)
+                break
+        if not slab:
+            continue
+        # The first inner beam carries a little more than its strip (Table 13).
+        w = 1.2 * spacing
+        for b, depth in ((300, 450), (300, 600), (300, 750), (400, 750), (400, 900), (400, 1050), (500, 1200), (500, 1400), (600, 1500)):
+            if depth > lx * 1000 / 3:
+                break
+            beam = {"b": b, "D": depth, "cover": max(base["cover"], 30), "mainBarDia": 20, "stirrupDia": 10 if depth > 900 else 8,
+                    "fck": base["fck"], "fy": base["fy"], "span": lx, "supportType": "cantilever", "supportWidth": 300,
+                    "loads": {"dead": (25 * slab[0] / 1000 + i["floorFinish"]) * w, "live": i["liveLoad"] * w}}
+            if i.get("exposure"):
+                beam["exposure"] = i["exposure"]
+            try:
+                _, r = run_beam(beam)
+            except Exception:
+                continue
+            if r["verdict"] == "SAFE" or all(f["topic"] == "anchorage" for f in _failing(r)):
+                return _layout((), {}, None, f"Keep the {lx:g} m projection, but put beams under it: {b} x {depth} mm every {spacing:g} m, "
+                               f"with a {slab[0]} mm slab across them",
+                               f"The slab then spans only {spacing:g} m between beams, and a {depth} mm deep beam is far stiffer and "
+                               f"stronger than a {i['D']:g} mm slab. This keeps the full projection.",
+                               "Both were designed in full as a first size. Design the beam on the Beam page as a cantilever. It pulls "
+                               "hard on what holds it: it must run back into a beam or slab behind, and the building must be heavy "
+                               "enough not to tip.")
+    return None
+
+
+def suggest_column(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+    from reports.column_report import build_column_bbs
+
+    circ = inputs["shape"] == "circ"
+    D, b = inputs["D"], None if circ else inputs["b"]
+
+    def cost(i, r):
+        around = math.pi * i["D"] if circ else 2 * (i["b"] + i["D"])
+        return i["height"] * (r["gross"] / 1e6 * _concrete(i["fck"]) + around / 1000 * FORM_RATE) + build_column_bbs(i, r)["totalWeight"] * STEEL_RATE
+
+    fixes = _durability_fixes(result, inputs)
+    levers = {"D": [{"D": x} for x in _steps(D, 50, max(900, 2 * D))], "fck": _grades(inputs, fixes)}
+    if not circ:
+        levers["b"] = [{"b": x} for x in _steps(b, 50, max(750, 2 * b))]
+        # square, or the same amount more each way, in rising area
+        both = [{"b": x, "D": x} for x in _steps(max(b, D), 50, 750)] + [{"b": b + s, "D": D + s} for s in range(50, 301, 50)]
+        levers["both"] = sorted(both, key=lambda c: c["b"] * c["D"])
+    names = {"D": "diameter" if circ else "depth", "b": "width", "cover": "cover"}
+    return _suggest(raw, inputs, result, run, levers, fixes, cost, lambda c, i: _describe(c, i, names), patience=2,
+                    caution={"D": "Check that it fits the wall and room layout.", "both": "Check that it fits the wall and room layout.", "b": "Check that it fits the wall and room layout.",
+                             "fck": "Only worth it if the columns of the whole floor use this grade."},
+                    hopeless="No column up to 900 mm or M40 carries this. Add more columns so each one carries less, or use a wall instead.")
+
+
+def suggest_footing(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+    now = {**inputs, **{k: result[k] for k in ("L", "B", "D")}}
+
+    def cost(i, r):
+        size = r["L"] * r["B"] / 1e6 * r["D"] / 1000
+        return size * _concrete(i["fck"]) + 2 * (r["L"] + r["B"]) * r["D"] / 1e6 * FORM_RATE + r["steel"] * STEEL_RATE
+
+    fixes = _durability_fixes(result, inputs)
+    levers: dict[str, list[dict[str, Any]]] = {"fck": _grades(inputs, fixes)}
+    given = [k for k in ("L", "B", "D") if inputs.get(k)]
+    if "D" in given:
+        levers["D"] = [{"D": x} for x in _steps(inputs["D"], 50, min(1500, inputs["depth"] * 1000))]
+    if "L" in given or "B" in given:  # grow in proportion, on a 50 mm grid
+        levers["size"] = [{"L": _up(now["L"] + s), "B": _up(now["B"] + s)} for s in range(50, 4001, 50) if max(now["L"], now["B"]) + s <= 6000]
+    if not given and any(k in ("shear", "punching", "transfer", "bending") for k in (f["topic"] for f in _failing(result))):
+        levers["depth"] = [{"depth": round(x, 2)} for x in (1.0, 1.25, 1.5, 1.75, 2.0) if x > inputs["depth"]]
+    names = {"D": "thickness", "L": "length", "B": "width", "cover": "cover"}
+
+    def label(c, i):
+        if "depth" in c:
+            return f"Go down to {c['depth']:g} m, so there is room for a thicker footing"
+        return _describe(c, now, names)
+
+    return _suggest(raw, inputs, result, run, levers, fixes, cost, label, patience=3,
+                    texts={"shear": "Close to the column, the push of the soil would crack it diagonally.",
+                           "anchorage": "The bars are too short past the column to grip the concrete."},
+                    caution={"size": "Check that it stays inside the plot and clear of the next footing.", "D": "Check the depth of digging.",
+                             "depth": "Deeper digging costs more than shown here. Check the soil report for that depth."},
+                    hopeless="No single footing up to 6 x 6 m keeps the soil within its limit. Join the footings into a raft, use piles down to firmer ground, or "
+                             "add columns so each one carries less. A deeper level with firmer soil may also do: check the soil report.")

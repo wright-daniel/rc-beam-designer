@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import traceback
 
-from service import beam_service, slab_service
+from service import beam_service, column_footing_service, slab_service
 
 
 def design(beam_json: str) -> str:
@@ -22,6 +22,14 @@ def design(beam_json: str) -> str:
 
 def design_slab(slab_json: str) -> str:
     return _reply(slab_service.design_response, slab_json)
+
+
+def design_column(column_json: str) -> str:
+    return _reply(column_footing_service.column_response, column_json)
+
+
+def design_footing(footing_json: str) -> str:
+    return _reply(column_footing_service.footing_response, footing_json)
 
 
 def _reply(run, request: str) -> str:

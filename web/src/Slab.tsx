@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { designSlab } from './api'
-import type { ReportMeta, SlabInput, SlabResponse } from './api'
+import type { Changes, ReportMeta, SlabInput, SlabResponse } from './api'
 import { Learn } from './Learn'
 import { LoadDiagram } from './LoadDiagram'
 import { Suggestions } from './Suggestions'
@@ -49,7 +49,7 @@ function diagram(f: Form) {
 }
 
 function Results({ data, meta, setMeta, onUse, busy }: {
-  data: SlabResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void; onUse: (c: Record<string, number>) => void; busy: boolean
+  data: SlabResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void; onUse: (c: Changes) => void; busy: boolean
 }) {
   const r = data.result
   const cs = r.cornerSteel
@@ -134,7 +134,7 @@ export function SlabPage({ saved, onChange, loadingEngine }: PageProps) {
     void design(form)
   }
 
-  function useSuggestion(changes: Record<string, number>) {
+  function useSuggestion(changes: Changes) {
     const next = { ...form, ...Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, String(v)])) }
     setForm(next)
     void design(next)

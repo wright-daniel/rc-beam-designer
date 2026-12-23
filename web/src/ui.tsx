@@ -120,6 +120,10 @@ export function BbsTable({ bbs }: { bbs: Bbs }) {
   )
 }
 
+const MARKS: Record<Member, [string, string]> = {
+  beam: ['Beam mark', 'e.g. B12'], slab: ['Slab mark', 'e.g. S3'], column: ['Column mark', 'e.g. C4'], footing: ['Footing mark', 'e.g. F2'],
+}
+
 export function Exports(props: { member: Member; data: DesignResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void }) {
   const { member, data, meta, setMeta } = props
   const [busy, setBusy] = useState<string | null>(null)
@@ -150,7 +154,7 @@ export function Exports(props: { member: Member; data: DesignResponse; meta: Rep
       <h2>Download</h2>
       <div className="meta-grid">
         {field('project', 'Project', 'e.g. G+2 Residence, Pune')}
-        {field('member', member === 'slab' ? 'Slab mark' : 'Beam mark', member === 'slab' ? 'e.g. S3' : 'e.g. B12')}
+        {field('member', ...MARKS[member])}
         {field('preparedBy', 'Prepared by', 'Your name')}
       </div>
       <div className="export-buttons">

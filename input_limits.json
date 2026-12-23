@@ -11,5 +11,18 @@
   "slab": {
     "lx": [0.5, 10, "m"], "ly": [0.5, 50, "m"], "D": [75, 500, "mm"], "cover": [15, 75, "mm"], "supportWidth": [75, 1500, "mm"],
     "floorFinish": [0, 20, "kN/m²"], "liveLoad": [0, 50, "kN/m²"]
+  },
+  "column": {
+    "b": [150, 2000, "mm"], "D": [150, 2000, "mm"], "height": [1, 12, "m"], "cover": [15, 75, "mm"], "beamStrength": [1, 10000, "kN·m"],
+    "pDead": [0, 20000, "kN"], "pLive": [0, 20000, "kN"], "mxDead": [0, 3000, "kN·m"], "mxLive": [0, 3000, "kN·m"],
+    "myDead": [0, 3000, "kN·m"], "myLive": [0, 3000, "kN·m"], "eqAxial": [0, 10000, "kN"], "eqMx": [0, 5000, "kN·m"], "eqMy": [0, 5000, "kN·m"],
+    "eqStoreys": [1, 10, "storeys"], "eqStoreyHeight": [2.4, 6, "m"], "eqBays": [1, 20, "bays"],
+    "eqFrameSpacing": [2, 12, "m"], "eqFloorWeight": [5, 30, "kN/m²"], "eqBeamSpan": [2, 12, "m"]
+  },
+  "footing": {
+    "colB": [150, 2000, "mm"], "colD": [150, 2000, "mm"], "colBars": [4, 60, "bars"], "sbc": [50, 1000, "kN/m²"], "depth": [0.3, 5, "m"],
+    "cover": [40, 100, "mm"], "L": [600, 8000, "mm"], "B": [600, 8000, "mm"], "D": [300, 2000, "mm"],
+    "pDead": [0, 20000, "kN"], "pLive": [0, 20000, "kN"], "mxDead": [0, 3000, "kN·m"], "mxLive": [0, 3000, "kN·m"],
+    "myDead": [0, 3000, "kN·m"], "myLive": [0, 3000, "kN·m"], "eqAxial": [0, 10000, "kN"], "eqMx": [0, 5000, "kN·m"], "eqMy": [0, 5000, "kN·m"]
   }
 }

@@ -22,16 +22,16 @@ ROOT = Path(__file__).resolve().parent.parent
 # exports (reportlab, openpyxl) are made in the page instead, so
 # reports/beam_pdf.py is left out.
 FILES = [
-    "beam_analysis.py", "beam_design.py", "beam_loads.py", "code_limits.py", "constants.py", "crack_width.py", "database.py",
-    "ductile_beam.py", "earthquake.py", "flanged_beam.py", "input_limits.json", "limits.py", "reinforcement_optimizer.py", "schema.py", "slab_panel.py", "suggestions.py", "torsion.py", "validation.py",
-    "drawing/__init__.py", "drawing/context_builder.py", "drawing/geometry_builder.py",
+    "beam_analysis.py", "beam_design.py", "beam_loads.py", "code_limits.py", "column_design_rc.py", "column_section.py", "constants.py", "crack_width.py", "database.py",
+    "ductile_beam.py", "earthquake.py", "flanged_beam.py", "footing_pad.py", "input_limits.json", "limits.py", "reinforcement_optimizer.py", "schema.py", "slab_panel.py", "suggestions.py", "torsion.py", "validation.py",
+    "drawing/__init__.py", "drawing/column_footing.py", "drawing/context_builder.py", "drawing/geometry_builder.py",
     "drawing/layout.py", "drawing/metadata_builder.py", "drawing/slab_section.py", "drawing/svg_renderer.py",
     "engineering/__init__.py", "engineering/rules/__init__.py", "engineering/rules/beam_rules.py",
     "engineering/rules/column_rules.py", "engineering/rules/footing_rules.py",
     "engineering/rules/slab_rules.py",
     "reports/__init__.py", "reports/beam_bbs.py", "reports/beam_calc_steps.py", "reports/beam_learn.py",
-    "reports/slab_bbs.py", "reports/slab_calc_steps.py",
-    "service/__init__.py", "service/beam_service.py", "service/browser.py", "service/slab_service.py",
+    "reports/column_report.py", "reports/footing_report.py", "reports/slab_bbs.py", "reports/slab_calc_steps.py",
+    "service/__init__.py", "service/beam_service.py", "service/browser.py", "service/column_footing_service.py", "service/slab_service.py",
     "ui/__init__.py", "ui/notes.py", "ui/recommendations.py",
 ]
 

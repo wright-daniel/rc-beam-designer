@@ -1,4 +1,4 @@
-import type { Suggestions as Data } from './api'
+import type { Changes, Suggestions as Data } from './api'
 import { fmt } from './shared'
 
 /** "at least 45 kN·m": which way the limit goes shows from the side that failed. */
@@ -7,7 +7,7 @@ function limit(failed: { required: number | null; provided: number | null }, req
 }
 
 /** Why a design does not pass, and the cheapest changes that make it pass. */
-export function Suggestions({ data, onUse, busy }: { data?: Data | null; onUse: (changes: Record<string, number>) => void; busy: boolean }) {
+export function Suggestions({ data, onUse, busy }: { data?: Data | null; onUse: (changes: Changes) => void; busy: boolean }) {
   if (!data) return null
   const several = data.options.length > 1
   return (
@@ -25,12 +25,12 @@ export function Suggestions({ data, onUse, busy }: { data?: Data | null; onUse: 
         ))}
       </ul>
       {data.none && <p>{data.none}</p>}
-      {data.options.length > 0 && <h3>{several ? 'What you can do, cheapest first' : 'What you can do'}</h3>}
+      {data.options.length > 0 && <h3>{several && data.options[0].cost !== null ? 'What you can do, cheapest first' : 'What you can do'}</h3>}
       {data.options.map((o, i) => (
         <div key={o.title} className="option">
           <div className="option-head">
             <strong>{several && `${i + 1}. `}{o.title}</strong>
-            <span className="row-note">about ₹{fmt(o.cost, 0)}{several && i === 0 && ', the cheapest'}</span>
+            {o.cost !== null && <span className="row-note">about ₹{fmt(o.cost, 0)}{several && i === 0 && ', the cheapest'}</span>}
           </div>
           <ul className="notes">
             {o.why.filter((w) => w.text).map((w) => (

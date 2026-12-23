@@ -120,7 +120,7 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 600px) { .try input { font-size: 16px; } }
 
-.members { max-width: 360px; margin: 0 0 16px; }
+.members { max-width: 480px; margin: 0 0 16px; }
 .points { display: grid; gap: 10px; }
 .point { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .point .secondary { align-self: end; }
@@ -142,6 +142,16 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 .load-diagram .member.on { opacity: 0.35; }
 .load-diagram .support { fill: var(--muted-bg); stroke: var(--muted); }
 .load-diagram .dim line { stroke: var(--muted); }
+.load-diagram .shape { fill: var(--muted-bg); stroke: var(--text); }
+.load-diagram .soft { fill: var(--muted); }
+.load-diagram .turn path { fill: var(--text); }
+.load-diagram .turn .arc { fill: none; stroke: var(--text); stroke-width: 2; }
+.load-diagram .earth { fill: color-mix(in srgb, var(--warn) 10%, transparent); }
+.load-diagram .ground { stroke: var(--muted); stroke-dasharray: 5 3; }
+.load-diagram .soil { --c: var(--accent); }
+.load-diagram .soil.over { --c: var(--bad); }
+.load-diagram .soil line { stroke: var(--c); }
+.load-diagram .soil path { fill: var(--c); }
 .load-diagram figcaption { display: grid; gap: 2px; margin-top: 6px; font-size: 0.78rem; color: var(--muted); }
 .load-diagram .key::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--c); }
 

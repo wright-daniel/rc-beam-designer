@@ -2,6 +2,31 @@
 
 ---
 
+## Unreleased: Phase 1 step 12 (columns, footings, layout suggestions)
+
+- **Columns** (`column_section.py`, `column_design_rc.py`): rectangular and round,
+  axial load with bending both ways (Cl. 39.6) from a strain-compatibility curve,
+  minimum eccentricity, slender columns (Cl. 39.7), ties and shear, and IS 13920
+  detailing: confining ties, size limits, strong column. Earthquake forces are given
+  or estimated (IS 1893:2016 static method and portal method). The bars are chosen.
+- **Footings** (`footing_pad.py`): one pad under one column, Cl. 34. Size, thickness
+  and bars are chosen from soil pressure, bending, one-way shear, punching with
+  moment, and load transfer.
+- **Suggestions when no size works**: a cantilever slab now gets beams underneath or
+  the longest projection that passes; panels and beams get an extra support, a
+  shorter span or a smaller load. Each is designed again in full.
+- Checked against the NPTEL (IIT Kharagpur) column and footing examples, an
+  IITK-GSDMA IS 13920 example and a slender column example.
+
+Choices on the safe side: the larger column end moment acts over the full height;
+the soil limit is not raised for earthquakes and no footing edge may lift. Not
+covered: biaxial earthquake (30% rule), beam-column joints, combined and boundary
+footings, rafts, piles, settlement, sliding. The IS 13920 clauses were read from
+secondary sources, and the 0.40 fck limit on column stress still needs a check
+against the printed code.
+
+---
+
 ## Unreleased: Phase 1 step 11 (load diagram, earthquake moments, suggestions)
 
 - **Load diagram** on the beam and slab forms, redrawn as the numbers change.
