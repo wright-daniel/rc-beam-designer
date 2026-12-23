@@ -1,7 +1,8 @@
 {
   "building": {
     "gap": [1, 10, "m"], "footDepth": [0.5, 5, "m"], "floors": [1, 10, "floors"], "storeyHeight": [2.4, 6, "m"], "sbc": [50, 1000, "kN/m²"],
-    "beamB": [200, 600, "mm"], "beamD": [200, 1500, "mm"], "columnSide": [230, 1500, "mm"]
+    "beamB": [200, 600, "mm"], "beamD": [200, 1500, "mm"], "columnSide": [230, 1500, "mm"], "slab": [100, 300, "mm"],
+    "wallOut": [75, 450, "mm"], "wallIn": [50, 300, "mm"], "water": [0, 50, "m"], "settlement": [0, 300, "mm"], "fck": [20, 40, "N/mm²"], "fy": [415, 550, "N/mm²"]
   },
   "beam": {
     "b": [150, 1000, "mm"], "D": [200, 2000, "mm"], "cover": [15, 75, "mm"], "Df": [75, 500, "mm"], "bf": [200, 5000, "mm"],

@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import type { BuildingBeam, BuildingLoads } from './api'
-import { HIGH, LOW, addRoom, beside, canAdd, canHang, floorName, isRoom, joinAt, nodeName, removeRoom, splitOne, splitRoom, storeys, toggleBalcony } from './grid'
+import { HIGH, LOW, NEW_BALCONY, addRoom, beside, canAdd, canHang, cutRange, floorName, isRoom, joinAt, nodeName, removeRoom, splitOne, splitRoom, storeys, toggleBalcony, usualDir } from './grid'
 import type { Dir, Grid, Pick } from './grid'
+import { footingSide, lookOf, partKey } from './status'
+import type { Parts } from './status'
 
 const PAD = 34
 const FOOT = 40 // room for the size boxes below the plan and to its right
@@ -34,12 +36,17 @@ function Gap({ value, label, style, onChange }: { value: number; label: string; 
 }
 
 /** The plan of one floor: type or drag its sizes, tap a part to see its loads, or change rooms and balconies. */
-export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, wholeLine, sketch, say }: {
+export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, wholeLine, cut: want, hangOut, parts, sketch, say }: {
   grid: Grid; level: number; loads: BuildingLoads | null; picked: Pick | null; onPick: (p: Pick) => void; onGrid: Edit; tool: Tool
   /** Edits reach the other floors too. */
   wide: boolean
   /** Splitting puts in a line of columns through the whole building. */
   wholeLine: boolean
+  /** The way a new split runs and its distance from the first wall, m; blank for the usual way and the middle. */
+  cut: { dir: Dir | ''; first: number | null }
+  /** Depth of a new balcony, m. */
+  hangOut: number
+  parts: Parts
   /** Walls from the sketch, moved to this plan. */
   sketch: number[][]; say: (s: string) => void
 }) {
@@ -83,18 +90,26 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
   }
 
   function split(i: number, j: number, id: string) {
+    const dir = want.dir || (wholeLine && want.first === null ? undefined : wholeLine ? (grid.xs[i] >= grid.ys[j] ? 'y' : 'x') : usualDir(grid, i, j))
+    const first = want.first ?? undefined
+    if (first !== undefined && dir && (wholeLine || !grid.splits[`${i},${j},${level}`])) {
+      const [low, high] = cutRange(dir === 'x' ? grid.ys[j] : grid.xs[i], wholeLine)
+      if (first < low || first > high) {
+        return say(high < low ? `This room is too small to split that way.` : `In this room the first part can be ${low} to ${high} m, not ${first} m.`)
+      }
+    }
     if (wholeLine) {
-      const next = splitRoom(grid, i, j)
+      const next = splitRoom(grid, i, j, dir, first)
       if (!next) return say(`A room must be at least ${2 * LOW} m long to split.`)
       onGrid(next, `New column line through ${id}`)
       return say('Split in two. The new line of columns runs through the whole building.')
     }
-    const next = splitOne(grid, i, j, level, wide)
+    const next = splitOne(grid, i, j, level, wide, dir, first)
     if (!next) return say('This room is too small to split.')
     const joined = !!grid.splits[`${i},${j},${level}`]
     onGrid(next, `${joined ? 'Joined' : 'Split'} room ${id}, ${wide ? 'every floor' : floor}`)
     say(joined ? 'The two halves are one room again.'
-      : 'Only this room is split. The new beam rests on the beams at its ends, so it needs no columns. Under See loads, tap it to move or turn it.')
+      : 'Only this room is split. The new beam rests on the beams at its ends, so it needs no columns. Under Parts, tap it to move or turn it.')
   }
 
   function room(i: number, j: number, id: string) {
@@ -112,11 +127,11 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
   }
 
   function hang(dir: Dir, i: number, j: number) {
-    const next = toggleBalcony(grid, dir, i, j, level, wide)
+    const next = toggleBalcony(grid, dir, i, j, level, wide, hangOut || NEW_BALCONY)
     const gone = !next.balconies[`${dir},${i},${j},${level}`]
     onGrid(next, `${gone ? 'Removed' : 'Added'} a balcony, ${wide ? 'every floor' : floor}`)
     say(gone ? 'Balcony removed.'
-      : 'Balcony added. It hangs from the beam, so there are no columns and nothing changes on the floor below. Under See loads, tap it to change its depth.')
+      : 'Balcony added. It hangs from the beam, so there are no columns and nothing changes on the floor below. Under Parts, tap it to change its depth.')
   }
 
   function join(axis: Axis, line: number) {
@@ -176,7 +191,7 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
       const small = tool === 'loads'
       cells.push(
         <g key={`${i},${j}`} {...(act ? { ...press(act.go), 'aria-label': act.name } : {})}>
-          <rect className={`room ${here ? '' : open ? 'open' : 'gone'} ${add ? 'add' : ''} ${is('slab', id) ? 'picked' : ''}`} x={x(x1) + gapped} y={y(y1) + gapped}
+          <rect className={`room ${here && tool === 'loads' ? lookOf(parts.get(partKey('slab', id))) : ''} ${here ? '' : open ? 'open' : 'gone'} ${add ? 'add' : ''} ${is('slab', id) ? 'picked' : ''}`} x={x(x1) + gapped} y={y(y1) + gapped}
             width={(x2 - x1) * k - 2 * gapped} height={(y2 - y1) * k - 2 * gapped} rx={gapped} />
           {act?.sign && <text className={small ? 'soft-text' : 'sign'} x={x((x1 + x2) / 2)} y={y((y1 + y2) / 2) + (small ? 4 : cut && tool === 'split' ? 26 : 8)} textAnchor="middle">{act.sign}</text>}
         </g>,
@@ -215,12 +230,25 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
       : tool === 'loads' ? { ...press(() => onPick({ kind: 'balcony', id: `${id}/b` })), 'aria-label': `Balcony ${id}` } : { className: 'still' }
     return (
       <g key={id} {...act}>
-        <rect className={`balcony ${out ? '' : 'add'} ${is('balcony', `${id}/b`) ? 'picked' : ''}`} {...box} />
+        <rect className={`balcony ${out ? lookOf(parts.get(partKey('balcony', `${id}/b`, level))) : 'add'} ${is('balcony', `${id}/b`) ? 'picked' : ''}`} {...box} />
         {tool !== 'rooms' && <text className={tool === 'balcony' ? 'sign' : 'soft-text'} x={box.x + box.width / 2} y={box.y + box.height / 2 + (tool === 'balcony' ? 8 : 4)} textAnchor="middle">
           {tool === 'balcony' ? (out ? '×' : '+') : `${out} m`}</text>}
       </g>
     )
   }
+
+  // Where a column or beam was taken out: tap to put it back.
+  const there = new Set(columns.map((c) => c.at.join(',')))
+  const goneColumns = Object.entries(grid.goneColumns).filter(([at, from]) => from <= level && !there.has(at)).map(([at]) => at.split(',').map(Number))
+  const goneBeams = Object.keys(grid.goneBeams).filter((k2) => k2.endsWith(`,${level}`)).map((k2) => k2.split(',')).filter(([d, i, j]) =>
+    !loads?.beams.some((b) => 'from' in b && b.from.join() === `${i},${j}` && (b.from[1] === b.to[1]) === (d === 'x') && b.levels.some((l) => l.level === level)))
+  function restore(name: string, next: Grid) {
+    onGrid(next, `Put back ${name}`)
+    say(`${name[0].toUpperCase()}${name.slice(1)} is back.`)
+  }
+  const without = <T,>(r: Record<string, T>, key: string) => Object.fromEntries(Object.entries(r).filter(([k2]) => k2 !== key)) as Record<string, T>
+  const flag = (cx: number, cy: number, look: string) => (look === 'fail' || look === 'check' ? <text className={`flag ${look}`} x={cx} y={cy + 5} textAnchor="middle">!</text>
+    : look === 'mine' ? <circle className="flag-dot" cx={cx} cy={cy} r={2.6} /> : null)
 
   const pc = (v: number, of: number) => `${(100 * v) / of}%`
   return (
@@ -232,19 +260,35 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
         {cells}
         {edges.map(balcony)}
         {beams.map(({ b, ...line }) => {
-          const look = `beam ${'bay' in b ? 'extra' : ''} ${b.small ? 'small' : ''} ${is('beam', b.id) ? 'picked' : ''}`
+          const state = lookOf(parts.get(partKey('beam', b.id)))
+          const look = `beam ${'bay' in b ? 'extra' : ''} ${state} ${is('beam', b.id) ? 'picked' : ''}`
           // Drawn thicker as it gets deeper, so heavy beams stand out.
           const beam = <line {...line} className={look} strokeWidth={2 + b.D / 130} />
           return tool === 'loads' ? (
-            <g key={b.id} {...press(() => onPick({ kind: 'beam', id: b.id }))} aria-label={`Beam ${b.id}`}><line {...line} className="hit" />{beam}</g>
+            <g key={b.id} {...press(() => onPick({ kind: 'beam', id: b.id }))} aria-label={`Beam ${b.id}`}><line {...line} className="hit" />{beam}{flag((line.x1 + line.x2) / 2, (line.y1 + line.y2) / 2, state)}</g>
           ) : <g key={b.id} className="still">{beam}</g>
         })}
         {sketch.map(([x1, y1, x2, y2], n) => <line key={n} className="drawn" x1={x(x1)} y1={y(y1)} x2={x(x2)} y2={y(y2)} />)}
+        {tool === 'loads' && goneBeams.map(([d, i, j]) => {
+          const [a, b] = [Number(i), Number(j)]
+          const line = { x1: x(X[a]), y1: y(Y[b]), x2: x(X[a + (d === 'x' ? 1 : 0)]), y2: y(Y[b + (d === 'y' ? 1 : 0)]) }
+          const key = `${d},${i},${j},${level}`
+          return <g key={key} {...press(() => restore('the beam', { ...grid, goneBeams: without(grid.goneBeams, key) }))} aria-label={`Put back beam at ${nodeName(a, b)}`}><line {...line} className="hit" /><line {...line} className="was" /></g>
+        })}
+        {tool === 'loads' && goneColumns.filter(([i, j]) => i < X.length && j < Y.length).map(([i, j]) => (
+          <g key={`gone${i},${j}`} {...press(() => restore(`column ${nodeName(i, j)}`, { ...grid, goneColumns: without(grid.goneColumns, `${i},${j}`) }))} aria-label={`Put back column ${nodeName(i, j)}`}>
+            <circle className="hit" cx={x(X[i])} cy={y(Y[j])} r={15} /><rect className="was" x={x(X[i]) - 6} y={y(Y[j]) - 6} width={12} height={12} />
+          </g>
+        ))}
         {columns.map((c) => {
-          const box = <rect className={`column ${c.small ? 'small' : ''} ${is('column', c.id) ? 'picked' : ''}`} x={x(X[c.at[0]]) - 6} y={y(Y[c.at[1]]) - 6} width={12} height={12} />
+          const state = lookOf(parts.get(partKey('column', c.id)))
+          const base = parts.get(partKey('footing', `${c.id}/f`)), foot = lookOf(base)
+          const half = (footingSide(base, c.footing.side) / 2) * k
+          const box = <rect className={`column ${state} ${is('column', c.id) ? 'picked' : ''}`} x={x(X[c.at[0]]) - 6} y={y(Y[c.at[1]]) - 6} width={12} height={12} />
           return tool === 'loads' ? (
             <g key={c.id} {...press(() => onPick({ kind: 'column', id: c.id }))} aria-label={`Column ${c.id}`}>
-              <circle className="hit" cx={x(X[c.at[0]])} cy={y(Y[c.at[1]])} r={15} />{box}
+              {level === 1 && <rect className={`footing ${foot}`} x={x(X[c.at[0]]) - half} y={y(Y[c.at[1]]) - half} width={2 * half} height={2 * half} />}
+              <circle className="hit" cx={x(X[c.at[0]])} cy={y(Y[c.at[1]])} r={15} />{box}{flag(x(X[c.at[0]]), y(Y[c.at[1]]), state)}
             </g>
           ) : <g key={c.id} className="still">{box}</g>
         })}

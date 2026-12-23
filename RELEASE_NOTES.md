@@ -2,6 +2,19 @@
 
 ---
 
+## Unreleased: Phase 1 step 17 (the building designs itself)
+
+- `building_design.py`: every slab, balcony, beam, column and footing is designed in full with the code of the design pages, and again after each change. Automatic sizes that fail grow until they pass; sizes chosen by the user are only judged. Columns are checked against the strength of the beams that meet them (IS 13920 Cl. 7.2.1).
+- Beams are designed as continuous. Lines without three similar spans get a raised load, so IS 456 Tables 12 and 13 cover their moments (tested against the three-moment equation).
+- One colour per result on the plan, in 3D and in lists: software's size, your size, needs a closer look, does not pass, being checked. Each limit that is broken is named.
+- Cheaper safe sizes (`economy` in suggestions.py) for beams, slabs, columns and footings, on the design pages and in the building. Each option is a full design.
+- Ground: kind of soil, water, settlement, salts, slope, report name and notes. Without a safe bearing capacity a careful value is assumed and marked as assumed.
+- Heights per floor, wall thicknesses, inner walls as a spread weight that no longer places beams (older saved buildings keep theirs), typed splits in either direction, typed balcony depths up to a limit for each place.
+- Columns and beams can be taken out after a preview of what that does, within limits, and put back.
+- Guided or Professional: materials, a table of every part, and copying one size to similar parts.
+- 3D: show any set of floors, colour by result or load.
+- Not covered: frame analysis of the whole building, stairs, lifts, water tanks, wind.
+
 ## Unreleased: Phase 1 step 16
 
 - Building page: every edit can be kept to the open floor. Rooms over open ground become a porch (columns only); the old way, through all floors, is a choice beside each tool.

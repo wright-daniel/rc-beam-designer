@@ -4,7 +4,7 @@ import type { Changes, DesignResponse, Member, ReportMeta, Status } from './api'
 import { Learn } from './Learn'
 import { PassOnCard } from './PassOn'
 import { SaveRow } from './Project'
-import { Suggestions } from './Suggestions'
+import { Economy, Suggestions } from './Suggestions'
 import { readErrors } from './shared'
 import type { Form, PageProps } from './shared'
 import { BbsTable, ChecksTable, Exports, Notes, Verdict, ViewSwitch } from './ui'
@@ -87,6 +87,7 @@ export function MemberPage<T extends Response>(props: PageProps & {
           <div className="results">
             <Verdict r={data.result} />
             <Suggestions data={data.suggestions} onUse={onUse} busy={busy} />
+            <Economy data={data.economy} onUse={onUse} busy={busy} />
             {props.summary(data)}
             <PassOnCard data={data.passOn} from={meta.member || name} onSend={props.onSend} />
             <Exports member={member} data={data} meta={meta} setMeta={setMeta} />

@@ -1,0 +1,302 @@
+import { useEffect, useState } from 'react'
+import { partAdvice } from './api'
+import type { BuildingBeam, BuildingLoads, Changes, EconomyData, Member, Part, Suggestions } from './api'
+import { NEW_BALCONY, cutRange, floorName } from './grid'
+import type { Grid, Pick } from './grid'
+import type { Edit } from './Plan'
+import { fmt } from './shared'
+import type { Form } from './shared'
+import { LOOK_NAMES, lookOf, partKey } from './status'
+import type { Parts } from './status'
+import { NumberBox } from './ui'
+
+export function Row({ name, dead, live, unit, look }: { name: string; dead: number; live: number; unit: string; look?: string }) {
+  return (
+    <tr className={look}>
+      <td>{name}</td>
+      <td className="num">{fmt(dead)}</td>
+      <td className="num">{fmt(live)}</td>
+      <td className="num">{fmt(dead + live)} <span className="unit">{unit}</span></td>
+    </tr>
+  )
+}
+
+const range = (from: number, to: number, step: number) => Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, k) => from + k * step)
+const WIDTHS = [230, 300, 350, 400, 450, 500, 600]
+const DEPTHS = range(250, 1200, 50)
+const SIDES = range(300, 1200, 50)
+const SLABS = range(100, 300, 10)
+
+/** Sizes in mm: the automatic one, or one chosen by hand. */
+function SizeRow({ id, lists, names, size, auto, mine, onSize, note }: {
+  id: string; lists: number[][]; names: string[]; size: number[]; auto: number[]; mine: boolean; onSize: (id: string, size: number[] | null) => void; note?: string
+}) {
+  return (
+    <div className="size-row">
+      <div className="size-boxes">
+        {lists.map((list, k) => (
+          <label key={names[k]}>{names[k]}
+            <select value={size[k]} onChange={(e) => onSize(id, size.map((s, n) => (n === k ? Number(e.target.value) : s)))}>
+              {[...new Set([...list, size[k]])].sort((a, b) => a - b).map((o) => <option key={o} value={o}>{o} mm</option>)}
+            </select>
+          </label>
+        ))}
+        {mine && <button type="button" className="secondary" onClick={() => onSize(id, null)}>Use automatic</button>}
+      </div>
+      <p className="row-note">{mine ? `Your size. The software would use about ${auto.join(' × ')} mm.` : 'The software chose this size. It grows and shrinks with the load.'} {note}</p>
+    </div>
+  )
+}
+
+/** Who designed a part, whether it passes, its bars, and each limit it breaks. */
+function Result({ part, title }: { part: Part | undefined; title?: string }) {
+  const look = lookOf(part)
+  if (!part) return <div className="result wait" role="status">{title && <strong>{title}: </strong>}Checking it again…</div>
+  return (
+    <div className={`result ${look}`}>
+      <strong>{title && `${title}: `}{part.state === 'ok' ? `${LOOK_NAMES[look]}.` : `${part.mine ? 'Your size' : 'Software’s size'}. ${LOOK_NAMES[look]}`}</strong>
+      {part.use !== null && part.state === 'ok' && <span> Uses {fmt(100 * part.use, 0)}% of its strength.{part.big && ' That is much bigger than it needs to be.'}</span>}
+      {part.fails.length > 0 && (
+        <ul>
+          {part.fails.slice(0, 4).map((f) => (
+            <li key={f.name}><b>{f.name}</b>{f.required !== null && f.provided !== null && f.required !== f.provided && `: now ${fmt(f.provided, 2)}, limit ${fmt(f.required, 2)} ${f.unit}`}</li>
+          ))}
+          {part.fails.length > 4 && <li>and {part.fails.length - 4} more, listed in its full design</li>}
+        </ul>
+      )}
+      {part.state !== 'ok' && !part.fails.length && <p>{part.reason}</p>}
+      {part.bars.length > 0 && <dl>{part.bars.map((b) => <div key={b.label}><dt>{b.label}</dt><dd>{b.text}</dd></div>)}</dl>}
+    </div>
+  )
+}
+
+/** Form changes for the building that match a change on a design page, or null if the building page has no box for it. */
+function asBuilding(part: Part, c: Changes): { id?: string; size?: number[]; form?: Form } | null {
+  const now = (k: string) => Number(c[k] ?? part.send[k])
+  const only = (...keys: string[]) => Object.keys(c).every((k) => keys.includes(k)) && Object.keys(c).length > 0
+  const form = c.fck ? { fck: String(c.fck) } : undefined
+  if (part.kind === 'beam' && only('b', 'D', 'fck')) return { id: part.id, size: [now('b'), now('D')], form }
+  if (part.kind === 'column' && only('b', 'D', 'fck') && now('b') === now('D')) return { id: part.id, size: [now('D')], form }
+  if (part.kind === 'slab' && only('D', 'fck')) return { id: 'slab', size: [now('D')], form }
+  return null
+}
+
+/** Fixes for a part that fails, or cheaper sizes for one that passes. */
+function Advice({ part, onUse }: { part: Part; onUse: (u: { id?: string; size?: number[]; form?: Form }, label: string) => void }) {
+  const [got, setGot] = useState<{ suggestions: Suggestions | null; economy: EconomyData | null } | null>(null)
+  const key = JSON.stringify([part.kind, part.send])
+  useEffect(() => {
+    let live = true
+    const wait = setTimeout(() => {
+      const [kind, send] = JSON.parse(key)
+      partAdvice(kind, send).then((r) => { if (live) setGot(r) }, () => {})
+    }, 200)
+    return () => { live = false; clearTimeout(wait) }
+  }, [key])
+  if (!got) return <p className="row-note">Looking for a better size…</p>
+  const { suggestions: fix, economy } = got
+  const options = (fix?.options ?? economy?.options ?? []).map((o) => ({
+    title: o.title, changes: o.changes, caution: o.caution, cost: o.cost,
+    why: typeof o.why === 'string' ? o.why : o.why.filter((w) => w.text).map((w) => w.text).slice(0, 2).join(' '),
+  })).filter((o) => fix || asBuilding(part, o.changes)).filter((o, n, all) => { // the building has square columns only, so some options would be the same here
+    const size = JSON.stringify(asBuilding(part, o.changes))
+    return size === 'null' || all.findIndex((x) => JSON.stringify(asBuilding(part, x.changes)) === size) === n
+  })
+  if (!fix && !options.length) return economy ? <p className="row-note">Good value: no nearby size is clearly cheaper and still passes.</p> : null
+  return (
+    <div className="advice">
+      <h3>{fix ? 'How to make it safe' : `Safe, but about ${fmt(100 * (economy?.saving ?? 0), 0)}% cheaper is possible`}</h3>
+      {fix?.problems.slice(0, 2).map((p) => <p key={p.name}>{p.text}</p>)}
+      {fix?.none && <p>{fix.none}</p>}
+      {options.map((o) => {
+        const use = asBuilding(part, o.changes)
+        return (
+          <div key={o.title} className="idea">
+            <strong>{o.title}</strong>{o.cost !== null && <span className="row-note"> about ₹{fmt(o.cost, 0)}</span>}
+            <p>{o.why}</p>
+            {o.caution && <p className="row-note">{o.caution}</p>}
+            {use && <button type="button" className="secondary" onClick={() => onUse(use, `${part.kind === 'slab' ? 'All slabs' : part.id.replace('/s', ' (extra beam)')}: ${o.title}`)}>Use this{part.kind === 'slab' ? ' for all slabs' : ''}</button>}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+const total = (m: { dead: number; live: number }) => m.dead + m.live
+const most = (b: BuildingBeam) => Math.max(...b.levels.map(total))
+
+/** Copy one size to parts like it. Each one is then checked on its own. */
+function Similar({ loads, beam, column, onSizes }: {
+  loads: BuildingLoads; beam?: BuildingBeam; column?: BuildingLoads['columns'][number]; onSizes: (ids: string[], size: number[]) => void
+}) {
+  const [off, setOff] = useState<string[]>([])
+  const near = (a: number, b: number, by: number) => Math.abs(a - b) <= by * Math.max(a, b)
+  const size = beam ? [beam.b, beam.D] : [column!.size]
+  const kind = beam ? loads.beams.filter((b) => b.id !== beam.id && 'bay' in b === 'bay' in beam) : loads.columns.filter((c) => c.id !== column!.id)
+  const alike = beam ? (kind as BuildingBeam[]).filter((b) => near(b.span, beam.span, 0.15) && near(most(b), most(beam), 0.25))
+    : (kind as BuildingLoads['columns']).filter((c) => near(total(c.footing), total(column!.footing), 0.25))
+  if (!kind.length) return null
+  const chosen = alike.filter((m) => !off.includes(m.id)).map((m) => m.id)
+  const what = beam ? 'beam' : 'column'
+  return (
+    <div className="similar">
+      <h3>Use this size for others</h3>
+      {alike.length > 0 ? (
+        <>
+          <p className="row-note">These {what}s have a similar {beam ? 'length and load' : 'load'}. Tap one to leave it out.</p>
+          <div className="picks">
+            {alike.map((m) => (
+              <button key={m.id} type="button" aria-pressed={!off.includes(m.id)} onClick={() => setOff((o) => (o.includes(m.id) ? o.filter((x) => x !== m.id) : [...o, m.id]))}>{m.id.replace('/s', '')}</button>
+            ))}
+          </div>
+        </>
+      ) : <p className="row-note">No other {what} has a similar {beam ? 'length and load' : 'load'}.</p>}
+      <div className="size-boxes">
+        {alike.length > 0 && <button type="button" className="secondary" disabled={!chosen.length} onClick={() => onSizes(chosen, size)}>Use it for {chosen.length} similar</button>}
+        <button type="button" className="secondary" onClick={() => onSizes(kind.map((m) => m.id), size)}>Use it for all {kind.length} other {what}s</button>
+      </div>
+    </div>
+  )
+}
+
+/** What happens if a part is taken out, before it is. */
+export interface Trial { grid: Grid; label: string; lines: string[]; refused: boolean }
+
+function Remove({ options, onTry, onDo }: { options: { text: string; grid: Grid; label: string }[]; onTry: (grid: Grid, label: string) => Promise<Trial>; onDo: Edit }) {
+  const [trial, setTrial] = useState<Trial | null>(null)
+  const [busy, setBusy] = useState(false)
+  async function go(o: { grid: Grid; label: string }) {
+    setBusy(true)
+    try { setTrial(await onTry(o.grid, o.label)) } finally { setBusy(false) }
+  }
+  if (!trial) {
+    return <div className="size-boxes">{options.map((o) => <button key={o.text} type="button" className="secondary danger" disabled={busy} onClick={() => go(o)}>{busy ? 'Working it out…' : o.text}</button>)}</div>
+  }
+  return (
+    <div className="trial" role="status">
+      <h3>{trial.refused ? 'This one has to stay' : 'If you take it out'}</h3>
+      <ul className="notes">{trial.lines.map((l) => <li key={l}>{l}</li>)}</ul>
+      <div className="size-boxes">
+        {!trial.refused && <button type="button" onClick={() => onDo(trial.grid, trial.label)}>Take it out</button>}
+        <button type="button" className="secondary" onClick={() => setTrial(null)}>{trial.refused ? 'OK' : 'Keep it'}</button>
+      </div>
+    </div>
+  )
+}
+
+/** The chosen part: its load, size, checks and advice, and the way to its design page. */
+export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize, onSizes, onUse, onGrid, onTry }: {
+  loads: BuildingLoads; grid: Grid; picked: Pick | null; level: number; parts: Parts; pro: boolean; open: (to: Member, send: Changes, name: string) => void
+  onSize: (id: string, size: number[] | null) => void; onSizes: (ids: string[], size: number[]) => void
+  onUse: (u: { id?: string; size?: number[]; form?: Form }, label: string) => void; onGrid: Edit; onTry: (grid: Grid, label: string) => Promise<Trial>
+}) {
+  const balcony = picked?.kind === 'balcony' ? loads.balconies.find((b) => b.id === picked.id && b.storey === level) : undefined
+  const slab = picked?.kind === 'slab' ? loads.slabs.find((s) => s.id === picked.id) : undefined
+  const beam = picked?.kind === 'beam' ? loads.beams.find((b) => b.id === picked.id) : undefined
+  const column = picked?.kind === 'column' ? loads.columns.find((c) => c.id === picked.id) : undefined
+  const head = <thead><tr><th /><th className="num">Dead</th><th className="num">Live</th><th className="num">Together</th></tr></thead>
+  if (balcony) {
+    const name = balcony.id.replace('/b', '')
+    const [i, j] = balcony.from
+    const key = `${j === balcony.to[1] ? 'x' : 'y'},${i},${j},${level}`
+    const part = parts.get(partKey('balcony', balcony.id, balcony.storey))
+    const out = grid.balconies[key] ?? balcony.out
+    const setOut = (v: number) => onGrid({ ...grid, balconies: { ...grid.balconies, [key]: v } }, `Balcony ${name}: ${v} m out`, `balcony-${key}`)
+    return (
+      <section className="card part">
+        <h2>Balcony at {name}</h2>
+        <p className="row-note">{fmt(balcony.length, 2)} m long, {balcony.D} mm thick, on the {floorName(level).toLowerCase()} floor. It hangs from beam {name}, with no columns.</p>
+        <div className="size-boxes">
+          <NumberBox key={key} label="How far it sticks out" value={out} low={0.5} high={balcony.limit} onChange={(v) => { if (v) setOut(v) }} />
+          {out !== NEW_BALCONY && balcony.limit >= NEW_BALCONY && <button type="button" className="secondary" onClick={() => setOut(NEW_BALCONY)}>Use {NEW_BALCONY} m</button>}
+        </div>
+        <p className="row-note">
+          Up to {balcony.limit} m here: {balcony.limit < 2.5 ? 'its top bars must run back into the room for one and a half times its depth, and this room is short.' : 'beyond that it needs beams of its own.'} Up to 1.5 m is the economical range, because doubling the depth makes it bend four times as much.
+        </p>
+        {out > balcony.limit && <p className="too-small">This is deeper than the limit here. Make it {balcony.limit} m or less.</p>}
+        <Result part={part} />
+        <div className="table-wrap"><table>{head}<tbody><Row name="With its railing" dead={balcony.dead} live={balcony.live} unit="kN/m²" /></tbody></table></div>
+        <div className="export-buttons"><button type="button" onClick={() => open('slab', part?.send ?? balcony.send, `balcony ${name}`)}>Design this balcony</button></div>
+        <p className="row-note">Its main bars go at the top and run back into the room.</p>
+      </section>
+    )
+  }
+  if (!slab && !beam && !column) {
+    return (
+      <section className="card empty part">
+        <h2>Tap any part</h2>
+        <p>Tap a slab, beam or column on the plan or in 3D to see its load and its checks, change its size, or take it out.</p>
+      </section>
+    )
+  }
+  const inner = beam && 'bay' in beam ? beam : undefined
+  const frame = beam && 'from' in beam ? beam : undefined
+  const room = inner?.id.replace('/s', '')
+  const cutKey = inner ? `${inner.bay.join(',')},${level}` : ''
+  const cut = inner && grid.splits[cutKey]
+  const whole = inner && cut ? (cut.dir === 'x' ? grid.ys[inner.bay[1]] : grid.xs[inner.bay[0]]) : 0
+  const [low, high] = cutRange(whole, false)
+  const part = parts.get(slab ? partKey('slab', slab.id) : beam ? partKey('beam', beam.id) : partKey('column', column!.id))
+  const footing = column && parts.get(partKey('footing', `${column.id}/f`))
+  const over = (n: number, roof: boolean) => `Over ${floorName(n).toLowerCase()} floor${roof ? ', roof' : ''}`
+  const mark = (n: number) => (n === level ? 'now' : undefined)
+  const here = floorName(level).toLowerCase()
+  const leave = column ? [
+    { text: 'Take this column out', label: `Took out column ${column.id}`, grid: { ...grid, goneColumns: { ...grid.goneColumns, [column.at.join(',')]: 1 } } },
+    ...(level > 1 && column.storeys.length >= level ? [{ text: `Only from the ${here} floor up`, label: `Took out column ${column.id} from the ${here} floor up`, grid: { ...grid, goneColumns: { ...grid.goneColumns, [column.at.join(',')]: level } } }] : []),
+  ] : frame && !frame.long ? [{
+    text: `Take this beam out, over the ${here} floor`, label: `Took out beam ${frame.id}, ${here} floor`,
+    grid: { ...grid, goneBeams: { ...grid.goneBeams, [`${frame.from[1] === frame.to[1] ? 'x' : 'y'},${frame.from.join(',')},${level}`]: true as const } },
+  }] : []
+  return (
+    <section className="card part">
+      <h2>{slab ? `Slab ${slab.id}` : inner ? `Extra beam in room ${room}` : beam ? `Beam ${beam.id}` : `Column ${column!.id}`}</h2>
+      <p className="row-note">
+        {slab && `${slab.cut ? 'Larger half ' : ''}${fmt(slab.lx, 2)} × ${fmt(slab.ly, 2)} m, ${loads.slab} mm thick`}
+        {slab && slab.joined.length > 0 && `. One slab with the room beside it where the beam was taken out`}
+        {beam && `${fmt(beam.span, 2)} m long${inner ? '. It rests on the beams at its ends, not on columns.' : frame?.long ? '. It runs past the column that was taken out, and carries what that column held.' : ''}`}
+        {column && `${fmt(total(column.footing), 0)} kN on its footing, ${column.storeys.length} storey${column.storeys.length > 1 ? 's' : ''} high`}
+      </p>
+      <Result part={part} />
+      {column && footing && <Result part={footing} title="Its footing" />}
+      {slab && <SizeRow id="slab" lists={[SLABS]} names={['Thickness of all slabs']} size={[loads.slab]} auto={[loads.slabAuto]} mine={loads.slabMine} onSize={onSize} />}
+      {beam && <SizeRow id={beam.id} lists={[WIDTHS, DEPTHS]} names={['Width', 'Depth']} size={[beam.b, beam.D]} auto={beam.auto} mine={beam.mine} onSize={onSize}
+        note={beam.levels.length > 1 ? 'It has one size on every floor.' : ''} />}
+      {column && <SizeRow id={column.id} lists={[SIDES]} names={['Each side']} size={[column.size]} auto={[column.auto]} mine={column.mine} onSize={onSize} />}
+      {inner && cut && (
+        <>
+          <div className="size-boxes">
+            <NumberBox key={`${cutKey}${cut.dir}`} label={cut.dir === 'x' ? 'From the top wall' : 'From the left wall'} value={Math.round(cut.at * whole * 100) / 100} low={low} high={high}
+              onChange={(v) => { if (v) onGrid({ ...grid, splits: { ...grid.splits, [cutKey]: { ...cut, at: Math.round((v / whole) * 1e4) / 1e4 } } }, `Moved the extra beam in ${room}`, `cut-${cutKey}`) }} />
+            <button type="button" className="secondary" onClick={() => onGrid({ ...grid, splits: { ...grid.splits, [cutKey]: { ...cut, at: 0.5 } } }, `Extra beam in ${room} to the middle`)}>Middle</button>
+            <button type="button" className="secondary" onClick={() => onGrid({ ...grid, splits: { ...grid.splits, [cutKey]: { ...cut, dir: cut.dir === 'x' ? 'y' : 'x' } } }, `Turned the extra beam in ${room}`)}>Turn it</button>
+          </div>
+          <p className="row-note">The other part is {fmt(whole * (1 - cut.at), 2)} m.</p>
+        </>
+      )}
+      {part && (part.mine || part.state !== 'ok' || pro) && <Advice key={`advice ${part.kind} ${part.id}`} part={part} onUse={onUse} />}
+      {pro && (beam || column) && <Similar key={`similar ${beam?.id ?? column!.id}`} loads={loads} beam={beam} column={column} onSizes={onSizes} />}
+      <div className="table-wrap">
+        <table>
+          {head}
+          <tbody>
+            {slab && <Row name="Roof" {...slab.roof} unit="kN/m²" />}
+            {slab?.floor && <Row name="Floors below it" {...slab.floor} unit="kN/m²" />}
+            {beam && [...beam.levels].reverse().map((l) => <Row key={l.level} look={mark(l.level)} name={over(l.level, l.roof)} dead={l.dead} live={l.live} unit="kN" />)}
+            {column && [...column.storeys].reverse().map((s) => <Row key={s.level} look={mark(s.level)} name={`${floorName(s.level)} floor`} dead={s.dead} live={s.live} unit="kN" />)}
+            {column && <Row name="Footing" dead={column.footing.dead} live={column.footing.live} unit="kN" />}
+          </tbody>
+        </table>
+      </div>
+      <div className="export-buttons">
+        {slab && <button type="button" onClick={() => open('slab', part?.send ?? slab.send, `slab ${slab.id}`)}>Open its full design</button>}
+        {beam && <button type="button" onClick={() => open('beam', part?.send ?? beam.send, `beam ${beam.id}`)}>Open its full design</button>}
+        {column && <button type="button" onClick={() => open('column', part?.send ?? column.send, `column ${column.id}`)}>Open its full design</button>}
+        {column && <button type="button" className="secondary" onClick={() => open('footing', footing?.send ?? column.footing.send, `column ${column.id}`)}>Open its footing</button>}
+      </div>
+      {beam && beam.levels.some((l) => l.points.length > 0) && <p className="row-note">It also holds the end of an extra beam, or a column above, as a point load.</p>}
+      {leave.length > 0 && <Remove key={`remove ${picked!.id} ${level}`} options={leave} onTry={onTry} onDo={onGrid} />}
+    </section>
+  )
+}

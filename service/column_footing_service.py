@@ -18,7 +18,7 @@ from reports.beam_bbs import bbs_to_xlsx
 from reports.column_report import build_column_bbs, build_column_calc_steps
 from reports.footing_report import build_footing_bbs, build_footing_calc_steps
 from service.beam_service import DESIGN_CODE, ENGINE_VERSION, InputError, _first_per_field, _strip_none, clean
-from suggestions import suggest_column, suggest_footing
+from suggestions import economy_column, economy_footing, suggest_column, suggest_footing
 
 _EQ_FIELDS = {"eqAxial": "axial", "eqMx": "mx", "eqMy": "my", "eqStoreys": "storeys", "eqStoreyHeight": "storeyHeight", "eqBays": "bays",
               "eqFrameSpacing": "frameSpacing", "eqFloorWeight": "floorWeight", "eqBeamSpan": "beamSpan"}
@@ -46,9 +46,9 @@ def run_footing(request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
     return inputs, design_footing(inputs)
 
 
-def _response(inputs, result, steps, bbs, notes, suggestions, svg, pass_on=None) -> dict[str, Any]:
+def _response(inputs, result, steps, bbs, notes, suggestions, economy, svg, pass_on=None) -> dict[str, Any]:
     return clean({"meta": {"engine": ENGINE_VERSION, "code": DESIGN_CODE}, "input": inputs, "result": result, "steps": steps, "bbs": bbs,
-                  "notes": [{"category": a, "text": t} for a, t in notes], "recommendations": [], "suggestions": suggestions, "svg": svg, "passOn": pass_on})
+                  "notes": [{"category": a, "text": t} for a, t in notes], "recommendations": [], "suggestions": suggestions, "economy": economy, "svg": svg, "passOn": pass_on})
 
 
 def column_response(request: dict[str, Any]) -> dict[str, Any]:
@@ -68,7 +68,8 @@ def column_response(request: dict[str, Any]) -> dict[str, Any]:
     if i.get("ductile"):
         notes.append(("Detailing", "Carry the closer ties through the beam joint and at least 300 mm into the footing. Lap bars only in the middle half of the height."))
     notes.append(("Not covered", "Walls joined to the column, fire rating, and the beam-column joint itself."))
-    return _response(i, r, build_column_calc_steps(i, r), build_column_bbs(i, r), notes, suggest_column(request, i, r, run_column), render_column(i, r),
+    return _response(i, r, build_column_calc_steps(i, r), build_column_bbs(i, r), notes, suggest_column(request, i, r, run_column), economy_column(request, i, r, run_column),
+                     render_column(i, r),
                      from_column(i, r))
 
 
@@ -80,7 +81,8 @@ def footing_response(request: dict[str, Any]) -> dict[str, Any]:
     if i.get("earthquake"):
         notes.append(("Earthquake", "The soil limit is not raised for earthquakes and no edge may lift. IS 1893 allows more on some soils; an engineer can decide."))
     notes.append(("Not covered", "Settlement, ground water, sliding, footings at a boundary wall, footings shared by two columns, rafts and piles."))
-    return _response(i, r, build_footing_calc_steps(i, r), build_footing_bbs(i, r), notes, suggest_footing(request, i, r, run_footing), render_footing(i, r))
+    return _response(i, r, build_footing_calc_steps(i, r), build_footing_bbs(i, r), notes, suggest_footing(request, i, r, run_footing),
+                     economy_footing(request, i, r, run_footing), render_footing(i, r))
 
 
 def column_xlsx(request: dict[str, Any], meta: dict[str, Any] | None = None) -> bytes:

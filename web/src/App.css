@@ -199,6 +199,7 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
   main.building .part { order: 2; }
   main.building .part.empty { display: none; }
   main.building .view-card { order: 3; }
+  main.building .checks-card { order: 4; }
   main.building .ideas { order: 4; }
   main.building .form { order: 5; }
   main.building .whole { order: 6; }
@@ -217,15 +218,16 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .plan .grid-line { stroke: var(--line); stroke-dasharray: 4 4; }
 .plan .room { fill: var(--muted-bg); stroke: var(--line); }
 .plan .room.gone { fill: transparent; stroke-dasharray: 4 4; }
+.plan .room:is(.ok, .mine, .check, .fail) { fill: color-mix(in srgb, var(--st) 13%, var(--muted-bg)); }
+.plan .room:is(.check, .fail) { fill: color-mix(in srgb, var(--st) 38%, var(--muted-bg)); }
 .plan .room.picked { fill: color-mix(in srgb, var(--accent) 30%, transparent); }
-.plan .beam { stroke: var(--muted); }
-.plan .beam.small { stroke: var(--bad); }
+.plan .beam { stroke: var(--st); }
 .plan .beam.picked { stroke: var(--accent); }
 .plan .still { pointer-events: none; }
 .plan .room.add { stroke: var(--accent); }
 .plan line.hit { stroke: transparent; stroke-width: 18; }
 .plan circle.hit { fill: transparent; stroke: none; }
-.plan .column { fill: var(--text); }
+.plan .column { fill: var(--st); }
 .plan .column.picked { fill: var(--accent); }
 .plan .bubble circle:not(.hit) { fill: var(--card); stroke: var(--muted); }
 .plan .bubble.moves { cursor: grab; touch-action: none; }
@@ -233,7 +235,6 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .plan [role]:focus-visible .room, .plan [role]:focus-visible .beam, .plan [role]:focus-visible .column, .plan [role]:focus-visible circle:not(.hit) { stroke: var(--accent); stroke-width: 3; }
 .part .export-buttons { margin-top: 12px; }
 .warn-notes { color: var(--warn); }
-.plan .column.small { fill: var(--bad); }
 .plan .bubble.cut { cursor: pointer; }
 .plan .bubble.cut circle:not(.hit) { stroke: var(--bad); stroke-width: 2; }
 .gap { position: absolute; transform: translate(-50%, -50%); width: 52px; max-width: 13%; min-width: 38px; padding: 5px 2px; font-size: 16px; text-align: center; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 6px; appearance: textfield; -moz-appearance: textfield; }
@@ -263,10 +264,7 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .reach-row { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 10px; font-size: 0.88rem; color: var(--muted); }
 .reach-row select { margin-left: 6px; padding: 7px; font: inherit; font-size: 16px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
 .plan .room.open { fill: transparent; stroke: var(--muted); stroke-dasharray: 2 5; }
-.plan .beam.extra { stroke: #c9a13b; }
-.plan .beam.extra.small { stroke: var(--bad); }
-.plan .beam.extra.picked { stroke: var(--accent); }
-.plan .balcony { fill: color-mix(in srgb, #8b6fd1 35%, transparent); stroke: #8b6fd1; }
+.plan .balcony { fill: color-mix(in srgb, var(--st, var(--muted)) 28%, transparent); stroke: var(--st, var(--muted)); }
 .plan .balcony.add { fill: transparent; stroke: var(--accent); stroke-dasharray: 4 4; }
 .plan .balcony.picked { fill: color-mix(in srgb, var(--accent) 45%, transparent); stroke: var(--accent); }
 .plan .drawn { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
@@ -284,3 +282,61 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .idea h3 { margin: 0; font-size: 1rem; }
 .idea p { margin: 6px 0 10px; font-size: 0.92rem; }
 .idea button { width: auto; padding: 8px 18px; }
+
+/* Results of the checks: the same colours on the plan, in 3D and in lists (status.ts) */
+:is(.plan, .legend, .result, .picks, .look).ok, :is(.plan, .legend, .picks) .ok { --st: #2f9e5b; }
+:is(.result, .look).mine, :is(.plan, .legend, .picks) .mine { --st: #8b5cf6; }
+:is(.result, .look).check, :is(.plan, .legend, .picks) .check { --st: #e0a100; }
+:is(.result, .look).fail, :is(.plan, .legend, .picks) .fail { --st: #d63a2f; }
+:is(.result, .look).wait, :is(.plan, .legend, .picks) .wait { --st: #9aa4b2; }
+.plan .beam.extra { stroke-dasharray: 14 3; }
+.plan .footing { fill: color-mix(in srgb, var(--st) 12%, transparent); stroke: var(--st); stroke-dasharray: 3 3; pointer-events: none; }
+.plan .was { fill: var(--card); stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 3; }
+.plan .flag { fill: #fff; stroke: var(--st); stroke-width: 5; paint-order: stroke; font-size: 14px; font-weight: 800; }
+.plan .flag-dot { fill: #fff; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 0.8rem; color: var(--muted); }
+.legend li::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 5px; border-radius: 3px; background: var(--st); vertical-align: -1px; }
+.result { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--st); border-left-width: 5px; border-radius: 8px; font-size: 0.9rem; background: color-mix(in srgb, var(--st) 8%, transparent); }
+:is(.legend li, .result, .look).check, .legend li { display: block; gap: 0; font-size: inherit; cursor: auto; }
+.result.check { font-size: 0.9rem; }
+.look.check { display: inline; }
+.result ul { margin: 6px 0 0; padding-left: 18px; }
+.result p { margin: 6px 0 0; }
+.result dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 14px; margin: 8px 0 0; }
+.result dt { color: var(--muted); font-size: 0.78rem; }
+.result dd { margin: 0; font-weight: 600; }
+.advice, .similar, .trial { margin: 12px 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.part h3, .checks-card h3 { margin: 14px 0 6px; font-size: 0.98rem; }
+.advice h3, .similar h3, .trial h3 { margin-top: 0; }
+.advice p { margin: 6px 0; font-size: 0.9rem; }
+.advice .idea button { width: auto; padding: 8px 18px; }
+.picks { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.picks button { width: auto; padding: 7px 11px; font-size: 0.83rem; color: inherit; background: var(--field); border: 1px solid var(--st, var(--line)); }
+.picks button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.picks button[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+button.danger { color: var(--bad); border-color: var(--bad); }
+.part > .size-boxes { margin-top: 12px; }
+.number-box { display: block; font-size: 0.85rem; color: var(--muted); }
+.number-box .field-input { width: 130px; margin-top: 4px; color: var(--text); }
+.number-box input { flex: 1; min-width: 0; padding: 8px; border: 0; outline: none; font: inherit; font-size: 16px; color: inherit; background: transparent; }
+.number-box .error-text { display: block; max-width: 160px; }
+.todo { margin: 0; padding: 0; list-style: none; font-size: 0.9rem; }
+.todo li { padding: 5px 0 5px 24px; position: relative; }
+.todo li::before { content: '○'; position: absolute; left: 2px; color: var(--warn); font-weight: 700; }
+.todo li.done::before { content: '✓'; color: var(--ok); }
+.checks-card details { margin-top: 12px; }
+.checks-card summary, .ground summary { color: var(--accent); cursor: pointer; padding: 4px 0; }
+.tall { max-height: 360px; overflow-y: auto; }
+.counts td:first-child:not(:only-child) { min-width: 0; }
+.look { color: var(--text); white-space: nowrap; }
+.look::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 50%; background: var(--st); }
+button.link { width: auto; padding: 0; color: var(--accent); background: none; font-weight: 600; text-align: left; }
+.plan-status { margin: 8px 0 0; font-size: 0.9rem; font-weight: 600; }
+.plan-status.bad { color: var(--bad); }
+.plan-status.ok { color: var(--ok); }
+.assumed { margin: 0; padding: 8px 10px; font-size: 0.85rem; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; }
+.mode-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 16px; }
+.mode-row p { flex: 1 1 260px; margin: 0; }
+.field textarea { width: 100%; min-height: 70px; padding: 8px; border: 0; outline: none; font: inherit; color: inherit; background: transparent; resize: vertical; }
+@media (max-width: 600px) { .field textarea { font-size: 16px; } }
+.small-button { width: auto; padding: 8px 14px; }

@@ -1,4 +1,4 @@
-import type { Changes, Suggestions as Data } from './api'
+import type { Changes, EconomyData, Suggestions as Data } from './api'
 import { fmt } from './shared'
 
 /** "at least 45 kN·m": which way the limit goes shows from the side that failed. */
@@ -48,6 +48,35 @@ export function Suggestions({ data, onUse, busy }: { data?: Data | null; onUse: 
           {Object.keys(o.changes).length > 0 && (
             <button type="button" className="secondary" disabled={busy} onClick={() => onUse(o.changes)}>Use this and design again</button>
           )}
+        </div>
+      ))}
+      {data.options.length > 0 && <p className="row-note">Each option was designed again in full before being offered. {data.costNote}</p>}
+    </section>
+  )
+}
+
+const LEVEL = { good: 'Good value', some: 'Could be cheaper', much: 'Bigger than it needs to be' }
+
+/** Whether a safe design is good value, and cheaper sections that also pass. */
+export function Economy({ data, onUse, busy }: { data?: EconomyData | null; onUse: (changes: Changes) => void; busy: boolean }) {
+  if (!data) return null
+  return (
+    <section className="card suggestions economy">
+      <h2>{LEVEL[data.level]}</h2>
+      <p>
+        {data.level === 'good' ? 'No nearby size is clearly cheaper and still passes every check.'
+          : `It is safe, but about ${fmt(100 * data.saving, 0)}% of its cost can be saved.`}
+        {data.use !== null && ` It uses ${fmt(100 * data.use, 0)}% of its strength.`}
+      </p>
+      {data.options.map((o) => (
+        <div key={o.title} className="option">
+          <div className="option-head">
+            <strong>{o.title}</strong>
+            <span className="row-note">about ₹{fmt(o.cost, 0)} instead of ₹{fmt(data.cost, 0)}</span>
+          </div>
+          <p>{o.why}{o.use !== null && ` It then uses ${fmt(100 * o.use, 0)}% of its strength.`}</p>
+          {o.caution && <p className="row-note">{o.caution}</p>}
+          <button type="button" className="secondary" disabled={busy} onClick={() => onUse(o.changes)}>Use this and design again</button>
         </div>
       ))}
       {data.options.length > 0 && <p className="row-note">Each option was designed again in full before being offered. {data.costNote}</p>}

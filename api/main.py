@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Union
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
@@ -340,7 +340,30 @@ class BuildingInput(BaseModel):
     walls: str = "brick"
     zone: str = "III"
     soil: str = "medium"
-    sbc: float
+    sbc: Optional[float] = Field(None, description="kN/m². Left out: a careful value for soilKind is assumed")
+    sbcSource: Optional[str] = Field(None, description="report or own")
+    soilKind: Optional[str] = None
+    water: Optional[float] = Field(None, description="Ground water, m below the ground")
+    settlement: Optional[float] = Field(None, description="Expected settlement from the soil report, mm")
+    salts: Optional[str] = None
+    slope: Optional[str] = None
+    heights: list[tuple[int, float]] = Field(default_factory=list, description="[storey, m] where it differs from storeyHeight")
+    goneColumns: list[tuple[int, int, int]] = Field(default_factory=list, description="[i, j, s] column stops below storey s; 1 means no column")
+    goneBeams: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, storey]")
+    wallOut: Optional[float] = Field(None, description="Outer wall thickness, mm")
+    wallIn: Optional[float] = Field(None, description="Inner wall thickness, mm")
+    inner: Union[str, float] = Field("beams", description="How inner walls are counted (building.py)")
+    fck: Optional[float] = None
+    fy: Optional[float] = None
+
+
+class BuildingDesign(BuildingInput):
+    seconds: Optional[float] = Field(None, gt=0, le=60, description="Stop after this long; ask again to carry on")
+
+
+class Part(BaseModel):
+    kind: Literal["slab", "balcony", "beam", "column", "footing"]
+    form: dict[str, Any]
 
 
 class Sketch(BaseModel):
@@ -360,6 +383,16 @@ def building_loads(payload: BuildingInput) -> dict[str, Any]:
 @app.post("/api/building/ideas")
 def building_ideas(payload: BuildingInput) -> list[dict[str, Any]]:
     return _call(building_service.ideas_response, payload.model_dump())
+
+
+@app.post("/api/building/design")
+def building_design(payload: BuildingDesign) -> dict[str, Any]:
+    return _call(building_service.design_response, payload.model_dump())
+
+
+@app.post("/api/building/advice")
+def building_advice(payload: Part) -> dict[str, Any]:
+    return _call(building_service.advice_response, payload.model_dump())
 
 
 @app.post("/api/building/sketch")

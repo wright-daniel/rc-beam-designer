@@ -10,10 +10,14 @@ export type Dir = 'x' | 'y'
  *    way it runs, at the share of the room before it
  *  - partitions: metres of other walls, resting on the slab
  *  - balconies: "dir,i,j,s" of the outer edge they hang from, metres out
- *  - sizes: members sized by hand (mm) */
+ *  - sizes: members sized by hand (mm), and "slab"
+ *  - heights: storeys with a height of their own (m)
+ *  - goneColumns: "i,j", the storey from which the column is left out (1: all of it)
+ *  - goneBeams: "dir,i,j,s" */
 export interface Grid {
   xs: number[]; ys: number[]; floors: number; tall: Record<string, number>; open: Record<string, true>
   splits: Record<string, { dir: Dir; at: number }>; partitions: Record<string, number>; balconies: Record<string, number>; sizes: Record<string, number[]>
+  heights: Record<string, number>; goneColumns: Record<string, number>; goneBeams: Record<string, true>
 }
 
 export interface Pick { kind: 'slab' | 'beam' | 'column' | 'balcony'; id: string }
@@ -23,6 +27,7 @@ export const MAX_FLOORS = 10
 export const [LOW, HIGH] = [1, 10]
 const NEW_ROOM = 3.5
 export const NEW_BALCONY = 1.2
+export const BALCONY_RANGE = [0.5, 2.5]
 
 /** Column names as on a drawing: letters across, numbers down. */
 export const nodeName = (i: number, j: number) => `${String.fromCharCode(65 + i)}${j + 1}`
@@ -62,6 +67,9 @@ export function gridOf(f: Form): Grid {
     partitions: Object.fromEntries(rows(f, 'partitions').map(([i, j, s, m]) => [`${i},${j},${s}`, Number(m)])),
     balconies: Object.fromEntries(rows(f, 'balconies').map(([d, i, j, s, out]) => [`${d},${i},${j},${s}`, Number(out)])),
     sizes: Object.fromEntries((f.sizes ?? '').split(';').filter(Boolean).map((p) => p.split(':')).map(([id, v]) => [id, v.split('x').map(Number)])),
+    heights: Object.fromEntries(rows(f, 'heights').map(([s, m]) => [s, Number(m)])),
+    goneColumns: Object.fromEntries(rows(f, 'goneColumns').map(([i, j, s]) => [`${i},${j}`, Number(s)])),
+    goneBeams: Object.fromEntries(rows(f, 'goneBeams').map((r) => [r.join(','), true])),
   }
   return spots(g).some(([i, j]) => storeys(g, i, j)) ? g : { ...g, tall: {} }
 }
@@ -77,6 +85,9 @@ function clean(g: Grid): Grid {
     splits: keep(g.splits, ([i, j, s]) => storeys(g, i, j) >= s),
     partitions: keep(g.partitions, ([i, j, s]) => isRoom(g, i, j, s)),
     balconies: keep(g.balconies, (_, k) => { const [d, i, j, s] = k.split(','); return canHang(g, d as Dir, Number(i), Number(j), Number(s)) }),
+    heights: keep(g.heights, ([s]) => s <= g.floors),
+    goneColumns: Object.fromEntries(Object.entries(g.goneColumns).filter(([, s]) => s <= g.floors)),
+    goneBeams: keep(g.goneBeams, (n) => n[3] <= g.floors),
   }
 }
 
@@ -88,6 +99,7 @@ export function gridText(raw: Grid): Form {
     open: Object.keys(g.open).join(';'), splits: text(g.splits, (v: { dir: Dir; at: number }) => `,${v.dir},${v.at}`),
     partitions: text(g.partitions, (v: number) => `,${v}`), balconies: text(g.balconies, (v: number) => `,${v}`),
     sizes: Object.entries(g.sizes).map(([id, v]) => `${id}:${v.join('x')}`).join(';'),
+    heights: text(g.heights, (v: number) => `,${v}`), goneColumns: text(g.goneColumns, (v: number) => `,${v}`), goneBeams: Object.keys(g.goneBeams).join(';'),
   }
 }
 
@@ -105,18 +117,21 @@ function rename(sizes: Grid['sizes'], axis: 'xs' | 'ys', to: (line: number) => n
     return at
   }
   return Object.fromEntries(Object.entries(sizes).flatMap(([id, size]) => {
+    if (id === 'slab') return [[id, size]]
     const [name, inside] = id.split('/')
     const ends = name.split('-').map(node)
     if (ends.some((e) => !e)) return []
     // A beam that was cut in two, or joined to its neighbour, is sized again.
-    if (ends.length === 2 && !inside && ends[1]![0] - ends[0]![0] + ends[1]![1] - ends[0]![1] !== 1) return []
+    const far = ([a, b]: number[][]) => b[0] - a[0] + b[1] - a[1]
+    const was = name.split('-').map((n) => [n.charCodeAt(0) - 65, Number(n.slice(1)) - 1])
+    if (ends.length === 2 && !inside && far(ends as number[][]) !== far(was)) return []
     return [[ends.map((e) => nodeName(...e!)).join('-') + (inside ? '/s' : ''), size]]
   }))
 }
 
 /** Rebuild one direction: `from[k]` is the old gap that new gap k copies its rooms from, or null for no rooms. */
 function rebuild(g: Grid, axis: 'xs' | 'ys', gaps: number[], from: (number | null)[], line: (old: number) => number | null): Grid {
-  const next: Grid = { ...g, [axis]: gaps, tall: {}, open: {}, splits: {}, partitions: {}, balconies: {}, sizes: rename(g.sizes, axis, line) }
+  const next: Grid = { ...g, [axis]: gaps, tall: {}, open: {}, splits: {}, partitions: {}, balconies: {}, goneColumns: {}, goneBeams: {}, sizes: rename(g.sizes, axis, line) }
   for (const [i, j] of spots(next)) {
     const old = from[axis === 'xs' ? i : j]
     const [oi, oj] = axis === 'xs' ? [old, j] : [i, old]
@@ -131,12 +146,23 @@ function rebuild(g: Grid, axis: 'xs' | 'ys', gaps: number[], from: (number | nul
       if (g.partitions[was]) next.partitions[to] = cm(g.partitions[was] / halves)
     }
   }
-  for (const [k, out] of Object.entries(g.balconies)) {
+  for (const [k, s] of Object.entries(g.goneColumns)) {
+    const [i, j] = k.split(',').map(Number)
+    const to = line(axis === 'xs' ? i : j)
+    if (to !== null) next.goneColumns[axis === 'xs' ? `${to},${j}` : `${i},${to}`] = s
+  }
+  /** Where an edge on one storey went. */
+  const edge = (k: string) => {
     const [d, i, j, s] = k.split(',')
     const along = (d === 'x') === (axis === 'xs')
     const at = Number(axis === 'xs' ? i : j)
     const places = along ? from.flatMap((o, n) => (o === at ? [n] : [])) : [line(at)].filter((n) => n !== null)
-    for (const n of places) next.balconies[axis === 'xs' ? `${d},${n},${j},${s}` : `${d},${i},${n},${s}`] = out
+    return places.map((n) => (axis === 'xs' ? `${d},${n},${j},${s}` : `${d},${i},${n},${s}`))
+  }
+  for (const [k, out] of Object.entries(g.balconies)) for (const to of edge(k)) next.balconies[to] = out
+  for (const k of Object.keys(g.goneBeams)) { // a beam that was cut in two comes back
+    const to = edge(k)
+    if (to.length === 1) next.goneBeams[to[0]] = true
   }
   return next
 }
@@ -192,39 +218,45 @@ export function removeRoom(g: Grid, i: number, j: number, level: number, above: 
   return spots(next).some(([a, b]) => storeys(next, a, b)) ? trim(next) : null
 }
 
-/** Cut one room in two on the given storeys, or take the cut out if it has one. */
-export function splitOne(g: Grid, i: number, j: number, level: number, every: boolean): Grid | null {
+/** How far from the first wall a split may go, in m: `line` is a line of columns, otherwise a beam. */
+export const cutRange = (whole: number, line: boolean) => (line ? [LOW, cm(whole - LOW)] : [Math.ceil(whole * 8) / 100, Math.floor(whole * 92) / 100])
+
+/** The way a split runs if none is chosen: across the longer side. */
+export const usualDir = (g: Grid, i: number, j: number): Dir => (g.ys[j] >= g.xs[i] ? 'x' : 'y')
+
+/** Cut one room in two on the given storeys, or take the cut out if it has one. `first`: m from the top or left wall. */
+export function splitOne(g: Grid, i: number, j: number, level: number, every: boolean, dir: Dir = usualDir(g, i, j), first?: number): Grid | null {
   const key = (s: number) => `${i},${j},${s}`
   const cut = !g.splits[key(level)]
-  const long = Math.max(g.xs[i], g.ys[j])
-  if (cut && long < 2) return null
+  const whole = dir === 'x' ? g.ys[j] : g.xs[i]
+  if (cut && whole < 1.5) return null
   const splits = { ...g.splits }
   for (let s = every ? 1 : level; s <= (every ? storeys(g, i, j) : level); s++) {
-    if (cut) splits[key(s)] = { dir: g.ys[j] >= g.xs[i] ? 'x' : 'y', at: 0.5 }
+    if (cut) splits[key(s)] = { dir, at: first ? Math.round((first / whole) * 1e4) / 1e4 : 0.5 }
     else delete splits[key(s)]
   }
   return { ...g, splits }
 }
 
 /** Add or remove a balcony on this floor, or on every floor where one can hang. */
-export function toggleBalcony(g: Grid, dir: Dir, i: number, j: number, level: number, every: boolean): Grid {
+export function toggleBalcony(g: Grid, dir: Dir, i: number, j: number, level: number, every: boolean, out = NEW_BALCONY): Grid {
   const key = (s: number) => `${dir},${i},${j},${s}`
   const add = !g.balconies[key(level)]
   const balconies = { ...g.balconies }
   for (let s = every ? 2 : level; s <= (every ? g.floors : level); s++) {
     if (!add) delete balconies[key(s)]
-    else if (canHang(g, dir, i, j, s)) balconies[key(s)] = NEW_BALCONY
+    else if (canHang(g, dir, i, j, s)) balconies[key(s)] = out
   }
   return { ...g, balconies }
 }
 
-/** Put a column line through the middle of a room, across its longer side. */
-export function splitRoom(g: Grid, i: number, j: number): Grid | null {
-  const order = (g.xs[i] >= g.ys[j] ? [['xs', i], ['ys', j]] : [['ys', j], ['xs', i]]) as ['xs' | 'ys', number][]
+/** Put a column line through a room: the way it is asked for, or across its longer side. */
+export function splitRoom(g: Grid, i: number, j: number, dir?: Dir, first?: number): Grid | null {
+  const order = (dir ? [dir === 'x' ? ['ys', j] : ['xs', i]] : g.xs[i] >= g.ys[j] ? [['xs', i], ['ys', j]] : [['ys', j], ['xs', i]]) as ['xs' | 'ys', number][]
   for (const [axis, k] of order) {
     const gap = g[axis][k], n = g[axis].length
     if (gap < 2 * LOW || n >= MAX_BAYS) continue
-    const half = cm(Math.round(gap / 2 * 10) / 10)
+    const half = first ? cm(first) : cm(Math.round(gap / 2 * 10) / 10)
     return rebuild(g, axis, [...g[axis].slice(0, k), half, cm(gap - half), ...g[axis].slice(k + 1)], [...steps(k + 1), ...steps(n - k).map((s) => s + k)],
       (l) => (l > k ? l + 1 : l))
   }
@@ -253,7 +285,7 @@ function copyStorey(g: Grid, from: number, to: number): Grid {
     for (const [k, v] of Object.entries(r)) if (k.endsWith(`,${from}`)) out[k.replace(/\d+$/, String(to))] = v
     return out
   }
-  return { ...g, splits: copy(g.splits), partitions: copy(g.partitions), balconies: from >= 2 ? copy(g.balconies) : g.balconies }
+  return { ...g, splits: copy(g.splits), partitions: copy(g.partitions), balconies: from >= 2 ? copy(g.balconies) : g.balconies, goneBeams: copy(g.goneBeams) }
 }
 
 /** More floors repeat the top one; fewer cut it off. */
@@ -261,7 +293,10 @@ export function setFloors(g: Grid, floors: number): Grid {
   const n = Math.min(Math.max(floors, 1), MAX_FLOORS)
   const tall = Object.fromEntries(spots(g).map(([i, j]) => [i, j, storeys(g, i, j)] as const).filter(([, , h]) => h < g.floors && h < n).map(([i, j, h]) => [`${i},${j}`, h]))
   let next: Grid = { ...g, floors: n, tall }
-  for (let s = g.floors + 1; s <= n; s++) next = copyStorey(next, s - 1, s)
+  for (let s = g.floors + 1; s <= n; s++) {
+    next = copyStorey(next, s - 1, s)
+    if (next.heights[s - 1]) next.heights = { ...next.heights, [s]: next.heights[s - 1] }
+  }
   if (n < g.floors) { // columns that now hold nothing go too
     for (const [i, j] of spots(next)) {
       let h = storeys(next, i, j)
@@ -282,3 +317,6 @@ export function repeatUp(g: Grid, level: number): Grid {
 
 /** Walls of the sketch: [x1, y1, x2, y2] in m. */
 export const wallsOf = (s: string): number[][] => (s ?? '').split(';').filter(Boolean).map((w) => w.split(',').map(Number)).filter((w) => w.length === 4)
+
+/** Height of every storey, m. `usual` is used where none is set. */
+export const heightsOf = (g: Grid, usual: number) => Array.from({ length: g.floors }, (_, k) => g.heights[k + 1] ?? usual)

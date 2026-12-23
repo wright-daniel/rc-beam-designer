@@ -15,7 +15,7 @@ def make(**k):
 
 @pytest.mark.parametrize("change", [
     {}, {"off": [[0, 0]]}, {"xs": [2, 7], "ys": [2.5]}, {"floors": 1}, {"off": [[1, 0], [1, 1]]},
-    {"off": [[0, 0, 1], [1, 0, 2], [2, 1]]}, {"floors": 5, "off": [[0, 0, 2], [1, 1, 4]], "sizes": {"A1-B1": [300, 600], "B2": [500]}}])
+    {"off": [[0, 0, 1], [1, 0, 2], [2, 1]]}, {"floors": 5, "off": [[0, 0, 2], [1, 1, 4]], "sizes": {"A1-B1": [300, 600], "B2": [500]}}, {"heights": [[1, 4.2], [3, 2.8]]}])
 def test_every_load_reaches_the_ground(change):
     """Weights added up room by room, walls edge by edge, equal the sum on the footings."""
     b, r = make(**change)
@@ -25,17 +25,18 @@ def test_every_load_reaches_the_ground(change):
         area = b["xs"][i] * b["ys"][j]
         live += area * ((k - 1) * 2.0 + 1.5)
         dead += area * (k * 25 * t + (k - 1) * 1.5 + 2.0)
-    outer, inner = B.WALLS["brick"][1:]
+    outer, inner = B.wall_weights(b)
+    tall_of = lambda s: dict(map(tuple, b.get("heights") or [])).get(s, b["storeyHeight"])  # noqa: E731
     for m in r["beams"]:
         (i, j), (i2, _) = m["from"], m["to"]
         sides = [(i, j - 1), (i, j)] if i2 > i else [(i - 1, j), (i, j)]
         ks = sorted(tall.get(s, 0) for s in sides)
-        clear = b["storeyHeight"] - m["D"] / 1000
-        dead += m["span"] * clear * (ks[0] * inner + (ks[1] - ks[0]) * outer)  # both sides: inner wall; one side: outer
+        for s in range(1, ks[1] + 1):  # both sides: inner wall; one side: outer
+            dead += m["span"] * (tall_of(s) - m["D"] / 1000) * (inner if s <= ks[0] else outer)
         if ks[0] < ks[1]:
             dead += m["span"] * inner * B.PARAPET  # round the upper roof
         dead += m["span"] * (ks[1] * 25 * m["b"] / 1000 * (m["D"] / 1000 - t) + B.TIE_BEAM)
-    dead += sum(c["own"] * len(c["storeys"]) + 25 * (c["size"] / 1000) ** 2 * 1.5 for c in r["columns"])  # and 1.5 m below ground
+    dead += sum(25 * (c["size"] / 1000) ** 2 * c["run"] + 25 * (c["size"] / 1000) ** 2 * 1.5 for c in r["columns"])  # and 1.5 m below ground
     assert r["total"]["live"] == pytest.approx(live)
     assert r["total"]["dead"] == pytest.approx(dead)
 
@@ -62,7 +63,6 @@ def test_sizes_grow_with_the_load_and_can_be_set_by_hand():
     assert (beam["b"], beam["D"], beam["mine"], beam["small"]) == (230, 300, True, True)
     column = next(c for c in r["columns"] if c["id"] == "B2")
     assert column["size"] == 600 and not column["small"] and column["send"]["b"] == 600
-    assert any("Too small" in w and "B2-C2" in w for w in r["warnings"])
 
 
 def test_empty_top_storeys_do_not_count():
@@ -161,7 +161,7 @@ def test_uneven_split_loads_the_nearer_column_more():
 def test_wall_with_no_beam_below_is_spread_on_the_slab():
     """A wall on storey 2 alone stands on the slab below it, at least a third of its weight per metre."""
     plain, r = make(floors=2)[1], make(floors=2, partitions=[[0, 0, 2, 3.0]])[1]
-    wall = 3.0 * (3 - r["slab"] / 1000)
+    wall = 2.9 * (3 - r["slab"] / 1000)  # 0.115 x 20 + 0.6 of plaster
     assert r["slabs"][0]["floor"]["dead"] - plain["slabs"][0]["floor"]["dead"] == pytest.approx(max(wall * 3 / 12, wall / 3))
     assert make(floors=2, partitions=[[0, 0, 1, 3.0]])[1]["total"] == plain["total"]  # on the ground it rests on the soil
 
@@ -199,10 +199,130 @@ def test_deeper_footings_are_wider():
 def test_ideas_work_when_applied():
     b, r = make(xs=[7, 3], ys=[7], floors=2, sizes={"A1-B1": [230, 300]}, balconies=[["x", 0, 0, 2, 2.0]], footDepth=0.6)
     found = B.ideas(b)
-    assert len(found) == 4
+    assert len(found) == 3
     for idea in found:
         assert B.validate({**b, **idea["set"]}) == [] and idea["why"]
     beam_idea = next(i for i in found if "extra beam" in i["title"])
     after = B.loads({**b, **beam_idea["set"]})
     assert after["slab"] < r["slab"] and after["total"]["concrete"] < r["total"]["concrete"]
     assert B.ideas(make(floors=2)[0]) == [] or all("why" in i for i in B.ideas(make(floors=2)[0]))
+
+
+def frame_weight(r, b):
+    """What the sizes themselves weigh, so that buildings with other beams can be compared."""
+    beams = sum(x["own"] * m["span"] for m in r["beams"] for x in m["levels"])
+    return beams + sum(25 * (c["size"] / 1000) ** 2 * (c["run"] + b["footDepth"]) for c in r["columns"])
+
+
+@pytest.mark.parametrize("change", [
+    {"goneColumns": [[1, 1, 1]]}, {"goneColumns": [[1, 1, 2]]}, {"goneColumns": [[1, 0, 1]]}, {"goneColumns": [[1, 1, 1]], "splits": [[0, 0, 1, "y", 0.3], [1, 1, 2, "x", 0.6]]},
+    {"goneBeams": [["y", 2, 1, 1], ["y", 2, 1, 2]], "zone": "II"}, {"goneBeams": [["x", 1, 2, 1]], "zone": "II"}])
+def test_nothing_gets_lost_when_a_part_is_taken_out(change):
+    """Slabs, live load and tie beams stay the same, whatever carries them. No walls, as their height follows the beam depth."""
+    grid = dict(xs=[4, 3.5, 4], ys=[3, 3.5, 3], walls="none", floors=3, footDepth=1.5)
+    b, r = make(**{**grid, "zone": "III", **change})
+    c, plain = make(**{**grid, "zone": "III", **change, "goneColumns": [], "goneBeams": []})
+    assert r["back"] == [] and r["total"]["live"] == pytest.approx(plain["total"]["live"])
+    slabs = lambda q: 25 * q["slab"] / 1000 * q["total"]["area"]  # noqa: E731
+    assert r["total"]["dead"] - frame_weight(r, b) - slabs(r) == pytest.approx(plain["total"]["dead"] - frame_weight(plain, c) - slabs(plain))
+
+
+def test_long_beam_by_hand():
+    """B2 out of a 4 + 4 by 3 + 3 m floor: the beams run the short way, 6 m, with the beams across resting in the middle."""
+    b, r = make(xs=[4, 4], ys=[3, 3], goneColumns=[[1, 1, 1]], walls="none", floors=1, zone="II", sbc=300)
+    assert "B2" not in {c["id"] for c in r["columns"]}
+    long = beam(r, "B1-B3")
+    assert long["long"] and long["span"] == 6 and [p["at"] for p in long["levels"][0]["points"]] == [3, 3]
+    # Each 4 x 3 m room gives a triangle 3 x 1.5 / 2 = 2.25 m2 to a short side and 3.75 m2 to a long side, at 1.5 kN/m2.
+    assert long["levels"][0]["live"] == pytest.approx(1.5 * (4 * 2.25 + 2 * 2 * 3.75 / 2))
+    ends = {c["id"]: c["footing"]["live"] for c in r["columns"]}
+    assert ends["B1"] == pytest.approx(ends["B3"]) and sum(ends.values()) == pytest.approx(8 * 6 * 1.5)
+
+
+@pytest.mark.parametrize("out,why", [([0, 0, 1], "corner"), ([9, 9, 1], "no column")])
+def test_columns_that_must_stay(out, why):
+    _, r = make(goneColumns=[out])
+    assert why in r["back"][0] and any(why in w for w in r["warnings"])
+
+
+def test_two_columns_side_by_side_cannot_both_go():
+    r = make(xs=[4, 4, 4], ys=[3, 3, 3], goneColumns=[[1, 1, 1], [2, 1, 1]])[1]
+    assert len(r["back"]) == 1 and "next to it" in r["back"][0]
+
+
+@pytest.mark.parametrize("out,why", [(["x", 0, 0, 1], "edge"), (["y", 1, 0, 1], "only beam"), (["y", 1, 1, 1], "the only beam")])
+def test_beams_that_must_stay(out, why):
+    assert why in make(goneBeams=[out])[1]["back"][0]
+
+
+def test_one_slab_over_two_rooms():
+    b, r = make(xs=[3, 2, 4], ys=[3, 4, 3], goneBeams=[["y", 1, 1, 1]], floors=1)
+    slab = next(s for s in r["slabs"] if s["id"] == "A2-B3")
+    assert (slab["lx"], slab["ly"]) == (4, 5) and slab["joined"] == [1]
+    assert "B2-B3" not in {m["id"] for m in r["beams"]}
+
+
+def test_wall_thickness_and_inner_walls():
+    assert B.wall_weights({"walls": "brick"}) == pytest.approx((5.2, 2.9))
+    assert B.wall_weights({"walls": "block", "wallOut": 150, "wallIn": 75}) == pytest.approx((9 * 0.15 + 0.6, 9 * 0.075 + 0.6))
+    _, r = make(floors=2, inner="usual")
+    clear = 3 - r["slab"] / 1000
+    floor = r["slabs"][0]["floor"]["dead"]
+    assert floor == pytest.approx(25 * r["slab"] / 1000 + 1.5 + 2.9 * clear / 3)
+    assert beam(r, "B1-B2")["levels"][0]["wall"] == 0 and beam(r, "A1-A2")["levels"][0]["wall"] > 0
+    assert make(floors=2, inner="0.05")[1]["slabs"][0]["floor"]["dead"] == pytest.approx(25 * r["slab"] / 1000 + 1.5 + 1.0)  # IS 875-2: 1 kN/m2 at least
+
+
+def test_soil_without_a_report():
+    known = B.ground({"soilKind": "sand", "soil": "auto", "sbc": 180, "sbcSource": "report", "water": 1})
+    assert (known["sbc"], known["source"], known["soil"]) == (180, "report", "medium")
+    dry, wet = (B.ground({"soilKind": "sand", "soil": "auto", "sbc": None, "water": w}) for w in (None, 1.0))
+    assert (dry["sbc"], dry["source"]) == (245, "assumed") and wet["sbc"] == round(245 / 2)
+    b, r = make(sbc=None, soilKind="clay", soil="auto")
+    assert r["ground"]["sbc"] == 150 and "assumed" in r["assumptions"][-1]
+
+
+def test_taller_ground_floor_reaches_the_column_page():
+    _, r = make(heights=[[1, 4.5]])
+    c = r["columns"][0]
+    assert c["send"]["height"] == pytest.approx(4.5 - max(m["D"] for m in r["beams"] if "A1" in m["id"].split("-")) / 1000, abs=0.01)
+    assert c["send"]["eqStoreyHeight"] == 4.5
+
+
+def _worst_moments(spans, dead, live):
+    """Exact: the three-moment equation with live load on every set of spans, for a line held on simple supports."""
+    n, out = len(spans), [[0.0, 0.0] for _ in spans]
+    for on in range(2 ** n):
+        w = [dead + (live if on >> k & 1 else 0) for k in range(n)]
+        a = [[0.0] * (n + 1) for _ in range(n + 1)]
+        rhs = [0.0] * (n + 1)
+        a[0][0] = a[n][n] = 1.0
+        for k in range(1, n):
+            p, q = spans[k - 1], spans[k]
+            a[k][k - 1], a[k][k], a[k][k + 1] = p, 2 * (p + q), q
+            rhs[k] = -(w[k - 1] * p ** 3 + w[k] * q ** 3) / 4
+        for k in range(1, n + 1):  # tridiagonal
+            f = a[k][k - 1] / a[k - 1][k - 1]
+            a[k] = [x - f * y for x, y in zip(a[k], a[k - 1])]
+            rhs[k] -= f * rhs[k - 1]
+        m = [0.0] * (n + 1)
+        for k in reversed(range(n + 1)):
+            m[k] = (rhs[k] - (a[k][k + 1] * m[k + 1] if k < n else 0.0)) / a[k][k]
+        for k, L in enumerate(spans):
+            sag = max(m[k] + (m[k + 1] - m[k]) * t / 50 + w[k] * L * L * t / 50 * (1 - t / 50) / 2 for t in range(51))
+            out[k] = [max(out[k][0], sag), max(out[k][1], -m[k], -m[k + 1])]
+    return out
+
+
+@pytest.mark.parametrize("spans", [[4], [4, 4], [3, 4.5], [6, 3], [3, 5, 3], [5, 2.5, 5], [2, 4, 3, 6], [3, 6, 6]])  # where the tables hold, the code gives them
+def test_raised_load_covers_uneven_lines(spans):
+    """The moments of Tables 12 and 13 under the raised load are not below the exact ones."""
+    import beam_loads
+    for dead, live in ((20, 5), (15, 15)):
+        for k, (sag, hog) in enumerate(_worst_moments(spans, dead, live)):
+            up = B._raise_load(spans, k)
+            pos = "interior" if up == 1 and 0 < k < len(spans) - 1 else "end"
+            f = beam_loads.design_forces({"b": 230, "D": 400, "span": spans[k], "supportType": "continuous", "fy": 500,
+                                          "loads": {"dead": up * dead, "live": up * live, "selfWeight": False, "spanPosition": pos}})
+            assert f["muSagging"] / 1.5 >= 0.97 * sag, (spans, k, "sag")
+            assert f["muHogging"] / 1.5 >= 0.97 * hog, (spans, k, "hog")

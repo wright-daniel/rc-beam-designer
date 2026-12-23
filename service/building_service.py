@@ -10,15 +10,30 @@ from __future__ import annotations
 from typing import Any
 
 import building
+import building_design
 import sketch
 from service.beam_service import InputError, _first_per_field, clean
 
 
 def building_response(request: dict[str, Any]) -> dict[str, Any]:
+    return clean(building.loads(_checked(request)))
+
+
+def _checked(request: dict[str, Any]) -> dict[str, Any]:
     errors = building.validate(request)
     if errors:
         raise InputError(_first_per_field(errors))
-    return clean(building.loads(request))
+    return request
+
+
+def design_response(request: dict[str, Any]) -> dict[str, Any]:
+    """Every part designed. With "seconds", {"done": false} means: ask again to carry on."""
+    seconds = request.pop("seconds", None)
+    return clean(building_design.design(_checked(request), seconds))
+
+
+def advice_response(request: dict[str, Any]) -> dict[str, Any]:
+    return clean(building_design.advice(request["kind"], request["form"]))
 
 
 def describe_response(request: dict[str, Any]) -> dict[str, Any]:
@@ -26,10 +41,7 @@ def describe_response(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def ideas_response(request: dict[str, Any]) -> list[dict[str, Any]]:
-    errors = building.validate(request)
-    if errors:
-        raise InputError(_first_per_field(errors))
-    return building.ideas(request)
+    return building.ideas(_checked(request))
 
 
 def sketch_response(request: dict[str, Any]) -> dict[str, Any]:

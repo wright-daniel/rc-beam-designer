@@ -303,6 +303,7 @@ export interface DesignResponse {
   steps: CalcSection[]
   bbs: Bbs | null
   suggestions?: Suggestions | null
+  economy?: EconomyData | null
   passOn?: PassOn | null
   svg: string | null
 }
@@ -332,7 +333,10 @@ export interface BeamResponse extends DesignResponse {
 export interface BuildingInput {
   xs: number[]; ys: number[]; off: number[][]; footDepth: number
   open: number[][]; splits: (number | string)[][]; partitions: number[][]; balconies: (number | string)[][]
-  sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number
+  sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
+  sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
+  heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
+  wallOut: number | null; wallIn: number | null; inner: string; fck: number; fy: number
 }
 
 interface Load { dead: number; live: number }
@@ -343,7 +347,7 @@ interface BeamFacts {
   levels: (Load & { level: number; wall: number; roof: boolean; points: (Load & { at: number })[] })[]; send: Changes
 }
 /** Between two columns, or inside a room and held by other beams. */
-export type FrameBeam = BeamFacts & { from: Spot; to: Spot }
+export type FrameBeam = BeamFacts & { from: Spot; to: Spot; long: boolean }
 export type RoomBeam = BeamFacts & { bay: Spot; cuts: { level: number; dir: 'x' | 'y'; share: number }[] }
 export type BuildingBeam = FrameBeam | RoomBeam
 
@@ -352,11 +356,35 @@ export interface Idea { title: string; why: string; set: Partial<BuildingInput> 
 
 export interface Sketched { changes: Partial<BuildingInput>; origin: [number, number]; why: string[] }
 
+/** One part of the building after its full design. A footing has the id of its column and "/f". */
+export interface Part {
+  id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing'; storey?: number
+  /** Sized by the user. */
+  mine: boolean
+  state: 'ok' | 'check' | 'fail'; big: boolean; verdict: Status; reason: string; size: string; use: number | null
+  bars: { label: string; text: string }[]
+  fails: { name: string; status: Status; required: number | null; provided: number | null; unit: string }[]
+  send: Changes
+}
+
+export interface BuildingDesign { loads: BuildingLoads; parts: Part[]; todo: { name: string; done: boolean; text: string }[] }
+
+/** Cheaper sections that pass every check (suggestions.py). */
+export interface EconomyData {
+  level: 'good' | 'some' | 'much'; saving: number; cost: number; use: number | null; costNote: string
+  options: { title: string; changes: Changes; cost: number; saving: number; use: number | null; why: string; caution: string | null }[]
+}
+
+export interface Ground { kind: string | null; name: string; sbc: number; source: 'report' | 'own' | 'assumed'; soil: string; why: string }
+
 export interface BuildingLoads {
-  slab: number
-  slabs: { id: string; bay: Spot; storeys: number; cut: boolean; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes }[]
+  slab: number; slabAuto: number; slabMine: boolean
+  ground: Ground
+  /** Parts that were taken out but have to stay, with the reason. */
+  back: string[]
+  slabs: { id: string; bay: Spot; storeys: number; cut: boolean; joined: number[]; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes }[]
   beams: BuildingBeam[]
-  balconies: (Load & { id: string; from: Spot; to: Spot; storey: number; out: number; length: number; D: number; send: Changes })[]
+  balconies: (Load & { id: string; from: Spot; to: Spot; storey: number; out: number; length: number; D: number; limit: number; send: Changes })[]
   columns: { id: string; at: Spot; size: number; auto: number; mine: boolean; small: boolean; storeys: (Load & { level: number })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]
   earthquake: { weight: number; zone: string; x: { force: number; share: number }; y: { force: number; share: number } }
   total: Load & { area: number; perArea: number; concrete: number }
@@ -377,7 +405,7 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_ideas' | 'rc_sketch' | 'rc_describe'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_ideas' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
 
 async function inBrowser<T>(fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
@@ -405,6 +433,17 @@ export const designColumn = (input: ColumnInput) => design<ColumnResponse>('colu
 export const designFooting = (input: FootingInput) => design<FootingResponse>('footing', 'rc_design_footing', input)
 
 export const buildingLoads = (input: BuildingInput) => ask<BuildingLoads>('building/loads', 'rc_building', input)
+export const partAdvice = (kind: Part['kind'], form: Changes) => ask<{ suggestions: Suggestions | null; economy: EconomyData | null }>('building/advice', 'rc_part_advice', { kind, form })
+
+/** Design every part, in short turns so the page stays quick. Null once `live` says the answer is no longer wanted. */
+export async function designBuilding(input: BuildingInput, live: () => boolean): Promise<BuildingDesign | null> {
+  while (live()) {
+    const r = await ask<({ done: true } & BuildingDesign) | { done: false }>('building/design', 'rc_design_building', { ...input, seconds: 0.2 })
+    if (r.done) return live() ? r : null
+    await new Promise((go) => setTimeout(go, 0))
+  }
+  return null
+}
 export const buildingIdeas = (input: BuildingInput) => ask<Idea[]>('building/ideas', 'rc_ideas', input)
 export const sketchBuilding = (walls: number[][], floors: number) => ask<Sketched>('building/sketch', 'rc_sketch', { walls, floors })
 export const describeBuilding = (text: string) => ask<Described>('building/describe', 'rc_describe', { text })

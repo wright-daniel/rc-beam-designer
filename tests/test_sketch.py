@@ -1,4 +1,4 @@
-"""Walls drawn by hand turned into column lines, rooms and beams."""
+"""Walls drawn by hand turned into column lines and rooms, with inner walls as weight."""
 
 import pytest
 
@@ -30,17 +30,17 @@ def test_inner_walls_become_column_lines():
     assert c["xs"] == [4, 4] and c["ys"] == [3.5, 3.5] and c["splits"] == []
 
 
-def test_close_walls_get_a_beam_and_not_columns():
-    """A 1.2 m passage in a 9 m house: one side is a column line, the other a beam or a wall on the slab."""
+def test_close_walls_are_weight_and_not_columns():
+    """A 1.2 m passage in a 9 m house: one side is a column line, the other only adds its weight."""
     c, r, out = build(box(0, 0, 9, 4) + [[4, 0, 4, 4], [5.2, 0, 5.2, 4]])
     assert len(c["xs"]) == 2 and min(c["xs"]) >= 3.8
-    assert len(c["splits"]) == 2  # one room, two floors
-    assert any("extra beam" in w for w in out["why"])
+    assert c["splits"] == [] and c["inner"] == pytest.approx(8 / 36, abs=0.001)
+    assert any("8 m of inner walls" in w for w in out["why"])
 
 
-def test_short_wall_rests_on_the_slab():
+def test_short_wall_is_counted():
     c, _, _ = build(box(0, 0, 4, 4) + [[2, 0, 2, 1.5]])
-    assert c["splits"] == [] and [p[3] for p in c["partitions"]] == [1.5, 1.5]
+    assert c["splits"] == c["partitions"] == [] and c["inner"] == pytest.approx(1.5 / 16, abs=0.001)
 
 
 def test_l_shape():

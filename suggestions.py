@@ -9,6 +9,9 @@ concrete, steel and shuttering.
 One change is looked for first. Two changes together are tried only if no
 single change works. If no size works at all, the layout is changed instead:
 a shorter span or projection, a beam or column underneath, or less load.
+
+economy_*: the other way round. When a design passes, smaller sizes and other
+bars are designed in full too, and offered if they pass and cost clearly less.
 """
 
 from __future__ import annotations
@@ -337,7 +340,7 @@ def _concrete(fck: float) -> float:
     return M25_RATE + GRADE_STEP * (fck - 25)
 
 
-def suggest_beam(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+def _beam_cost(inputs: dict[str, Any]) -> Callable:
     from reports.beam_bbs import build_beam_bbs
 
     flanged = inputs.get("sectionType") in ("T", "L")
@@ -355,6 +358,10 @@ def suggest_beam(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, 
         depth = i["D"] - (i.get("Df") or 0 if flanged else 0)
         return length * (i["b"] * depth * 1e-6 * _concrete(i["fck"]) + (i["b"] + 2 * depth) / 1000 * FORM_RATE) + steel * STEEL_RATE
 
+    return cost
+
+
+def suggest_beam(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
     b, D = inputs["b"], inputs["D"]
     legs, dia = inputs.get("stirrupLegs") or 2, inputs.get("stirrupDia") or 8
     fixes = _durability_fixes(result, inputs)
@@ -378,7 +385,7 @@ def suggest_beam(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, 
                 site_note += f" ({anchor['required']:.0f} mm)"
             levers.pop("supportWidth")
     names = {"D": "depth", "b": "width", "cover": "cover", "supportWidth": "support width"}
-    return _suggest(raw, inputs, result, run, levers, fixes, cost, lambda c, i: _describe(c, i, names), site_note,
+    return _suggest(raw, inputs, result, run, levers, fixes, _beam_cost(inputs), lambda c, i: _describe(c, i, names), site_note,
                     _beam_layouts(raw, inputs, deepest),
                     hopeless="Nothing within normal limits makes this pass. Shorten the span with another beam or column, or reduce "
                              "the load. Bending grows with the square of the span, so a shorter span helps most.")
@@ -441,13 +448,14 @@ def _up(x: float, step: int = 50) -> int:
     return int(math.ceil(x / step) * step)
 
 
-def suggest_slab(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+def _slab_cost(i, r):
     from reports.slab_bbs import build_slab_bbs
 
-    def cost(i, r):
-        area = i["lx"] * (i.get("ly") or 1.0)
-        return area * (i["D"] / 1000 * _concrete(i["fck"]) + FORM_RATE) + build_slab_bbs(i, r)["totalWeight"] * STEEL_RATE
+    area = i["lx"] * (i.get("ly") or 1.0)
+    return area * (i["D"] / 1000 * _concrete(i["fck"]) + FORM_RATE) + build_slab_bbs(i, r)["totalWeight"] * STEEL_RATE
 
+
+def suggest_slab(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
     fixes = _durability_fixes(result, inputs)
     levers = {
         "D": [{"D": x} for x in _steps(inputs["D"], 10, min(max(2.5 * inputs["D"], 200), 300))],
@@ -457,7 +465,7 @@ def suggest_slab(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, 
         "supportWidth": [{"supportWidth": x} for x in (230, 300) if x > (inputs.get("supportWidth") or 230)],
     }
     names = {"D": "thickness", "cover": "cover", "supportWidth": "support width", "barDia": "main bars", "distBarDia": "other bars"}
-    return _suggest(raw, inputs, result, run, levers, fixes, cost, lambda c, i: _describe(c, i, names),
+    return _suggest(raw, inputs, result, run, levers, fixes, _slab_cost, lambda c, i: _describe(c, i, names),
                     layouts=_slab_layouts(inputs, run, fixes),
                     hopeless="Nothing within normal limits makes this pass. Shorten the span with another beam, or reduce the load. "
                              "Bending grows with the square of the span, so a shorter span helps most.")
@@ -567,15 +575,130 @@ def _cantilever_beams(i: dict[str, Any], run: Callable, fixes: dict[str, Any]) -
     return None
 
 
-def suggest_column(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+# ---- Cheaper, and still safe ----
+
+WORTH = 0.06  # a saving below this is not worth a change
+_SAVES = {
+    "D": "Less concrete and less shuttering. The bars sit closer to the squeezed concrete, so a little more steel does the work, and it still costs less.",
+    "b": "Less concrete. The bars still fit side by side with room for the concrete to flow between them.",
+    "both": "A smaller section needs less concrete, less shuttering and shorter ties. More of its strength is then used.",
+    "bars": "Bars of this size come closer to the steel that is needed, so less is left over.",
+    "auto": "The smallest base and thickness that the soil and the column load allow.",
+}
+
+
+def _economy(raw, inputs, result, run, sets: list[tuple[str, dict[str, Any]]], cost, label, use, crowded, caution: dict[str, str] = _CAUTION) -> dict[str, Any] | None:
+    """Cheaper designs that pass every check. sets: (reason, changes) to try.
+    use(result): how much of its strength it uses. crowded(inputs, result): too much steel to build easily."""
+    if result["verdict"] != "SAFE":
+        return None
+    try:
+        now = cost(inputs, result)
+    except Exception:
+        return None
+    if not now:
+        return None
+    found = []
+    for name, changes in sets:
+        try:
+            i, r = run({**raw, **changes})
+            if r["verdict"] == "SAFE" and not crowded(i, r):
+                found.append({"name": name, "changes": changes, "cost": cost(i, r), "use": use(r)})
+        except Exception:  # this section cannot be designed
+            continue
+    found = sorted((f for f in found if f["cost"] < (1 - WORTH) * now), key=lambda f: f["cost"])
+    best = found[:1]
+    if best:  # and one that changes something else, for when the first does not suit
+        best += [f for f in found[1:] if f["name"] != best[0]["name"]][:1] or [f for f in found[1:] if f["changes"].get("D") != best[0]["changes"].get("D")][:1]
+    saving = 1 - best[0]["cost"] / now if best else 0.0
+    return {
+        "level": "much" if saving > 0.2 else "some" if best else "good", "saving": saving, "cost": round(now, -1), "use": use(result), "costNote": COST_NOTE if best else "",
+        "options": [{"title": label(f["changes"], inputs), "changes": f["changes"], "cost": round(f["cost"], -1), "saving": 1 - f["cost"] / now, "use": f["use"],
+                     "why": _SAVES[f["name"]], "caution": caution.get(f["name"])} for f in best]}
+
+
+def _down(now: float, step: int, low: float, most: int) -> list[int]:
+    first = math.ceil(now / step) * step - step
+    return [x for x in range(int(first), int(low) - 1, -step)][:most]
+
+
+def economy_beam(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+    b, D = inputs["b"], inputs["D"]
+    narrow = [x for x in (230, 250, 300, 350, 400, 450, 500, 600) if x < b][-2:]
+    lower = _down(D, 50, max(200, (inputs.get("span") or 0) * 1000 / 20), 5)
+    sets = [("D", {"D": x}) for x in lower] + [("b", {"b": w}) for w in narrow] + [("both", {"b": w, "D": x}) for w in narrow for x in lower[:4]]
+
+    def crowded(i, r):
+        both = (r, r.get("supportSection") or {})
+        return any((sec.get(k) or {}).get("totalArea", 0) > 0.015 * i["b"] * r["d"] for sec in both for k in ("tensionBars", "topBars"))
+
+    def use(r):
+        out = [need / have for sec, need in ((r, (r.get("loads") or {}).get("muSagging") or inputs.get("mu") or 0.0), (r.get("supportSection") or {}, (r.get("supportSection") or {}).get("mu") or 0.0))
+               if (have := (sec.get("providedSection") or {}).get("muR"))]
+        return max(out, default=0.0)
+
+    names = {"D": "depth", "b": "width"}
+    return _economy(raw, inputs, result, run, sets, _beam_cost(inputs), lambda c, i: _describe(c, i, names), use, crowded, caution={})
+
+
+def economy_slab(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+    bars = [(x, y) for x, y in ((8, 8), (10, 8), (12, 8)) if (x, y) != (inputs["barDia"], inputs["distBarDia"])]
+    lower = _down(inputs["D"], 10, 100, 5)
+    sets = [("D", {"D": x}) for x in lower] + [("bars", {"barDia": x, "distBarDia": y}) for x, y in bars] \
+        + [("D", {"D": t, "barDia": x, "distBarDia": y}) for t in lower for x, y in bars[:2]]
+    names = {"D": "thickness", "barDia": "main bars", "distBarDia": "other bars"}
+    return _economy(raw, inputs, result, run, sets, _slab_cost, lambda c, i: _describe(c, i, names),
+                    lambda r: max((s["mu"] / s["muR"] for s in r["strips"] if s.get("muR")), default=0.0), lambda i, r: False, caution={})
+
+
+def economy_column(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+    circ, D = inputs["shape"] == "circ", inputs["D"]
+    low = 300 if inputs.get("ductile") else 230
+    if circ:
+        sets = [("both", {"D": x}) for x in _down(D, 50, low, 5)]
+    else:
+        b = inputs["b"]
+        sets = [("both", {"b": b - s, "D": D - s}) for s in range(50, 251, 50) if min(b, D) - s >= low] + [("D", {"D": x}) for x in _down(D, 50, low, 4)] \
+            + [("b", {"b": x}) for x in _down(b, 50, low, 4)]
+    names = {"D": "diameter" if circ else "depth", "b": "width"}
+    text = "Less concrete, less shuttering and shorter ties. More of the column's strength is then used."
+    out = _economy(raw, inputs, result, run, sets, _column_cost, lambda c, i: _describe(c, i, names), lambda r: r["use"],
+                   lambda i, r: r["bars"]["pt"] > 2.5, caution={k: "Keep the same size on the floors above, or smaller." for k in ("both", "D", "b")})
+    for o in (out or {}).get("options", ()):
+        o["why"] = text
+    return out
+
+
+def economy_footing(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+    given = [k for k in ("L", "B", "D") if inputs.get(k)]
+    if result["verdict"] != "SAFE":
+        return None
+    if not given:  # the design already looks for the cheapest size
+        return {"level": "good", "saving": 0.0, "cost": round(result["cost"], -1), "use": result["soil"]["high"] / inputs["sbc"], "costNote": "", "options": []}
+    try:
+        _, best = run({**raw, "L": None, "B": None, "D": None})
+    except Exception:
+        return None
+    now = {k: result[k] for k in ("L", "B", "D")}
+    names = {"D": "thickness", "L": "length", "B": "width"}
+    return _economy(raw, inputs, result, run, [("auto", {k: best[k] for k in ("L", "B", "D")})], _footing_cost, lambda c, i: _describe(c, now, names),
+                    lambda r: r["soil"]["high"] / inputs["sbc"], lambda i, r: False, caution={})
+
+
+def _column_cost(i, r):
     from reports.column_report import build_column_bbs
 
+    around = math.pi * i["D"] if i["shape"] == "circ" else 2 * (i["b"] + i["D"])
+    return i["height"] * (r["gross"] / 1e6 * _concrete(i["fck"]) + around / 1000 * FORM_RATE) + build_column_bbs(i, r)["totalWeight"] * STEEL_RATE
+
+
+def _footing_cost(i, r):
+    return r["L"] * r["B"] / 1e6 * r["D"] / 1000 * _concrete(i["fck"]) + 2 * (r["L"] + r["B"]) * r["D"] / 1e6 * FORM_RATE + r["steel"] * STEEL_RATE
+
+
+def suggest_column(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
     circ = inputs["shape"] == "circ"
     D, b = inputs["D"], None if circ else inputs["b"]
-
-    def cost(i, r):
-        around = math.pi * i["D"] if circ else 2 * (i["b"] + i["D"])
-        return i["height"] * (r["gross"] / 1e6 * _concrete(i["fck"]) + around / 1000 * FORM_RATE) + build_column_bbs(i, r)["totalWeight"] * STEEL_RATE
 
     fixes = _durability_fixes(result, inputs)
     levers = {"D": [{"D": x} for x in _steps(D, 50, max(900, 2 * D))], "fck": _grades(inputs, fixes)}
@@ -585,7 +708,7 @@ def suggest_column(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str
         both = [{"b": x, "D": x} for x in _steps(max(b, D), 50, 750)] + [{"b": b + s, "D": D + s} for s in range(50, 301, 50)]
         levers["both"] = sorted(both, key=lambda c: c["b"] * c["D"])
     names = {"D": "diameter" if circ else "depth", "b": "width", "cover": "cover"}
-    return _suggest(raw, inputs, result, run, levers, fixes, cost, lambda c, i: _describe(c, i, names), patience=2,
+    return _suggest(raw, inputs, result, run, levers, fixes, _column_cost, lambda c, i: _describe(c, i, names), patience=2,
                     caution={"D": "Check that it fits the wall and room layout.", "both": "Check that it fits the wall and room layout.", "b": "Check that it fits the wall and room layout.",
                              "fck": "Only worth it if the columns of the whole floor use this grade."},
                     hopeless="No column up to 900 mm or M40 carries this. Add more columns so each one carries less, or use a wall instead.")
@@ -594,16 +717,12 @@ def suggest_column(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str
 def suggest_footing(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
     now = {**inputs, **{k: result[k] for k in ("L", "B", "D")}}
 
-    def cost(i, r):
-        size = r["L"] * r["B"] / 1e6 * r["D"] / 1000
-        return size * _concrete(i["fck"]) + 2 * (r["L"] + r["B"]) * r["D"] / 1e6 * FORM_RATE + r["steel"] * STEEL_RATE
-
     fixes = _durability_fixes(result, inputs)
     levers: dict[str, list[dict[str, Any]]] = {"fck": _grades(inputs, fixes)}
     given = [k for k in ("L", "B", "D") if inputs.get(k)]
     if "D" in given:
         levers["D"] = [{"D": x} for x in _steps(inputs["D"], 50, min(1500, inputs["depth"] * 1000))]
-    if "L" in given or "B" in given:  # grow in proportion, on a 50 mm grid
+    if "L" in given or "B" in given or any(f["topic"] == "anchorage" for f in _failing(result)):  # grow in proportion, on a 50 mm grid
         levers["size"] = [{"L": _up(now["L"] + s), "B": _up(now["B"] + s)} for s in range(50, 4001, 50) if max(now["L"], now["B"]) + s <= 6000]
     if not given and any(k in ("shear", "punching", "transfer", "bending") for k in (f["topic"] for f in _failing(result))):
         levers["depth"] = [{"depth": round(x, 2)} for x in (1.0, 1.25, 1.5, 1.75, 2.0) if x > inputs["depth"]]
@@ -614,7 +733,7 @@ def suggest_footing(raw: dict[str, Any], inputs: dict[str, Any], result: dict[st
             return f"Go down to {c['depth']:g} m, so there is room for a thicker footing"
         return _describe(c, now, names)
 
-    return _suggest(raw, inputs, result, run, levers, fixes, cost, label, patience=3,
+    return _suggest(raw, inputs, result, run, levers, fixes, _footing_cost, label, patience=3,
                     texts={"shear": "Close to the column, the push of the soil would crack it diagonally.",
                            "anchorage": "The bars are too short past the column to grip the concrete."},
                     caution={"size": "Check that it stays inside the plot and clear of the next footing.", "D": "Check the depth of digging.",

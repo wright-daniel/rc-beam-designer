@@ -1,8 +1,8 @@
 """
 sketch.py
 
-Turns a plan drawn as walls into a structure: column lines, rooms, beams
-inside rooms and loose walls, in the form building.py takes.
+Turns a plan drawn as walls into a structure: column lines, rooms and the
+length of the inner walls, in the form building.py takes.
 
 walls: [[x1, y1, x2, y2], ...] in m, each running straight across or straight
 down. Doors and windows are drawn through.
@@ -11,8 +11,8 @@ down. Doors and windows are drawn through.
 2. Column lines: every line where the outline turns has to be one. Of the inner
    walls, those are taken that keep columns about 3 to 5 m apart, long walls
    first. A line is added where a gap would pass 6 m with no wall in it.
-3. Any other wall right across a room gets a beam above it, held by the beams
-   at its ends, one per room. What is left stands on the slab.
+3. Inner walls that are not on a column line add no beams. Their length is
+   counted, as metres per m2 of floor, and building.py spreads their weight.
 """
 
 from __future__ import annotations
@@ -155,21 +155,17 @@ def structure(walls: list[list[float]], floors: int) -> dict[str, Any]:
 
     bays = [(i, j) for i in range(len(gx) - 1) for j in range(len(gy) - 1)]
     rooms = [bay for bay in bays if is_room(*bay)]
-    splits, partitions, over, loose = [], [], 0, 0.0
-    for i, j in rooms:
-        x1, x2, y1, y2 = gx[i], gx[i + 1], gy[j], gy[j + 1]
-        found = [("y", (p - x1) / (x2 - x1), _covered(down, p, y1, y2), y2 - y1) for p in xs if x1 + 1e-6 < p < x2 - 1e-6] \
-            + [("x", (p - y1) / (y2 - y1), _covered(across, p, x1, x2), x2 - x1) for p in ys if y1 + 1e-6 < p < y2 - 1e-6]
-        found = [f for f in found if f[2] > 0.05]
-        whole = [f for f in found if f[2] > 0.85 * f[3] and 0.15 <= f[1] <= 0.85]
-        beam = min(whole, key=lambda f: abs(f[1] - 0.5), default=None)
-        rest = sum(f[2] for f in found if f is not beam)
-        if beam:
-            over += 1
-            splits += [[i, j, s, beam[0], round(beam[1], 3)] for s in range(1, floors + 1)]
-        if rest:
-            loose += rest
-            partitions += [[i, j, s, round(rest, 2)] for s in range(1, floors + 1)]
+    # Inner walls only count as weight: they do not decide where beams go.
+    stretches = [(down, x, ys) for x in xs] + [(across, y, xs) for y in ys]
+    length = 0.0
+    for walls_, at, cuts in stretches:
+        for a, z in zip(cuts, cuts[1:]):
+            k = cuts.index(a)
+            n = (xs if walls_ is down else ys).index(at)
+            both = {(n - 1, k), (n, k)} if walls_ is down else {(k, n - 1), (k, n)}
+            if both <= cells:
+                length += _covered(walls_, at, a, z)
+    area = sum((xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j]) for i, j in cells)
 
     gaps = lambda at: [round(z - a, 2) for a, z in zip(at, at[1:])]  # noqa: E731
     nodes = {(i + a, j + b) for i, j in rooms for a in (0, 1) for b in (0, 1)}
@@ -179,10 +175,9 @@ def structure(walls: list[list[float]], floors: int) -> dict[str, Any]:
            "Beams run from column to column along those lines, so they hide in or over the walls. Each column gets its own footing."]
     if free:
         why.append(f"{len(free)} column line{'s were' if len(free) > 1 else ' was'} added where the walls were more than 6 m apart, so some columns may stand inside a room.")
-    if over:
-        why.append(f"{over} room{'s have' if over > 1 else ' has'} an extra beam over an inner wall. It rests on other beams, so it needs no columns.")
-    if loose:
-        why.append(f"{loose:.1f} m of short inner walls stand on the slab, with no beam below. Their weight is counted.")
-    return {"changes": {"xs": gaps(gx), "ys": gaps(gy), "off": [[i, j] for i, j in bays if (i, j) not in rooms], "splits": splits, "partitions": partitions,
-                        "open": [], "balconies": [], "sizes": {}},
+    if length:
+        why.append(f"{length:.0f} m of inner walls are counted as weight, spread over the floor. They do not add beams or columns, so you can move them later. "
+                   "To put a beam under one, use Split.")
+    return {"changes": {"xs": gaps(gx), "ys": gaps(gy), "off": [[i, j] for i, j in bays if (i, j) not in rooms], "splits": [], "partitions": [], "inner": round(length / area, 3),
+                        "open": [], "balconies": [], "sizes": {}, "goneColumns": [], "goneBeams": []},
             "origin": [gx[0], gy[0]], "why": why}

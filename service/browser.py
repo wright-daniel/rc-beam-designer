@@ -40,6 +40,14 @@ def building_ideas(building_json: str) -> str:
     return _reply(building_service.ideas_response, building_json)
 
 
+def design_building(building_json: str) -> str:
+    return _reply(building_service.design_response, building_json)
+
+
+def part_advice(part_json: str) -> str:
+    return _reply(building_service.advice_response, part_json)
+
+
 def building_from_sketch(sketch_json: str) -> str:
     return _reply(building_service.sketch_response, sketch_json)
 
