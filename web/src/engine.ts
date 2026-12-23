@@ -107,6 +107,8 @@ def rc_design_slab(slab): return _rc_browser.design_slab(slab)
 def rc_design_column(column): return _rc_browser.design_column(column)
 def rc_design_footing(footing): return _rc_browser.design_footing(footing)
 def rc_building(building): return _rc_browser.building_loads(building)
+def rc_ideas(building): return _rc_browser.building_ideas(building)
+def rc_sketch(sketch): return _rc_browser.building_from_sketch(sketch)
 def rc_describe(text): return _rc_browser.describe_building(text)
 `)
   } catch (err) {
