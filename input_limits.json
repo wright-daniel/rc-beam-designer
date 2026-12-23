@@ -1,6 +1,7 @@
 {
   "building": {
-    "gap": [2, 10, "m"], "floors": [1, 10, "floors"], "storeyHeight": [2.4, 6, "m"], "sbc": [50, 1000, "kN/m²"]
+    "gap": [2, 10, "m"], "floors": [1, 10, "floors"], "storeyHeight": [2.4, 6, "m"], "sbc": [50, 1000, "kN/m²"],
+    "beamB": [200, 600, "mm"], "beamD": [200, 1500, "mm"], "columnSide": [230, 1500, "mm"]
   },
   "beam": {
     "b": [150, 1000, "mm"], "D": [200, 2000, "mm"], "cover": [15, 75, "mm"], "Df": [75, 500, "mm"], "bf": [200, 5000, "mm"],

@@ -186,7 +186,7 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 .describe { margin-bottom: 16px; }
 .describe label { font-weight: 600; }
 .describe-row { display: flex; gap: 10px; margin-top: 8px; }
-.describe-row input, .gaps input { min-width: 0; padding: 9px 10px; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
+.describe-row input { min-width: 0; padding: 9px 10px; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
 .describe-row input { flex: 1; }
 .describe-row button { width: auto; padding: 9px 18px; }
 main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
@@ -195,28 +195,31 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
   main.building > .output { display: contents; }
   main.building .plan-card { order: 1; }
   main.building .part { order: 2; }
+  main.building .part.empty { display: none; }
   main.building .view-card { order: 3; }
   main.building .form { order: 4; }
   main.building .whole { order: 5; }
 }
 .view-switch.small { margin: 0; }
 .view-switch.small button { padding: 6px 12px; font-size: 0.82rem; }
-.gaps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.gaps input { width: 68px; padding: 7px 8px; }
-.gaps button { width: 38px; padding: 6px 0; }
 .scene { height: 380px; border-radius: 8px; background: var(--muted-bg); overflow: hidden; }
 .scene canvas { display: block; }
 .scene.waiting { display: grid; place-items: center; color: var(--muted); }
-.plan { display: block; width: 100%; max-height: 480px; margin-top: 10px; user-select: none; -webkit-user-select: none; }
+.plan-box { position: relative; margin: 10px auto 0; }
+.plan { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-select: none; }
 .plan text { font-size: 12px; fill: var(--text); pointer-events: none; }
 .plan .soft-text { fill: var(--muted); }
+.plan .sign { font-size: 24px; fill: var(--accent); }
 .plan [role] { outline: none; cursor: pointer; }
 .plan .grid-line { stroke: var(--line); stroke-dasharray: 4 4; }
 .plan .room { fill: var(--muted-bg); stroke: var(--line); }
 .plan .room.gone { fill: transparent; stroke-dasharray: 4 4; }
 .plan .room.picked { fill: color-mix(in srgb, var(--accent) 30%, transparent); }
-.plan .beam { stroke: var(--muted); stroke-width: 5; }
-.plan .beam.picked { stroke: var(--accent); stroke-width: 7; }
+.plan .beam { stroke: var(--muted); }
+.plan .beam.small { stroke: var(--bad); }
+.plan .beam.picked { stroke: var(--accent); }
+.plan .still { pointer-events: none; }
+.plan .room.add { stroke: var(--accent); }
 .plan line.hit { stroke: transparent; stroke-width: 18; }
 .plan circle.hit { fill: transparent; stroke: none; }
 .plan .column { fill: var(--text); }
@@ -227,3 +230,23 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .plan [role]:focus-visible .room, .plan [role]:focus-visible .beam, .plan [role]:focus-visible .column, .plan [role]:focus-visible circle:not(.hit) { stroke: var(--accent); stroke-width: 3; }
 .part .export-buttons { margin-top: 12px; }
 .warn-notes { color: var(--warn); }
+.plan .column.small { fill: var(--bad); }
+.plan .bubble.cut { cursor: pointer; }
+.plan .bubble.cut circle:not(.hit) { stroke: var(--bad); stroke-width: 2; }
+.gap { position: absolute; transform: translate(-50%, -50%); width: 52px; max-width: 13%; min-width: 38px; padding: 5px 2px; font-size: 16px; text-align: center; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 6px; appearance: textfield; -moz-appearance: textfield; }
+.gap::-webkit-inner-spin-button, .gap::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.gap[aria-invalid="true"] { border-color: var(--bad); }
+.floors { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.floors button { width: auto; padding: 7px 12px; font-size: 0.85rem; color: inherit; background: var(--field); border: 1px solid var(--line); }
+.floors button[aria-pressed="true"] { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.floors .step { min-width: 38px; color: var(--accent); font-weight: 700; }
+.undo { width: auto; padding: 6px 14px; font-size: 0.85rem; }
+.plan-extras { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.plan-extras > button { width: auto; padding: 9px 14px; }
+.checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.size-boxes { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.size-boxes label { font-size: 0.85rem; color: var(--muted); }
+.size-boxes select { display: block; margin-top: 4px; padding: 8px; font: inherit; font-size: 16px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
+.size-boxes button { width: auto; padding: 8px 14px; }
+.too-small { color: var(--bad); font-weight: 600; }
+.part tr.now td { background: color-mix(in srgb, var(--accent) 12%, transparent); }

@@ -13,22 +13,60 @@ def make(**k):
     return b, B.loads(b)
 
 
-@pytest.mark.parametrize("change", [{}, {"off": [[0, 0]]}, {"xs": [2, 7], "ys": [2.5]}, {"floors": 1}, {"off": [[1, 0], [1, 1]]}])
+@pytest.mark.parametrize("change", [
+    {}, {"off": [[0, 0]]}, {"xs": [2, 7], "ys": [2.5]}, {"floors": 1}, {"off": [[1, 0], [1, 1]]},
+    {"off": [[0, 0, 1], [1, 0, 2], [2, 1]]}, {"floors": 5, "off": [[0, 0, 2], [1, 1, 4]], "sizes": {"A1-B1": [300, 600], "B2": [500]}}])
 def test_every_load_reaches_the_ground(change):
-    """Weights added up from the drawing equal the sum on the footings."""
+    """Weights added up room by room, walls edge by edge, equal the sum on the footings."""
     b, r = make(**change)
-    n, s = b["floors"], r["sizes"]
-    area = sum(b["xs"][i] * b["ys"][j] for i, j in B._bays(b))
-    live = area * ((n - 1) * 2.0 + 1.5)
-    dead = area * (n * 25 * s["slab"] / 1000 + (n - 1) * 1.5 + 2.0)
+    tall, t = B._heights(b), r["slab"] / 1000
+    live = dead = 0.0
+    for (i, j), k in tall.items():
+        area = b["xs"][i] * b["ys"][j]
+        live += area * ((k - 1) * 2.0 + 1.5)
+        dead += area * (k * 25 * t + (k - 1) * 1.5 + 2.0)
     outer, inner = B.WALLS["brick"][1:]
-    clear = b["storeyHeight"] - s["beamD"] / 1000
     for m in r["beams"]:
-        per = outer if m["outer"] else inner
-        dead += m["span"] * (n * per * clear + (inner * B.PARAPET if m["outer"] else 0) + n * 25 * s["beamB"] / 1000 * (s["beamD"] - s["slab"]) / 1000 + B.TIE_BEAM)
-    dead += sum(n * 25 * (c["size"] / 1000) ** 2 * clear for c in r["columns"])
+        (i, j), (i2, _) = m["from"], m["to"]
+        sides = [(i, j - 1), (i, j)] if i2 > i else [(i - 1, j), (i, j)]
+        ks = sorted(tall.get(s, 0) for s in sides)
+        clear = b["storeyHeight"] - m["D"] / 1000
+        dead += m["span"] * clear * (ks[0] * inner + (ks[1] - ks[0]) * outer)  # both sides: inner wall; one side: outer
+        if ks[0] < ks[1]:
+            dead += m["span"] * inner * B.PARAPET  # round the upper roof
+        dead += m["span"] * (ks[1] * 25 * m["b"] / 1000 * (m["D"] / 1000 - t) + B.TIE_BEAM)
+    dead += sum(c["own"] * len(c["storeys"]) for c in r["columns"])
     assert r["total"]["live"] == pytest.approx(live)
     assert r["total"]["dead"] == pytest.approx(dead)
+
+
+def test_smaller_upper_floor():
+    """Bay A1-B2 stops at the ground floor: its slab is a roof, and A1 has one storey."""
+    _, r = make(off=[[0, 0, 1]])
+    cols = {c["id"]: c for c in r["columns"]}
+    assert len(cols["A1"]["storeys"]) == 1 and len(cols["B1"]["storeys"]) == 3
+    slab = next(s for s in r["slabs"] if s["id"] == "A1-B2")
+    assert slab["floor"] is None and slab["storeys"] == 1
+    step = next(m for m in r["beams"] if m["id"] == "B1-B2")
+    low = step["levels"][0]
+    assert low["wall"] == pytest.approx(5.2 * (3 - step["D"] / 1000))  # outer wall at the step, not an inner one
+    assert any("step" in w for w in r["warnings"])
+
+
+def test_sizes_grow_with_the_load_and_can_be_set_by_hand():
+    light = {m["id"]: m for m in make(walls="none", floors=1, zone="II")[1]["beams"]}
+    heavy = {m["id"]: m for m in make(use="office", floors=5)[1]["beams"]}
+    assert heavy["B2-C2"]["b"] * heavy["B2-C2"]["D"] > light["B2-C2"]["b"] * light["B2-C2"]["D"]
+    _, r = make(sizes={"B2-C2": [230, 300], "B2": [600]}, use="office", floors=5)
+    beam = next(m for m in r["beams"] if m["id"] == "B2-C2")
+    assert (beam["b"], beam["D"], beam["mine"], beam["small"]) == (230, 300, True, True)
+    column = next(c for c in r["columns"] if c["id"] == "B2")
+    assert column["size"] == 600 and not column["small"] and column["send"]["b"] == 600
+    assert any("Too small" in w and "B2-C2" in w for w in r["warnings"])
+
+
+def test_empty_top_storeys_do_not_count():
+    assert make(floors=3, off=[[i, j, 2] for i in range(3) for j in range(2)])[1]["total"] == make(floors=2)[1]["total"]
 
 
 def test_inner_column_by_hand():
@@ -58,14 +96,8 @@ def test_removed_corner_room_has_no_corner_column():
     assert any("twists" in w for w in r["warnings"])
 
 
-def test_tall_buildings_in_earthquake_zones_are_flagged():
-    assert any("too small" in w for w in make(floors=8)[1]["warnings"])
-    assert not any("too small" in w for w in make(floors=3)[1]["warnings"])
-    assert not any("too small" in w for w in make(floors=8, zone="II")[1]["warnings"])
-
-
 @pytest.mark.parametrize("bad,field", [({"xs": []}, "xs"), ({"xs": [1]}, "gap"), ({"floors": 2.5}, "floors"), ({"floors": 11}, "floors"),
-                                       ({"use": "castle"}, "use"), ({"sbc": -5}, "sbc"), ({"off": [[i, j] for i in range(3) for j in range(2)]}, "off")])
+                                       ({"use": "castle"}, "use"), ({"sbc": -5}, "sbc"), ({"sizes": {"A1-B1": [230, -5]}}, "sizes"), ({"sizes": {"A1": [50]}}, "sizes"), ({"off": [[i, j] for i in range(3) for j in range(2)]}, "off")])
 def test_bad_input_is_refused(bad, field):
     assert field in [e["field"] for e in B.validate({**BASE, **bad})]
 
@@ -87,3 +119,10 @@ def test_description_sizes():
     feet = B.describe("30 x 40 house")["changes"]
     assert sum(feet["xs"]) == pytest.approx(9.144, abs=0.03) and sum(feet["ys"]) == pytest.approx(12.192, abs=0.03)
     assert B.describe("hello")["changes"] == {}
+
+
+@pytest.mark.parametrize("shape", "LTU")
+def test_described_shapes(shape):
+    got = B.describe(f"2 floor {shape} shaped house 12 x 12 m")["changes"]
+    b, r = make(**got)
+    assert 0 < len(r["slabs"]) < len(b["xs"]) * len(b["ys"])
