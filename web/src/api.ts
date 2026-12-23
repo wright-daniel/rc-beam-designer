@@ -336,7 +336,7 @@ export interface BuildingInput {
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
   heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
-  wallOut: number | null; wallIn: number | null; inner: string; fck: number; fy: number
+  wallOut: number | null; wallIn: number | null; inner: string; fck: number; fy: number; foot: string
 }
 
 interface Load { dead: number; live: number }
@@ -368,6 +368,17 @@ export interface Part {
   bars: { label: string; text: string }[]
   fails: { name: string; status: Status; required: number | null; provided: number | null; unit: string }[]
   send: Changes
+  /** Footings: the columns on it, and its edges on the plan in m (left, top, right, bottom). */
+  columns?: string[]; rect?: [number, number, number, number]
+}
+
+/** A change that was tried on the whole building. left: parts that would still need attention. */
+export interface FixOption { title: string; why: string; set: Partial<BuildingInput>; left: number; change: string }
+export interface Fixes {
+  before: number
+  issues: { title: string; why: string; part: { kind: Part['kind']; id: string }; options: FixOption[] }[]
+  /** The changes that together leave the fewest problems. */
+  plan: { set: Partial<BuildingInput>; steps: string[]; left: number; change: string; still: string[] } | null
 }
 
 export interface BuildingDesign { loads: BuildingLoads; parts: Part[]; todo: { name: string; done: boolean; text: string }[] }
@@ -396,6 +407,9 @@ export interface BuildingLoads {
   tall: number[]; footDepth: number
   /** Only with the full design. */
   frame?: FrameAnalysis
+  cost?: number; footConcrete?: number
+  /** Footings that touch: gap in mm, negative for an overlap. */
+  clashes?: { a: string; b: string; gap: number }[]
 }
 
 /** One way the ground can shake (frame.py). */
@@ -421,7 +435,7 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_ideas' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
 
 async function inBrowser<T>(fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
@@ -452,9 +466,15 @@ export const buildingLoads = (input: BuildingInput) => ask<BuildingLoads>('build
 export const partAdvice = (kind: Part['kind'], form: Changes) => ask<{ suggestions: Suggestions | null; economy: EconomyData | null }>('building/advice', 'rc_part_advice', { kind, form })
 
 /** Design every part, in short turns so the page stays quick. Null once `live` says the answer is no longer wanted. */
-export async function designBuilding(input: BuildingInput, live: () => boolean): Promise<BuildingDesign | null> {
+export const designBuilding = (input: BuildingInput, live: () => boolean) => inSlices<BuildingDesign>('building/design', 'rc_design_building', input, live)
+export const findFixes = (input: BuildingInput, live: () => boolean) => inSlices<Fixes>('building/fixes', 'rc_fixes', input, live)
+/** The same rooms with their columns set out again; null where that cannot be done. */
+export const rearrangeBuilding = async (input: BuildingInput, spacing: Spacing) => (await ask<{ set: Partial<BuildingInput> | null }>('building/rearrange', 'rc_rearrange', { ...input, spacing })).set
+
+/** Work that is done a little at a time, so that the page stays alive. Null once it is no longer wanted. */
+async function inSlices<T>(path: string, fn: EngineCall, input: BuildingInput, live: () => boolean): Promise<T | null> {
   while (live()) {
-    const r = await ask<({ done: true } & BuildingDesign) | { done: false }>('building/design', 'rc_design_building', { ...input, seconds: 0.2 })
+    const r = await ask<({ done: true } & T) | { done: false }>(path, fn, { ...input, seconds: 0.2 })
     if (r.done) return live() ? r : null
     await new Promise((go) => setTimeout(go, 0))
   }

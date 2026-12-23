@@ -1,4 +1,4 @@
-import type { Part } from './api'
+import type { BuildingLoads, Part } from './api'
 
 /** How a part is shown on the plan, in 3D and in lists. */
 export type Look = 'ok' | 'mine' | 'check' | 'fail' | 'wait'
@@ -13,12 +13,19 @@ export const partKey = (kind: Part['kind'], id: string, storey?: number) => `${k
 
 /** Every part by its key. Empty while a change is being checked. */
 export type Parts = Map<string, Part>
-export const partsOf = (list: Part[]): Parts => new Map(list.map((p) => [partKey(p.kind, p.id, p.storey), p]))
+export const partsOf = (list: Part[]): Parts => new Map(list.flatMap((p) => (p.columns ?? [null]).map((c) => [c ? partKey(p.kind, `${c}/f`) : partKey(p.kind, p.id, p.storey), p] as const)))
 
-/** Side of a footing in m, as a square of the same area: from its design, or `rough` until that is there. */
-export function footingSide(p: Part | undefined, rough: number): number {
-  const [l, b] = (p?.size ?? '').split(' × ').map(parseFloat)
-  return l && b ? Math.sqrt(l * b) / 1000 : rough / 1000
+/** Every footing once, as edges on the plan in m: from its design, or a rough square until that is there. */
+export function footingsOf(columns: BuildingLoads['columns'], parts: Parts | null, at: (c: BuildingLoads['columns'][number]) => [number, number]) {
+  const seen = new Set<Part>()
+  return columns.flatMap((c) => {
+    const part = parts?.get(partKey('footing', `${c.id}/f`))
+    if (part && seen.has(part)) return []
+    if (part) seen.add(part)
+    const [x, y] = at(c), half = c.footing.side / 2000
+    const [x1, y1, x2, y2] = part?.rect ?? [x - half, y - half, x + half, y + half]
+    return [{ id: c.id, part, x: x1, y: y1, w: x2 - x1, h: y2 - y1 }]
+  })
 }
 
 export const lookOf = (p: Part | undefined): Look => (!p ? 'wait' : p.state !== 'ok' ? p.state : p.mine ? 'mine' : 'ok')

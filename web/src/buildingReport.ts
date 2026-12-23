@@ -47,6 +47,14 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
   const colour = (key: string): Rgb => (states.get(key) === 'ok' ? [60, 72, 88] : STATE[states.get(key) ?? 'check'][1])
   const label = (text: string, x: number, y: number, more = {}) => doc.text(text, x, y, { align: 'center', baseline: 'middle', ...more })
   doc.setFont('helvetica', 'normal')
+  if (storey === 1) {
+    doc.setLineWidth(0.2).setLineDashPattern([1, 1], 0)
+    for (const p of design.parts) {
+      if (!p.rect) continue
+      doc.setDrawColor(...(p.state === 'ok' ? [150, 160, 172] as Rgb : STATE[p.state][1])).rect(X(p.rect[0]), Y(p.rect[1]), (p.rect[2] - p.rect[0]) * scale, (p.rect[3] - p.rect[1]) * scale)
+    }
+    doc.setLineDashPattern([], 0)
+  }
   for (const b of beams.filter((b) => b.levels.some((l) => l.level === storey))) {
     doc.setDrawColor(...colour(`beam ${b.id}`)).setLineWidth(long(b) ? 0.7 : 0.4)
     let ends: [number, number, number, number]
@@ -219,7 +227,7 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`, `${num(n(p, 'eqMx'), 0)}, ${num(n(p, 'eqMy'), 0)}`, barsOf(p, 'Bars'), barsOf(p, 'Ties'), used(p), STATE[p.state][0]]), [3, 7], columns)
 
   const footings = kind('footing')
-  heading('8. Footings', `Bottom ${num(loads.footDepth)} m below the ground.`)
+  heading('8. Footings', `Bottom ${num(loads.footDepth)} m below the ground. A footing under two names, such as A1-C1, is shared by all columns between them on that line.`)
   table(['Under', 'Size', 'Dead / live (kN)', 'Bars', 'Soil used', 'Result'], footings.map((p) => [p.id.split('/')[0], barsOf(p, 'Size'), `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`,
     p.bars.filter((x) => x.label !== 'Size').map((x) => `${x.label}: ${x.text}`).join('\n'), used(p), STATE[p.state][0]]), [2, 4], footings)
 

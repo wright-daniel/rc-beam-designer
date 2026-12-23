@@ -306,7 +306,7 @@ def structure(plans: list[list[list[float]]], spacing: str = "usual") -> dict[st
     aim, longest, _ = layout.SPACING[spacing]
     why = [f"{len(columns)} columns: at the corners of your outside walls, and where beams meet. They stand {spans[0]:g} to {spans[-1]:g} m apart, following your walls. "
            f"The aim is about {aim:g} m and never more than {longest:g} m, but your rooms decide.",
-           "Beams run along the outside walls and carry on over the rooms from there. Each column gets its own footing."]
+           "Beams run along the outside walls and carry on over the rooms from there. Each column gets its own footing, and footings that would touch are joined."]
     if free:
         why.append(f"{_some(free, 'column stands', 'columns stand')} inside a room, because the walls around {'it' if free == 1 else 'them'} are too far apart for one slab. "
                    "Draw a wall there, or remove the column on the floor plan and see what it does.")

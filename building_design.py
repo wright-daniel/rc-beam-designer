@@ -17,6 +17,7 @@ and beams, then columns, then footings.
 - Where a frame resists earthquakes, each column is checked against the
   strength of the beams that meet it (IS 13920 Cl. 7.2.1), and its footing gets
   the forces the column hands on.
+- Footings that would touch are joined under one shared footing (foundations.py).
 - Designs are kept by their inputs, so after a change only the parts it reaches
   are designed again. With a time limit the answer can be partial ("done" is
   false); asking again carries on from there.
@@ -30,10 +31,13 @@ from collections import OrderedDict
 from typing import Any
 
 import building
+import foundations
 import frame
 from load_path import from_column
 from service import beam_service, column_footing_service, slab_service
+from footing_shared import design_shared
 from service.beam_service import FRAME_FIELDS, InputError
+from suggestions import _beam_cost, _column_cost, _footing_cost, _slab_cost
 
 KEEP = 3000
 ROUNDS = 40
@@ -220,7 +224,10 @@ def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
     else:
         use = max(r["soil"]["high"] / i["sbc"], 0.0)
         bars = [("Size", f"{r['L']:g} × {r['B']:g} mm, {r['D']:g} mm thick"), ("Bars along the length", r["alongL"].get("notation")), ("Bars across", r["alongB"].get("notation"))]
-        out["base"] = (r["L"], r["B"])
+        out["base"], out["thick"] = (r["L"], r["B"]), r["D"]
+    cost = {"beam": _beam_cost(i), "slab": _slab_cost, "column": _column_cost, "footing": _footing_cost}[kind](i, r)
+    # Per metre or square metre, so that it can be added up over the building
+    out["cost"] = cost / {"beam": i.get("span") or 1.0, "slab": i["lx"] * (i.get("ly") or 1.0) if kind == "slab" else 1.0, "column": i.get("height") or 1.0, "footing": 1.0}[kind]
     return {**out, "use": use, "bars": [{"label": a, "text": t.replace("Ø", " mm")} for a, t in bars if t], "fails": fails}
 
 
@@ -299,6 +306,40 @@ def _footing_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any],
     return form, first
 
 
+def _shared_design(ids: tuple[str, ...], way: str, widest: int | None, forms: dict[str, dict[str, Any]], at: dict[str, tuple[float, float]], clock: Clock) -> dict[str, Any]:
+    """One footing under these columns, as a base for foundations.py."""
+    # The footing's length runs along the line, so for a line down the plan the two directions change places.
+    turn = {} if way == "x" else {"colB": "colD", "colD": "colB", "mxDead": "myDead", "myDead": "mxDead", "mxLive": "myLive", "myLive": "mxLive"}
+    along, across = (0, 1) if way == "x" else (1, 0)
+    first = at[ids[0]][along]
+    cols = []
+    for name in ids:
+        need = request("footing", forms[name])
+        col = {turn.get(k, k): v for k, v in need.items() if k not in ("L", "B")}
+        if way == "y" and col.get("earthquake"):
+            col["earthquake"] = {{"mx": "my", "my": "mx"}.get(k, k): v for k, v in col["earthquake"].items()}
+        cols.append({**col, "x": round(at[name][along] - first, 3), "y": round(at[name][across] - at[ids[0]][across], 3)})
+    shared = {k: cols[0][k] for k in ("fck", "fy", "cover", "sbc", "depth")}
+    asked = {**shared, "columns": cols, "widest": widest}
+    key = "shared" + json.dumps(asked, sort_keys=True)
+    if key not in _done:
+        clock.check()
+        _done[key] = _say_shared(design_shared(asked), shared["sbc"])
+    d = _done[key]
+    _done.move_to_end(key)
+    start, L, B = d["start"] + first, d["base"][0] / 1000, d["base"][1] / 1000
+    middle = at[ids[0]][across] + d["middle"]
+    rect = (start, middle - B / 2, start + L, middle + B / 2) if way == "x" else (middle - B / 2, start, middle + B / 2, start + L)
+    return {"columns": list(ids), "way": way, "rect": rect, "design": d}
+
+
+def _say_shared(r: dict[str, Any], sbc: float) -> dict[str, Any]:
+    bars = [("Size", f"{r['L']:g} × {r['B']:g} mm, {r['D']:g} mm thick"), ("Bottom bars along", r["bottom"]["notation"]), ("Top bars along", r["top"]["notation"]),
+            ("Bottom bars across, under the columns", f"{r['side']['notation']}, over {r['side']['strip']:.0f} mm at each column"), ("Bottom bars across, elsewhere", r["rest"]["notation"])]
+    return {"verdict": r["verdict"], "reason": r["verdictReason"], "use": r["soil"]["high"] / sbc, "bars": [{"label": a, "text": t} for a, t in bars], "fails": _failing(r["checks"]),
+            "base": (r["L"], r["B"]), "start": r["start"], "middle": r["middle"], "cost": r["cost"], "thick": r["D"]}
+
+
 def _beam_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
     """With more stirrup legs if two thin ones are not enough and the beam is wide enough for four."""
     first = _design("beam", form, clock)
@@ -362,12 +403,61 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
             foot = {**foot, **{k: hand[k] for k in ("colBarDia", "colBars") if k in hand}}
         foot, f = _footing_design(foot, clock)
         size = next((x["text"].split(" mm")[0] + " mm" for x in f["bars"] if x["label"] == "Size"), "")
-        f = {k: v for k, v in f.items() if k != "base"}
         parts.append({"id": f"{c['id']}/f", "kind": "footing", "mine": False, "send": foot, "size": size, **f,
                       **({} if hand else {"verdict": "DETAILING REQUIRED", "reason": f"Column {c['id']} must pass first, because its footing takes over the column's forces."})})
+    if not grow or last:
+        parts = _footings(b, r, parts, clock)
     if not grow and r["frame"]["sway"]["drift"] > frame.DRIFT_LIMIT:  # strong enough, but it moves too far sideways
         grow = {c["id"]: [c["size"] + 50] for c in r["columns"] if not c["mine"] and c["size"] < 900}
     return r, parts, grow
+
+
+def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]], clock: Clock) -> list[dict[str, Any]]:
+    """The footings side by side: shared ones where single ones would touch, and what still clashes. Fills r["bases"] and r["clashes"]."""
+    lines = [[sum(gaps[:k]) for k in range(len(gaps) + 1)] for gaps in (b["xs"], b["ys"])]
+    at = {c["id"]: (lines[0][c["at"][0]], lines[1][c["at"][1]]) for c in r["columns"]}
+    single = {p["id"].split("/")[0]: p for p in parts if p["kind"] == "footing"}
+    columns = {}
+    for name, p in single.items():
+        (x, y), size = at[name], p.get("base")
+        if size is None:  # its input could not be designed at all
+            size = (1000, 1000)
+        columns[name] = {"at": (x, y), "base": {"columns": [name], "way": None, "design": p, "rect": (x - size[0] / 2000, y - size[1] / 2000, x + size[0] / 2000, y + size[1] / 2000)}}
+    forms = {name: p["send"] for name, p in single.items()}
+    bases = foundations.arrange(columns, lambda ids, way, widest: _shared_design(ids, way, widest, forms, at, clock), b.get("foot") or "auto")
+    names = [("-".join((x["columns"][0], x["columns"][-1])) if len(x["columns"]) > 1 else x["columns"][0]) for x in bases]
+    out = [p for p in parts if p["kind"] != "footing"]
+    feet = []
+    for name, x in zip(names, bases):
+        if x["way"] is None:
+            p = dict(x["design"])
+        else:
+            d = {k: v for k, v in x["design"].items() if k not in ("start", "middle")}
+            waits = [k for k in x["columns"] if single[k]["reason"].startswith("Column ")]
+            if waits and d["verdict"] == "SAFE":
+                d = {**d, "verdict": "DETAILING REQUIRED", "reason": single[waits[0]]["reason"]}
+            p = {"id": f"{name}/f", "kind": "footing", "mine": False, "size": f"{x['design']['base'][0]:g} × {x['design']['base'][1]:g} mm",
+                 "send": {k: sum(forms[c][k] for c in x["columns"]) for k in ("pDead", "pLive")}, **d}
+        feet.append({**p, "columns": x["columns"], "rect": [round(v, 3) for v in x["rect"]]})
+    r["clashes"] = []
+    for g, i, j in foundations.clashes(bases):
+        r["clashes"].append({"a": names[j], "b": names[i], "gap": round(g * 1000)})
+        for one, other in ((i, names[j]), (j, names[i])):
+            p = feet[one]
+            p["fails"] = [*p["fails"], {"name": f"Clear gap to the footing of {other}", "status": "UNSAFE", "required": 1000 * foundations.CLEAR, "provided": round(g * 1000), "unit": "mm"}]
+            if p["verdict"] == "SAFE":
+                p["reason"] = f"It {'overlaps' if g < 0 else 'is too close to'} the footing of {other}, so the two cannot be built like this."
+            p["verdict"] = "UNSAFE"
+    return out + feet
+
+
+def _cost(r: dict[str, Any], parts: list[dict[str, Any]]) -> float:
+    """Rough cost of the frame, floors and footings, only for comparing layouts."""
+    of = {(p["kind"], p["id"]): p.get("cost") or 0.0 for p in parts}
+    out = sum(m["span"] * len(m["levels"]) * of[("beam", m["id"])] for m in r["beams"])
+    out += sum(s["lx"] * s["ly"] * len(s["areas"]) * of[("slab", s["id"])] for s in r["slabs"])
+    out += sum((c["height"] + r["footDepth"]) * of[("column", c["id"])] for c in ({**c, "height": sum(r["tall"][:len(c["storeys"])])} for c in r["columns"]))
+    return out + sum(v for (kind, _), v in of.items() if kind == "footing")
 
 
 def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
@@ -384,6 +474,8 @@ def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
         return {"done": False}
     if not any(p["kind"] == "column" for p in parts):  # still growing after the last round
         r, parts, _ = _all({**b, "least": least}, Clock(None), ROUNDS, last=True)
+    r["cost"] = round(_cost(r, parts), -3)
+    r["footConcrete"] = sum(p["base"][0] * p["base"][1] * p["thick"] for p in parts if p.get("base")) / 1e9
     area = lambda m, k: m[k][0] * m[k][1] if isinstance(m[k], (list, tuple)) else m[k] ** 2  # noqa: E731
     big = {m["id"] for m in r["beams"] if m["mine"] and m["b"] * m["D"] > 1.3 * area(m, "auto")} | {c["id"] for c in r["columns"] if c["mine"] and c["size"] ** 2 > 1.3 * c["auto"] ** 2}
     if r["slabMine"] and r["slab"] >= r["slabAuto"] + 30:
@@ -391,6 +483,9 @@ def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
     for p in parts:
         p["state"] = {"SAFE": "ok", "DETAILING REQUIRED": "check"}.get(p["verdict"], "fail")
         p["big"] = p["id"] in big and p["state"] == "ok"
+        p.pop("cost", None)
+        p.pop("base", None)
+        p.pop("thick", None)
     return {"done": True, "loads": r, "parts": parts, "todo": _todo(b, r, parts)}
 
 
@@ -405,6 +500,17 @@ def _sway_todo(sway) -> dict[str, Any]:
     return {"name": "Frame analysis of the whole building", "done": True, "text": f"All moments come from it. In an earthquake it moves at most {worst}."}
 
 
+def _foot_todo(r, parts) -> dict[str, Any]:
+    name = "Room between the footings"
+    if r["clashes"]:
+        c = r["clashes"][0]
+        return {"name": name, "done": False, "text": f"{len(r['clashes'])} pair{'s' if len(r['clashes']) > 1 else ''} of footings would touch, such as {c['a']} and {c['b']}. "
+                "Join them, use other columns, or have an engineer design a raft: one slab under the whole building."}
+    joined = sum(len(p.get("columns") or []) > 1 for p in parts)
+    return {"name": name, "done": True, "text": f"Every footing has at least {1000 * foundations.CLEAR:.0f} mm around it."
+            + (f" {joined} footing{'s are' if joined > 1 else ' is'} shared by columns whose own footings would touch." if joined else "")}
+
+
 def _todo(b, r, parts) -> list[dict[str, Any]]:
     """What a finished set of designs still does not cover."""
     source = r["ground"]["source"]
@@ -412,10 +518,13 @@ def _todo(b, r, parts) -> list[dict[str, Any]]:
     return [
         {"name": "Loads", "done": True, "text": "Worked out for the plan as it is now."},
         {"name": "Slabs, beams, columns and footings", "done": not bad, "text": "All pass their own checks." if not bad else f"{bad} of {len(parts)} need attention."},
+        _foot_todo(r, parts),
         {"name": "Soil report", "done": source == "report",
          "text": {"report": "The soil strength is from your report.", "own": f"{r['ground']['sbc']:g} kN/m² was entered without a report. Get one before building.",
                   "assumed": f"{r['ground']['sbc']:g} kN/m² is only assumed. Get a soil report before building."}[source]},
         _sway_todo(r["frame"]["sway"]),
+        {"name": "Loads not counted yet", "done": False,
+         "text": "Stairs, water tanks, lifts, wind, and the tie beams at ground level. If your building has them, an engineer must add them before it is built."},
         {"name": "Review by a structural engineer", "done": False, "text": "Needed before anything is built."},
     ]
 

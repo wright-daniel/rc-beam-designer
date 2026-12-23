@@ -3,7 +3,7 @@ import type { KeyboardEvent, PointerEvent } from 'react'
 import type { BuildingBeam, BuildingLoads } from './api'
 import { HIGH, LOW, NEW_BALCONY, SMALLEST, addRooms, beside, canHang, cutRange, floorName, isRoom, joinAt, nodeName, removeRooms, roomName, roomAt, roomSpots, roomsOn, sizeOf, splitOne, splitRoom, storeys, toggleBalcony, usualDir } from './grid'
 import type { Dir, Grid, Pick, Room } from './grid'
-import { footingSide, lookOf, partKey } from './status'
+import { footingsOf, lookOf, partKey } from './status'
 import type { Parts } from './status'
 
 const FOOT = 40 // room for the size boxes below the plan and to its right
@@ -313,14 +313,14 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
             <circle className="hit" cx={x(X[i])} cy={y(Y[j])} r={15} /><rect className="was" x={x(X[i]) - 6} y={y(Y[j]) - 6} width={12} height={12} />
           </g>
         ))}
+        {level === 1 && tool === 'loads' && footingsOf(columns, parts, (c) => [X[c.at[0]], Y[c.at[1]]]).map((f) => (
+          <rect key={`foot${f.id}`} className={`footing ${lookOf(f.part)}`} x={x(f.x)} y={y(f.y)} width={f.w * k} height={f.h * k} />
+        ))}
         {columns.map((c) => {
           const state = lookOf(parts.get(partKey('column', c.id)))
-          const base = parts.get(partKey('footing', `${c.id}/f`)), foot = lookOf(base)
-          const half = (footingSide(base, c.footing.side) / 2) * k
           const box = <rect className={`column ${state} ${is('column', c.id) ? 'picked' : ''}`} x={x(X[c.at[0]]) - 6} y={y(Y[c.at[1]]) - 6} width={12} height={12} />
           return tool === 'loads' ? (
             <g key={c.id} {...press(() => onPick({ kind: 'column', id: c.id }))} aria-label={`Column ${c.id}`}>
-              {level === 1 && <rect className={`footing ${foot}`} x={x(X[c.at[0]]) - half} y={y(Y[c.at[1]]) - half} width={2 * half} height={2 * half} />}
               <circle className="hit" cx={x(X[c.at[0]])} cy={y(Y[c.at[1]])} r={15} />{box}{flag(x(X[c.at[0]]), y(Y[c.at[1]]), state)}
             </g>
           ) : <g key={c.id} className="still">{box}</g>

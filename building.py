@@ -123,7 +123,7 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     if b.get("floors") is not None and b["floors"] != int(b["floors"]):
         err("floors", "Use a whole number")
     for k, known in (("use", USES), ("walls", WALLS), ("zone", quake.ZONE_FACTOR), ("soil", (*quake.SOIL, "auto")), ("soilKind", (*GROUND, None)),
-                     ("sbcSource", ("report", "own", None)), ("inner", ("beams", "none", *INNER, None))):
+                     ("foot", ("auto", "single", "x", "y", None)), ("sbcSource", ("report", "own", None)), ("inner", ("beams", "none", *INNER, None))):
         if b.get(k) not in known and not (k == "inner" and _number(b[k]) is not None):
             err(k, "Choose one from the list")
     for name, size in (b.get("sizes") or {}).items():
@@ -1011,11 +1011,6 @@ def _warnings(b, shape, columns, slab, beams, balconies) -> list[str]:
         out.append("A tall floor under a lower one bends more in an earthquake (a soft storey). Its columns should be thicker, and an engineer must check them.")
     if max(m["span"] for m in beams) > 6:
         out.append("A gap over 6 m between columns needs deep beams. Another column is usually cheaper.")
-    where = {tuple(c["at"]): c for c in columns}
-    gap = min((g - (where[(i, j)]["footing"]["side"] + where[e]["footing"]["side"]) / 2000
-               for (i, j) in where for g, e in (((b["xs"] + [0])[i], (i + 1, j)), ((b["ys"] + [0])[j], (i, j + 1))) if e in where), default=1.0)
-    if gap <= 0:
-        out.append("Some footings would touch each other. This soil may need one shared footing or a raft.")
     if b["zone"] != "II":
         if len(heights) < len(b["xs"]) * len(b["ys"]):
             out.append("A building that is not a full rectangle twists in an earthquake. An engineer must check that.")
