@@ -19,10 +19,35 @@ export interface BeamInput {
   supportWidth?: number
   ductile?: boolean
   exposure?: 'mild' | 'moderate' | 'severe' | 'very_severe' | 'extreme'
-  loads?: { dead: number; live: number; selfWeight: boolean; torsion?: number; points?: { dead: number; live: number; at: number }[]; spanPosition?: 'end' | 'interior' }
+  loads?: { dead: number; live: number; selfWeight: boolean; torsion?: number; points?: { dead: number; live: number; at: number }[]; spanPosition?: 'end' | 'interior'; earthquake?: EarthquakeInput }
   sectionType?: 'rectangular' | 'T' | 'L'
   Df?: number
   bf?: number
+}
+
+export interface EarthquakeInput {
+  mode: 'given' | 'estimate'
+  moment?: number
+  zone?: string
+  soil?: string
+  importance?: number
+  storeys?: number
+  storeyHeight?: number
+  bays?: number
+  frameSpacing?: number
+  floorWeight?: number
+}
+
+interface Numbers { required: number | null; provided: number | null; unit?: string }
+
+export interface Suggestions {
+  problems: ({ text: string; name: string } & Numbers)[]
+  options: {
+    title: string; changes: Record<string, number>; cost: number; caution: string | null
+    why: { topic: string; name: string; text: string | null; before: Numbers; after: Numbers | null }[]
+  }[]
+  costNote: string
+  none: string | null
 }
 
 export interface Check {
@@ -71,6 +96,11 @@ export interface BeamResult {
     deadLoad: number; liveLoad: number; selfWeight: number; gk: number; qk: number; wu: number
     muSagging: number; muHogging: number; vu: number; designShear: number
     points?: { dead: number; live: number; at: number; pu: number }[]
+    earthquake?: {
+      source: 'given' | 'estimate'; me: number; vb?: number; zone?: string
+      gravity: { muSagging: number; muHogging: number; vu: number }
+      combinations: { name: string; sagging: number; hogging: number; shear: number }[]
+    }
     capacityShear?: { vu: number; gravityShear: number; swayShear: number }
   }
   supportSection?: {
@@ -192,6 +222,7 @@ export interface DesignResponse {
   notes: { category: string; text: string }[]
   steps: CalcSection[]
   bbs: Bbs | null
+  suggestions?: Suggestions | null
   svg: string | null
 }
 

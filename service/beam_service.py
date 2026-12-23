@@ -16,9 +16,11 @@ from beam_design import design_beam
 from beam_loads import design_beam_from_loads
 from drawing.context_builder import DrawingContextError, build_beam_drawing_context
 from drawing.svg_renderer import render_beam_cross_section
+from limits import range_errors
 from reports.beam_bbs import bbs_to_xlsx, build_beam_bbs
 from reports.beam_calc_steps import build_beam_calc_steps
 from ui.notes import build_beam_notes
+from suggestions import suggest_beam
 from ui.recommendations import build_recommendations
 from validation import validate_beam_input
 
@@ -54,6 +56,40 @@ def _strip_none(d: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+_EQ_FIELDS = {"storeys": "eqStoreys", "storeyHeight": "eqStoreyHeight", "bays": "eqBays", "frameSpacing": "eqFrameSpacing",
+              "floorWeight": "eqFloorWeight"}
+
+
+def _range_errors(inputs: dict[str, Any]) -> list[dict[str, Any]]:
+    loads = inputs.get("loads") or {}
+    errors = range_errors("beam", {**inputs, **{k: loads.get(k) for k in ("dead", "live", "torsion")}})
+    for n, p in enumerate(loads.get("points") or [], start=1):
+        errors += [{"field": "points", "message": f"Point load {n}: {e['message'].lower()}"} for e in range_errors(
+            "beam", p, {"dead": "pointDead", "live": "pointLive"})]
+    eq = loads.get("earthquake")
+    if eq:
+        if not inputs.get("ductile"):
+            errors.append({"field": "ductile", "message": "Earthquake moments need IS 13920 ductile detailing."})
+        if inputs.get("supportType") != "continuous":
+            errors.append({"field": "supportType", "message": "A beam in an earthquake frame is joined to its columns. "
+                                                              "Choose Continuous."})
+        fields = {"moment": "eqMoment"} if eq["mode"] == "given" else _EQ_FIELDS
+        errors += [{"field": key, "message": "Enter a value"} for name, key in fields.items() if eq.get(name) is None]
+        errors += range_errors("beam", eq, fields)
+    return errors
+
+
+def _first_per_field(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One message beside each field; point loads can have several."""
+    seen, out = set(), []
+    for e in errors:
+        if e["field"] in seen and e["field"] not in (None, "points"):
+            continue
+        seen.add(e["field"])
+        out.append(e)
+    return out
+
+
 def run_design(beam: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Validate and design. Returns (inputs as used, engine result)."""
     inputs = _strip_none(dict(beam))
@@ -66,6 +102,8 @@ def run_design(beam: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         inputs.pop("tu", None)
         if not inputs.get("span"):
             errors.append({"field": "span", "message": "Enter the span to design from loads."})
+        if loads.get("earthquake"):
+            loads["earthquake"] = {"mode": "estimate", "zone": "III", "soil": "medium", "importance": 1.0, **loads["earthquake"]}
         if not (loads.get("dead") or loads.get("live") or loads.get("points") or loads.get("selfWeight", True)):
             errors.append({"field": "loads", "message": "Enter at least one load."})
     elif not inputs.get("mu"):
@@ -73,8 +111,9 @@ def run_design(beam: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
 
     validation = validate_beam_input({**inputs, "mu": inputs.get("mu") or 1})
     errors += [{"field": e.field, "message": e.message} for e in validation.errors]
+    errors += _range_errors(inputs)
     if errors:
-        raise InputError(errors)
+        raise InputError(_first_per_field(errors))
 
     try:
         if loads:
@@ -95,6 +134,8 @@ def run_design(beam: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
 def design_response(beam: dict[str, Any]) -> dict[str, Any]:
     inputs, result = run_design(beam)
     try:
+        if not (result.get("tensionBars") or {}).get("fits"):
+            raise DrawingContextError("no bar arrangement to draw")
         svg = render_beam_cross_section(build_beam_drawing_context(inputs, result))
     except DrawingContextError:
         svg = None
@@ -106,6 +147,7 @@ def design_response(beam: dict[str, Any]) -> dict[str, Any]:
         "bbs": build_beam_bbs(inputs, result),
         "notes": [{"category": c, "text": t} for c, t in build_beam_notes(result)],
         "recommendations": build_recommendations(result),
+        "suggestions": suggest_beam(beam, inputs, result, run_design),
         "svg": svg,
     })
 

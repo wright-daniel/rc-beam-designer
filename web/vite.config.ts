@@ -6,6 +6,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react()],
   server: {
+    fs: { allow: ['..'] }, // input_limits.json is shared with the engine
     proxy: {
       '/api': 'http://localhost:8000',
     },

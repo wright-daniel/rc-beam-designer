@@ -1,0 +1,56 @@
+import type { Suggestions as Data } from './api'
+import { fmt } from './shared'
+
+/** "at least 45 kN·m": which way the limit goes shows from the side that failed. */
+function limit(failed: { required: number | null; provided: number | null }, required: number, unit = '') {
+  return `${(failed.provided ?? 0) < (failed.required ?? 0) ? 'at least' : 'at most'} ${fmt(required, 2)} ${unit}`.trim()
+}
+
+/** Why a design does not pass, and the cheapest changes that make it pass. */
+export function Suggestions({ data, onUse, busy }: { data?: Data | null; onUse: (changes: Record<string, number>) => void; busy: boolean }) {
+  if (!data) return null
+  const several = data.options.length > 1
+  return (
+    <section className="card suggestions">
+      <h2>How to make it safe</h2>
+      <h3>What is wrong</h3>
+      <ul className="notes">
+        {data.problems.map((p) => (
+          <li key={p.name}>
+            {p.text}
+            {p.provided !== null && p.required !== null && (
+              <div className="row-note">{p.name}: now {fmt(p.provided, 2)}, must be {limit(p, p.required, p.unit)}</div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {data.none && <p>{data.none}</p>}
+      {data.options.length > 0 && <h3>{several ? 'What you can do, cheapest first' : 'What you can do'}</h3>}
+      {data.options.map((o, i) => (
+        <div key={o.title} className="option">
+          <div className="option-head">
+            <strong>{several && `${i + 1}. `}{o.title}</strong>
+            <span className="row-note">about ₹{fmt(o.cost, 0)}{several && i === 0 && ', the cheapest'}</span>
+          </div>
+          <ul className="notes">
+            {o.why.filter((w) => w.text).map((w) => (
+              <li key={w.topic}>
+                {w.text}
+                {w.after && w.after.provided !== null && w.after.required !== null && w.before.provided !== null && (
+                  <div className="row-note">
+                    {w.name}: {fmt(w.before.provided, 2)} becomes {fmt(w.after.provided, 2)}, must be {limit(w.before, w.after.required, w.after.unit)}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {o.caution && <p className="row-note">{o.caution}</p>}
+          {Object.keys(o.changes).length > 0 && (
+            <button type="button" className="secondary" disabled={busy} onClick={() => onUse(o.changes)}>Use this and design again</button>
+          )}
+        </div>
+      ))}
+      {data.options.length > 0 && <p className="row-note">Each option was designed again in full before being offered. {data.costNote}</p>}
+    </section>
+  )
+}

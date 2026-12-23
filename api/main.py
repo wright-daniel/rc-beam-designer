@@ -61,12 +61,28 @@ class PointLoad(BaseModel):
                                              "from the outer support for an end span")
 
 
+class Earthquake(BaseModel):
+    """Earthquake moment at the beam ends: from a frame analysis, or estimated for a regular building."""
+
+    mode: Literal["given", "estimate"] = "estimate"
+    moment: Optional[float] = Field(None, gt=0, description="given: unfactored moment at each beam end (kN·m)")
+    zone: Literal["II", "III", "IV", "V"] = "III"
+    soil: Literal["hard", "medium", "soft"] = "medium"
+    importance: float = Field(1.0, ge=1, le=1.5)
+    storeys: Optional[int] = Field(None, ge=1)
+    storeyHeight: Optional[float] = Field(None, gt=0, description="m")
+    bays: Optional[int] = Field(None, ge=1, description="Spans in the frame, all as long as this beam")
+    frameSpacing: Optional[float] = Field(None, gt=0, description="Gap between frames (m)")
+    floorWeight: Optional[float] = Field(None, gt=0, description="Average weight of a floor with walls and frame (kN/m²)")
+
+
 class BeamLoads(BaseModel):
     """Characteristic (unfactored) uniformly distributed loads on the span, kN/m."""
 
     dead: float = Field(0, ge=0, description="Dead load excluding the beam's own weight (kN/m)")
     live: float = Field(0, ge=0, description="Live (imposed) load (kN/m)")
     torsion: float = Field(0, ge=0, description="Twisting moment spread along the beam (kN·m per metre, unfactored)")
+    earthquake: Optional[Earthquake] = Field(None, description="Add earthquake moments (continuous, ductile beams)")
     points: list[PointLoad] = Field([], max_length=6, description="Point loads on the span")
     selfWeight: bool = Field(True, description="Add the beam's own weight (25 kN/m³)")
     spanPosition: Optional[Literal["end", "interior"]] = Field(

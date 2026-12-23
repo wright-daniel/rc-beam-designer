@@ -28,6 +28,9 @@ Design forces
   them, so a continuous beam is then analysed as five equal spans
   (beam_analysis.py).
 
+- Earthquake (continuous beams, IS 13920 frames), if asked for: end moments
+  given or estimated, and combined with gravity loads in earthquake.py.
+
 A continuous beam is designed at two sections: mid-span (sagging; T or L
 action if flanged) and the support (hogging; slab in tension, so a
 rectangle of the web width, with the bottom bars as compression steel).
@@ -48,6 +51,7 @@ from __future__ import annotations
 from typing import Any
 
 import beam_analysis
+import earthquake
 from constants import SUPPORT_BAR_EXTENSION
 from beam_design import _build_verdict_breakdown, _compute_verdict, design_beam
 from schema import standardize_result
@@ -57,6 +61,10 @@ LOAD_FACTOR = 1.5
 SEISMIC_GRAVITY_FACTOR = 1.2
 CAPACITY_FACTOR = 1.4
 GRAVITY_ONLY = "All checks satisfied for the gravity loads entered. Earthquake moments are not included."
+WITH_EARTHQUAKE = {
+    "given": "All checks satisfied for the gravity loads and the earthquake moment entered.",
+    "estimate": "All checks satisfied for gravity loads and an estimated earthquake moment. Confirm it with a frame analysis.",
+}
 
 # (DL, LL) coefficients, IS 456 Tables 12 and 13
 _CONT = {
@@ -118,7 +126,30 @@ def design_forces(inputs: dict[str, Any]) -> dict[str, Any]:
     else:
         out.update(muSagging=w * span ** 2 / 8, muHogging=0.0, vu=w * span / 2,
                    method="Simply supported: Mu = wL²/8, Vu = wL/2")
+    if loads.get("earthquake") and support == "continuous":
+        _add_earthquake(inputs, out, points)
     return out
+
+
+def _hanger_moment(inputs):
+    """Hogging the two continuous top bars (hangers, at least 2-12) can take."""
+    return 0.87 * inputs["fy"] * 226 * 0.9 * 0.9 * inputs["D"] / 1e6
+
+
+def _add_earthquake(inputs, out, points):
+    gk, qk, span = out["gk"], out["qk"], out["span"]
+    if points:
+        # Dead load alone, unfactored; the rest of the envelope is live load.
+        dead, _ = beam_analysis.split_points(points, 1.0)
+        r = beam_analysis.continuous(gk, 0.0, dead, [], span, out["spanPosition"])
+        hog_d, v_d = r["muHogging"], r["vu"]
+        hog_l, v_l = max(out["muHogging"] / LOAD_FACTOR - hog_d, 0.0), max(out["vu"] / LOAD_FACTOR - v_d, 0.0)
+    else:
+        c = _CONT[out["spanPosition"]]
+        hog_d, hog_l = c["sup"][0] * gk * span ** 2, c["sup"][1] * qk * span ** 2
+        v_d, v_l = c["shear"][0] * gk * span, c["shear"][1] * qk * span
+    eq = earthquake.end_moment(inputs["loads"]["earthquake"], span)
+    earthquake.combine(out, eq, hog_d, hog_l, v_d, v_l, points, _hanger_moment(inputs))
 
 
 def _point_load_forces(inputs, out, wd, wl, points):
@@ -132,9 +163,7 @@ def _point_load_forces(inputs, out, wd, wl, points):
                    method="Cantilever: Mu = wL²/2 + sum(P a), Vu = wL + sum(P)")
     elif support == "continuous":
         pos = inputs["loads"].get("spanPosition") or "end"
-        # Hogging the two continuous top bars (hangers, at least 2-12) can take.
-        hanger = 0.87 * inputs["fy"] * 226 * 0.9 * 0.9 * inputs["D"] / 1e6
-        r = beam_analysis.continuous(wd, wl, dead, live, span, pos, hanger)
+        r = beam_analysis.continuous(wd, wl, dead, live, span, pos, _hanger_moment(inputs))
         c = _CONT[pos]
         out.update(spanPosition=pos, muSagging=r["muSagging"], muHogging=r["muHogging"], vu=r["vu"],
                    hogReach=r["hogReach"], midLabel="largest in the span",
@@ -197,11 +226,15 @@ def design_beam_from_loads(inputs: dict[str, Any]) -> dict[str, Any]:
         result["designSection"] = "support (hogging)"
         return result
 
+    # Cracks are checked under everyday loads, so without the earthquake.
+    gravity = (forces.get("earthquake") or {}).get("gravity") or forces
+    share = {k: gravity[k] / forces[k] if forces[k] else 1.0 for k in ("muSagging", "muHogging")}
+
     def run_mid(extra=None, v=vu):
-        return design_beam({**base, "mu": forces["muSagging"], "vu": v, **(extra or {})})
+        return design_beam({**base, "_everydayShare": share["muSagging"], "mu": forces["muSagging"], "vu": v, **(extra or {})})
 
     def run_sup(extra=None, v=vu):
-        return design_beam({**_support_inputs(base), "mu": forces["muHogging"], "vu": v, **(extra or {})})
+        return design_beam({**_support_inputs(base), "_everydayShare": share["muHogging"], "mu": forces["muHogging"], "vu": v, **(extra or {})})
 
     mid = run_mid()
     sup = run_sup() if forces["muHogging"] > 0 else None
@@ -330,15 +363,30 @@ def _seismic_forces_note(checks):
     checks["ductileSeismicForces"] = {
         "name": "Bending moments from the earthquake itself (IS 1893, load combinations)",
         "shortName": "Earthquake moments", "required": None, "provided": None, "status": "NOT EVALUATED",
-        "note": ("The loads entered here are gravity loads only. A frame that resists earthquakes also has sway "
-                 "moments, which come from a frame analysis. Design with the Mu and Vu from that analysis "
-                 "before relying on this beam in a seismic frame."),
+        "note": ("Only gravity loads are counted here. A frame that resists earthquakes also bends as the building "
+                 "sways. Choose Continuous support and add the earthquake moments before relying on this beam."),
+    }
+
+
+def _seismic_forces_check(checks, mid, sup, forces):
+    eq = forces["earthquake"]
+    mu_r = (sup.get("providedSection") or {}).get("muR") if sup else None
+    need = (sup.get("torsion") or {}).get("me1") or forces["muHogging"]
+    checks["ductileSeismicForces"] = {
+        "name": "Support bending strength with the earthquake (IS 1893 combinations)", "shortName": "Earthquake moments",
+        "required": need, "provided": mu_r, "status": "SAFE" if mu_r and mu_r >= need * (1 - 1e-9) else "UNSAFE",
+        "unit": "kN·m", "comparator": "≥",
+        "note": (f"The earthquake bends each beam end by ±{eq['me']:.1f} kN·m before load factors ("
+                 + ("from your frame analysis" if eq["source"] == "given" else "estimated by the portal method") + ")."),
     }
 
 
 def _ductile_multi_section_checks(inputs, result, mid, sup, forces):
     checks = result["checks"]
-    _seismic_forces_note(checks)
+    if forces.get("earthquake"):
+        _seismic_forces_check(checks, mid, sup, forces)
+    else:
+        _seismic_forces_note(checks)
     if sup is not None:
         top_face = _area(sup.get("tensionBars"))
         bottom = _area(mid.get("tensionBars"))
@@ -389,7 +437,8 @@ def _combine_verdict(result):
         elif rank[sv] == rank[verdict] and sv != "SAFE":
             reason = f"{reason} Support section: {sr}"
     if verdict == "SAFE" and "ductileSeismicForces" in result["checks"]:
-        reason = GRAVITY_ONLY
+        eq = (result.get("loads") or {}).get("earthquake")
+        reason = WITH_EARTHQUAKE[eq["source"]] if eq else GRAVITY_ONLY
     result["verdict"], result["verdictReason"] = verdict, reason
     result["verdictBreakdown"] = breakdown
     result.pop("summary", None)

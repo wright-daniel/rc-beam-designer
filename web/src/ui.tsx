@@ -2,13 +2,18 @@ import { useState } from 'react'
 import { ApiError, IN_BROWSER, downloadExport } from './api'
 import type { Bbs, Check, DesignResponse, Member, ReportMeta, Status } from './api'
 import { STATUS_LABEL, fmt, statusClass } from './shared'
-import type { Form } from './shared'
+import type { Form, Limits } from './shared'
 
 export function NumberField(props: {
   name: string; label: string; unit: string; form: Form; set: (k: string, v: string) => void
-  error?: string; optional?: boolean; hint?: string
+  error?: string; optional?: boolean; hint?: string; limits?: Limits
 }) {
-  const { name, label, unit, form, set, error, optional, hint } = props
+  const { name, label, unit, form, set, optional, hint, limits } = props
+  // Point load fields p1Dead, p2Dead... share the limits of pointDead.
+  const [low, high] = limits?.[name.replace(/^p\d/, 'point')] ?? []
+  const value = form[name]
+  const outside = value !== '' && low !== undefined && (Number(value) < Number(low) || Number(value) > Number(high))
+  const error = outside ? `Must be between ${low} and ${high} ${unit}` : props.error
   return (
     <label className={`field ${error ? 'has-error' : ''}`}>
       <span className="field-label">
@@ -16,8 +21,9 @@ export function NumberField(props: {
       </span>
       <span className="field-input">
         <input
-          type="number" inputMode="decimal" step="any" name={name} value={form[name]}
-          onChange={(e) => set(name, e.target.value)} required={!optional}
+          type="number" inputMode="decimal" step="any" name={name} value={value} min={low ?? 0} max={high}
+          onKeyDown={(e) => { if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault() }}
+          onChange={(e) => set(name, e.target.value.replace('-', ''))} required={!optional}
         />
         <span className="unit">{unit}</span>
       </span>
@@ -29,7 +35,7 @@ export function NumberField(props: {
 
 export function SelectField(props: {
   name: string; label: string; options: (number | string)[]; form: Form; set: (k: string, v: string) => void
-  render?: (o: number | string) => string; unit?: string; allowBlank?: string; error?: string
+  render?: (o: number | string) => string; unit?: string; allowBlank?: string; error?: string; limits?: Limits
 }) {
   const { name, label, options, form, set, render, unit, allowBlank, error } = props
   return (

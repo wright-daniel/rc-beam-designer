@@ -14,15 +14,17 @@ from reports.beam_bbs import bbs_to_xlsx
 from reports.slab_bbs import build_slab_bbs
 from reports.slab_calc_steps import build_slab_calc_steps
 from crack_width import advice
-from service.beam_service import DESIGN_CODE, ENGINE_VERSION, InputError, _strip_none, clean
+from service.beam_service import DESIGN_CODE, ENGINE_VERSION, InputError, _first_per_field, _strip_none, clean
+from limits import range_errors
 from slab_panel import design_slab_panel, validate
+from suggestions import suggest_slab
 
 
 def run_design(slab: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     inputs = _strip_none(dict(slab))
-    errors = validate(inputs)
+    errors = validate(inputs) + range_errors("slab", inputs)
     if errors:
-        raise InputError(errors)
+        raise InputError(_first_per_field(errors))
     return inputs, design_slab_panel(inputs)
 
 
@@ -60,6 +62,7 @@ def design_response(slab: dict[str, Any]) -> dict[str, Any]:
         "bbs": build_slab_bbs(inputs, result),
         "notes": _notes(inputs, result),
         "recommendations": [],
+        "suggestions": suggest_slab(slab, inputs, result, run_design),
         "svg": render_slab_section(inputs, result),
     })
 

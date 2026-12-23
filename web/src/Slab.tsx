@@ -3,7 +3,9 @@ import type { FormEvent } from 'react'
 import { designSlab } from './api'
 import type { ReportMeta, SlabInput, SlabResponse } from './api'
 import { Learn } from './Learn'
-import { CONCRETE, EXPOSURE, STEEL, fmt, readErrors } from './shared'
+import { LoadDiagram } from './LoadDiagram'
+import { Suggestions } from './Suggestions'
+import { CONCRETE, EXPOSURE, LIMITS, STEEL, fmt, readErrors } from './shared'
 import type { Form, PageProps } from './shared'
 import { BbsTable, ChecksTable, Exports, Notes, NumberField, SelectField, Verdict, ViewSwitch } from './ui'
 
@@ -35,12 +37,26 @@ function toInput(f: Form): SlabInput {
   }
 }
 
-function Results({ data, meta, setMeta }: { data: SlabResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void }) {
+/** A strip of the slab along its short span, as the form has it now. */
+function diagram(f: Form) {
+  const n = (k: string) => Number(f[k]) || 0
+  const cantilever = f.type === 'cantilever'
+  return {
+    unit: 'kN/m²', dead: n('floorFinish'), live: n('liveLoad'), ownWeight: (25 * n('D')) / 1000, span: n('lx'),
+    support: cantilever ? 'cantilever' as const : 'simple' as const,
+    onLeft: !cantilever && f.longEdges !== '0', onRight: !cantilever && f.longEdges === '2',
+  }
+}
+
+function Results({ data, meta, setMeta, onUse, busy }: {
+  data: SlabResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void; onUse: (c: Record<string, number>) => void; busy: boolean
+}) {
   const r = data.result
   const cs = r.cornerSteel
   return (
     <div className="results">
       <Verdict r={r} />
+      <Suggestions data={data.suggestions} onUse={onUse} busy={busy} />
       <section className="card">
         <h2>Design summary</h2>
         <dl className="summary">
@@ -113,8 +129,19 @@ export function SlabPage({ saved, onChange, loadingEngine }: PageProps) {
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }))
   const cantilever = form.type === 'cantilever'
 
-  async function onSubmit(e: FormEvent) {
+  function onSubmit(e: FormEvent) {
     e.preventDefault()
+    void design(form)
+  }
+
+  function useSuggestion(changes: Record<string, number>) {
+    const next = { ...form, ...Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, String(v)])) }
+    setForm(next)
+    void design(next)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  async function design(form: Form) {
     setBusy(true)
     setErrors({})
     setGeneral(null)
@@ -131,7 +158,7 @@ export function SlabPage({ saved, onChange, loadingEngine }: PageProps) {
     }
   }
 
-  const fieldProps = { form, set }
+  const fieldProps = { form, set, limits: LIMITS.slab }
   return (
     <main>
       <form className="card form" onSubmit={onSubmit}>
@@ -165,6 +192,7 @@ export function SlabPage({ saved, onChange, loadingEngine }: PageProps) {
 
         <fieldset>
           <legend>Loads (unfactored)</legend>
+          <LoadDiagram d={diagram(form)} />
           <NumberField name="floorFinish" label="Finishes and partitions" unit="kN/m²" hint="Own weight is added for you" error={errors.floorFinish} {...fieldProps} />
           <NumberField name="liveLoad" label="Live load" unit="kN/m²" hint="Homes 2, balconies and offices 3 or more" error={errors.liveLoad} {...fieldProps} />
         </fieldset>
@@ -187,7 +215,7 @@ export function SlabPage({ saved, onChange, loadingEngine }: PageProps) {
 
       <div className="output">
         <ViewSwitch view={view} setView={setView} />
-        {data ? (view === 'learn' ? <Learn key={runs} data={data} /> : <Results data={data} meta={meta} setMeta={setMeta} />) : (
+        {data ? (view === 'learn' ? <Learn key={runs} data={data} /> : <Results data={data} meta={meta} setMeta={setMeta} onUse={useSuggestion} busy={busy} />) : (
           <div className="card empty">
             <h2>Enter the slab and press Design</h2>
             <p>{view === 'learn'

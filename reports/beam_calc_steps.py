@@ -476,7 +476,7 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
     crack = result.get("crack")
     if crack:
         sections.append({"title": "Crack width", "steps": crack_steps(
-            crack, "Ms = Me1 / 1.5" if tor else "Ms = Mu / 1.5", mu, bool(geo), b)})
+            crack, "Ms = Me1 / 1.5" if tor else "Ms = Mu / 1.5", crack["factoredMoment"], bool(geo), b)})
 
     explain(sections)
     return sections
@@ -537,6 +537,42 @@ def _point_load_steps(lo: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _earthquake_steps(lo: dict[str, Any]) -> list[dict[str, Any]]:
+    eq, L = lo["earthquake"], lo["span"]
+    steps = []
+    if eq["source"] == "estimate":
+        steps = [
+            _step("Building period", "smaller of 0.075 h^0.75 and 0.09 h / sqrt(d)",
+                  f"h = {_n(eq['height'],1)} m, d = {_n(eq['base'],1)} m: {_n(eq['tBare'],2)} s and {_n(eq['tInfill'],2)} s",
+                  eq["period"], "s", "IS 1893 Cl. 7.6.2"),
+            _step("Earthquake coefficient", "Ah = (Z / 2) (I / R) (Sa/g)",
+                  f"({eq['Z']:g} / 2) x ({eq['I']:g} / {eq['R']:g}) x {_n(eq['sa'],2)}", eq["ahUsed"] * 100, "% of weight",
+                  "IS 1893 Cl. 6.4.2", f"Zone {eq['zone']}, {eq['soil']} soil. Not less than {eq['ahMin'] * 100:g}% (Table 7)."),
+            _step("Weight carried by this frame", "floor weight x frame spacing x frame length x storeys",
+                  f"{_n(eq['floorWeight'],0)} kN per floor x {eq['storeys']}", eq["weight"], "kN", "IS 1893 Cl. 7.4"),
+            _step("Base shear", "Vb = Ah W", f"{_n(eq['ahUsed'] * 100,2)}% x {_n(eq['weight'],0)}", eq["vb"], "kN",
+                  "IS 1893 Cl. 7.6.1"),
+            _step("Earthquake moment at beam ends", "ME = (V above + V below) h / (4 bays)",
+                  f"({_n(eq['above'])} + {_n(eq['below'])}) x {_n(eq['storeyHeight'],2)} / (4 x {eq['bays']})", eq["me"], "kN.m",
+                  "Portal method", f"At floor {eq['level']}, the worst one. An estimate for a regular building: confirm it with a "
+                  "frame analysis."),
+        ]
+    else:
+        steps = [_step("Earthquake moment at beam ends", None, "Entered, from a frame analysis", eq["me"], "kN.m", "IS 1893")]
+    steps += [_step(f"With earthquake: {c['name'].replace('±', '+/-')}", None,
+                    f"sagging {_n(c['sagging'])}, hogging {_n(c['hogging'])} kN.m, shear {_n(c['shear'])} kN", None, "",
+                    "IS 456 Table 18") for c in eq["combinations"]]
+    governs = "The earthquake governs." if lo["muHogging"] > eq["gravity"]["muHogging"] else "Gravity loads govern."
+    return steps + [
+        _step("Design sagging moment", "largest of all combinations", None, lo["muSagging"], "kN.m", None,
+              f"Gravity alone: {_n(eq['gravity']['muSagging'])}."),
+        _step("Design hogging moment", "largest of all combinations", None, lo["muHogging"], "kN.m", None,
+              f"Gravity alone: {_n(eq['gravity']['muHogging'])}. {governs}"),
+        _step("Design shear with earthquake", "largest of all combinations", None, lo["vu"], "kN", None,
+              f"Gravity alone: {_n(eq['gravity']['vu'])}."),
+    ]
+
+
 def crack_steps(r: dict[str, Any], moment: str = "Ms = Mu / 1.5", mu: float | None = None, flanged: bool = False,
                 b: float = 1000) -> list[dict[str, Any]]:
     """Annex F steps from a crack_width() result; used for beams and slabs."""
@@ -560,7 +596,9 @@ def crack_steps(r: dict[str, Any], moment: str = "Ms = Mu / 1.5", mu: float | No
 
 
 def _load_steps(lo: dict[str, Any], inputs: dict[str, Any]) -> list[dict[str, Any]]:
-    L = lo["span"]
+    L, final = lo["span"], lo
+    if lo.get("earthquake"):  # the steps up to there are for gravity loads alone
+        lo = {**lo, **lo["earthquake"]["gravity"]}
     steps = [
         _step("Self-weight of beam", "25 kN/m3 x b x (D - Df)" if lo.get("selfWeight") and inputs.get("Df")
               and inputs.get("sectionType") in ("T", "L") else "25 kN/m3 x b x D",
@@ -603,6 +641,8 @@ def _load_steps(lo: dict[str, Any], inputs: dict[str, Any]) -> list[dict[str, An
             _step("Shear at support", "Vu = wu L / 2", f"{_n(lo['wu'],2)} x {_n(L,2)} / 2", lo["vu"], "kN",
                   key="vu"),
         ]
+    if lo.get("earthquake"):
+        steps += _earthquake_steps(final)
     if lo.get("tu"):
         cant = sup == "cantilever"
         steps.append(_step("Twisting moment at support", "Tu = 1.5 t L" if cant else "Tu = 1.5 t L / 2",

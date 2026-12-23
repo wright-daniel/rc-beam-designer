@@ -91,7 +91,9 @@ def build_beam_bbs(inputs: dict[str, Any], result: dict[str, Any], member: str =
     sup = result.get("supportSection")
     n_sup = 0
     if sup and not cantilever:
-        n_sup = 2 if (result.get("loads") or {}).get("spanPosition") == "interior" else 1
+        lo = result.get("loads") or {}
+        # In an earthquake the outer end of an end span bends up as well.
+        n_sup = 2 if lo.get("spanPosition") == "interior" or lo.get("earthquake") else 1
         ext = support_bar_extension(inputs, result.get("loads"))
         for i, (n, dia) in enumerate(_bars_from_selection(sup.get("topBars"))):
             piece = ws + 2 * ext

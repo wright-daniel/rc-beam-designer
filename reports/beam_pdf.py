@@ -213,6 +213,10 @@ def generate_beam_calc_pdf(inputs: dict[str, Any], result: dict[str, Any],
         *([["Point loads", "; ".join(f"DL {p['dead']:g} + LL {p['live']:g} kN at {p['at']:g} m"
                                      for p in result["loads"]["points"])]]
           if (result.get("loads") or {}).get("points") else []),
+        *([["Earthquake moment ME", f"{result['loads']['earthquake']['me']:.1f} kN.m at each end, "
+            + ("from frame analysis" if result["loads"]["earthquake"]["source"] == "given"
+               else f"estimated, zone {result['loads']['earthquake']['zone']}")]]
+          if (result.get("loads") or {}).get("earthquake") else []),
         ["Factored moment Mu" + (f" ({result['designSection']})" if result.get("designSection") else ""),
          f"{inputs['mu']:.2f} kN.m"],
         *([["Factored twisting moment Tu", f"{result['torsion']['tu']:.2f} kN.m"]] if result.get("torsion") else []),

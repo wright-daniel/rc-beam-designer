@@ -2,6 +2,26 @@
 
 ---
 
+## Unreleased: Phase 1 step 11 (load diagram, earthquake moments, suggestions)
+
+- **Load diagram** on the beam and slab forms, redrawn as the numbers change.
+- **Earthquake moments** (`earthquake.py`) for continuous IS 13920 beams: given
+  from a frame analysis, or estimated for a regular building by the equivalent
+  static method of IS 1893 (Part 1):2016 and the portal method. Combined as
+  1.2 (DL + LL ± EL), 1.5 (DL ± EL) and 0.9 DL ± 1.5 EL. Crack width still uses
+  gravity loads only. The 2025 edition of IS 1893 was withdrawn in March 2026.
+- **How to make it safe** (`suggestions.py`): up to three changes that make a
+  failing beam or slab pass, each designed again in full, ranked by a rough
+  cost, with the reason for each. Rates are for ranking only.
+- **Input ranges** (`input_limits.json`), shared by the page and the engine.
+  Minus signs cannot be typed.
+- The anchorage check now shows the rule that failed (Ld/3 into the support).
+
+The estimate leaves out twisting of the building in plan and soft storeys. It
+is for a first design, to be confirmed by a frame analysis.
+
+---
+
 ## Unreleased: Phase 1 step 10 (point loads, crack width, slabs)
 
 - **Point loads on beams** (`beam_analysis.py`): statics for simple spans and

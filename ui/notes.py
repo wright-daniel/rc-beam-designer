@@ -88,11 +88,15 @@ def build_beam_notes(result):
         "centre line. Check these separately where they apply.",
     ))
     if result.get("ductile"):
-        notes.append((
-            "Not covered",
-            "Earthquake moments are not worked out here. Use the Mu and Vu from a frame analysis to IS 1893, and "
-            "check the beam-column joints and column strengths separately.",
-        ))
+        eq = (result.get("loads") or {}).get("earthquake")
+        if not eq:
+            text = "Earthquake moments are not included. Add them, or use the Mu and Vu from a frame analysis to IS 1893. "
+        elif eq["source"] == "estimate":
+            text = ("The earthquake moment is an estimate for a regular building without a soft storey or twisting in plan. "
+                    "Confirm it with a frame analysis before building. ")
+        else:
+            text = ""
+        notes.append(("Earthquake", text + "Check the beam-column joints and column strengths separately."))
 
     return notes
 

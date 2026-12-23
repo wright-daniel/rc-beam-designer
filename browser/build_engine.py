@@ -1,7 +1,7 @@
 """
 browser/build_engine.py
 
-Copies the design engine's Python files next to the in-browser build of the
+Copies the design engine's files next to the in-browser build of the
 web page (web: npm run build:browser), as engine/<path>.py plus
 engine/files.json listing them. The page loads Pyodide from jsDelivr and
 writes these files into it.
@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # reports/beam_pdf.py is left out.
 FILES = [
     "beam_analysis.py", "beam_design.py", "beam_loads.py", "code_limits.py", "constants.py", "crack_width.py", "database.py",
-    "ductile_beam.py", "flanged_beam.py", "reinforcement_optimizer.py", "schema.py", "slab_panel.py", "torsion.py", "validation.py",
+    "ductile_beam.py", "earthquake.py", "flanged_beam.py", "input_limits.json", "limits.py", "reinforcement_optimizer.py", "schema.py", "slab_panel.py", "suggestions.py", "torsion.py", "validation.py",
     "drawing/__init__.py", "drawing/context_builder.py", "drawing/geometry_builder.py",
     "drawing/layout.py", "drawing/metadata_builder.py", "drawing/slab_section.py", "drawing/svg_renderer.py",
     "engineering/__init__.py", "engineering/rules/__init__.py", "engineering/rules/beam_rules.py",
