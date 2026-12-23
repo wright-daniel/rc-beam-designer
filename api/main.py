@@ -27,7 +27,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from service import beam_service, slab_service
+from service import beam_service, column_footing_service, slab_service
 from service.beam_service import DESIGN_CODE, ENGINE_VERSION, InputError
 
 API_VERSION = "0.1.0"
@@ -143,6 +143,77 @@ class SlabInput(BaseModel):
     exposure: Optional[Literal["mild", "moderate", "severe", "very_severe", "extreme"]] = None
 
 
+Exposure = Literal["mild", "moderate", "severe", "very_severe", "extreme"]
+
+
+class AxialLoads(BaseModel):
+    """Unfactored loads at the column. kN and kN·m."""
+
+    pDead: float = Field(0, ge=0, description="Dead load")
+    pLive: float = Field(0, ge=0, description="Live load")
+    mxDead: float = Field(0, ge=0, description="Dead load moment that bends the column along its depth")
+    mxLive: float = Field(0, ge=0)
+    myDead: float = Field(0, ge=0, description="Dead load moment that bends the column along its width")
+    myLive: float = Field(0, ge=0)
+
+
+class ColumnEarthquake(Earthquake):
+    """Forces at the column: given (unfactored axial, mx, my), or estimated for a ground floor column."""
+
+    axial: Optional[float] = Field(None, ge=0, description="given: push or pull (kN)")
+    mx: Optional[float] = Field(None, ge=0, description="given: end moment along the depth (kN·m)")
+    my: Optional[float] = Field(None, ge=0, description="given: end moment along the width (kN·m)")
+    beamSpan: Optional[float] = Field(None, gt=0, description="estimate: distance between columns (m)")
+    position: Literal["inner", "outer"] = "inner"
+
+
+class ColumnInput(AxialLoads):
+    """One column between two floors. Sizes in mm, height in m. The bars are chosen by the engine."""
+
+    shape: Literal["rect", "circ"] = "rect"
+    b: Optional[float] = Field(None, gt=0, description="Width; not needed for a round column")
+    D: float = Field(..., gt=0, description="Depth, or diameter")
+    height: float = Field(..., gt=0, description="Clear height (m)")
+    ends: Literal["fixed", "partial", "pinned", "sway", "free"] = Field("fixed", description="IS 456 Table 28")
+    cover: float = Field(40, gt=0)
+    fck: int
+    fy: int
+    exposure: Optional[Exposure] = None
+    ductile: Optional[bool] = Field(None, description="IS 13920:2016 detailing")
+    earthquake: Optional[ColumnEarthquake] = None
+    beamStrength: Optional[float] = Field(None, gt=0, description="Bending strengths of the beams at the joint, added (kN·m)")
+    beamBarDia: Optional[int] = Field(None, description="Largest beam bar at the joint (mm)")
+
+
+class FootingEarthquake(BaseModel):
+    """Unfactored earthquake forces at the bottom of the column."""
+
+    axial: float = Field(0, ge=0)
+    mx: float = Field(0, ge=0)
+    my: float = Field(0, ge=0)
+
+
+class FootingInput(AxialLoads):
+    """One pad footing under one column. Leave out L, B or D to have it chosen."""
+
+    colShape: Literal["rect", "circ"] = "rect"
+    colB: Optional[float] = Field(None, gt=0, description="Column width (mm)")
+    colD: float = Field(..., gt=0, description="Column depth or diameter (mm)")
+    colFck: int
+    colBarDia: int
+    colBars: int = Field(..., description="Number of bars in the column")
+    sbc: float = Field(..., gt=0, description="Safe bearing capacity of the soil (kN/m²)")
+    depth: float = Field(..., gt=0, description="Ground level to the underside (m)")
+    fck: int
+    fy: int
+    cover: float = Field(50, gt=0)
+    exposure: Optional[Exposure] = None
+    earthquake: Optional[FootingEarthquake] = None
+    L: Optional[float] = Field(None, gt=0, description="Length, along the column depth (mm)")
+    B: Optional[float] = Field(None, gt=0, description="Width (mm)")
+    D: Optional[float] = Field(None, gt=0, description="Thickness (mm)")
+
+
 class ReportMeta(BaseModel):
     """Optional title-block details printed on the report and schedule."""
 
@@ -153,6 +224,16 @@ class ReportMeta(BaseModel):
 
 class SlabExportRequest(BaseModel):
     slab: SlabInput
+    meta: ReportMeta = ReportMeta()
+
+
+class ColumnExportRequest(BaseModel):
+    column: ColumnInput
+    meta: ReportMeta = ReportMeta()
+
+
+class FootingExportRequest(BaseModel):
+    footing: FootingInput
     meta: ReportMeta = ReportMeta()
 
 
@@ -205,15 +286,38 @@ def slab_design(payload: SlabInput) -> dict[str, Any]:
     return _call(slab_service.design_response, payload.model_dump(exclude_none=True))
 
 
+def _schedule(make, request: dict[str, Any], meta: ReportMeta) -> Response:
+    details = meta.model_dump(exclude_none=True)
+    return Response(
+        content=_call(make, request, details),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{beam_service.safe_name(details)}-BBS.xlsx"'},
+    )
+
+
 @app.post("/api/slab/bbs.xlsx")
 def slab_bbs(req: SlabExportRequest) -> Response:
-    meta = req.meta.model_dump(exclude_none=True)
-    data = _call(slab_service.bbs_xlsx, req.slab.model_dump(exclude_none=True), meta)
-    return Response(
-        content=data,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{beam_service.safe_name(meta)}-BBS.xlsx"'},
-    )
+    return _schedule(slab_service.bbs_xlsx, req.slab.model_dump(exclude_none=True), req.meta)
+
+
+@app.post("/api/column/design")
+def column_design(payload: ColumnInput) -> dict[str, Any]:
+    return _call(column_footing_service.column_response, payload.model_dump(exclude_none=True))
+
+
+@app.post("/api/column/bbs.xlsx")
+def column_bbs(req: ColumnExportRequest) -> Response:
+    return _schedule(column_footing_service.column_xlsx, req.column.model_dump(exclude_none=True), req.meta)
+
+
+@app.post("/api/footing/design")
+def footing_design(payload: FootingInput) -> dict[str, Any]:
+    return _call(column_footing_service.footing_response, payload.model_dump(exclude_none=True))
+
+
+@app.post("/api/footing/bbs.xlsx")
+def footing_bbs(req: FootingExportRequest) -> Response:
+    return _schedule(column_footing_service.footing_xlsx, req.footing.model_dump(exclude_none=True), req.meta)
 
 
 # Serve the built React app (web/dist) when it exists, so one process can

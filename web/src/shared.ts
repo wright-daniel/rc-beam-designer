@@ -1,12 +1,12 @@
 import limits from '../../input_limits.json'
 import { ApiError, IN_BROWSER } from './api'
-import type { ReportMeta, Status } from './api'
+import type { Member, ReportMeta, Status } from './api'
 
 export type Form = Record<string, string>
 
 /** [lowest, highest, unit] for each number typed in; the engine uses the same file. */
 export type Limits = Record<string, (string | number)[]>
-export const LIMITS: Record<'beam' | 'slab', Limits> = limits
+export const LIMITS: Record<Member, Limits> = limits
 
 /** Common IS 1786 bar sizes, mm. */
 export const BARS = [8, 10, 12, 16, 20, 25, 32]

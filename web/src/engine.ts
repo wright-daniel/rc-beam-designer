@@ -104,6 +104,8 @@ sys.path.insert(0, '/engine')
 from service import browser as _rc_browser
 def rc_design(beam): return _rc_browser.design(beam)
 def rc_design_slab(slab): return _rc_browser.design_slab(slab)
+def rc_design_column(column): return _rc_browser.design_column(column)
+def rc_design_footing(footing): return _rc_browser.design_footing(footing)
 `)
   } catch (err) {
     throw new Error(`Starting the engine: ${describe(err).slice(0, 400)}`)

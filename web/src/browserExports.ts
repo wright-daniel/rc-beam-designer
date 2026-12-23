@@ -5,7 +5,7 @@
 //
 // The libraries load on first use from jsDelivr, pinned to exact versions.
 
-import type { BeamResponse, DesignResponse, Member, ReportMeta, SlabResponse, Status } from './api'
+import type { BeamResponse, ColumnResponse, DesignResponse, FootingResponse, Member, ReportMeta, SlabResponse, Status } from './api'
 
 const LIBS = {
   jspdf: 'https://cdn.jsdelivr.net/npm/jspdf@3.0.4/dist/jspdf.umd.min.js',
@@ -150,6 +150,36 @@ function slabSummary(data: SlabResponse): Row[] {
   ]
 }
 
+function columnSummary(data: ColumnResponse): Row[] {
+  const { input: i, result: r } = data
+  const eq = r.earthquake
+  return [
+    ['Column', `${i.shape === 'circ' ? `${num(i.D, 0)} mm round` : `${num(i.b, 0)} x ${num(i.D, 0)} mm`}, ${num(i.height)} m high`],
+    ['Materials', `M${i.fck}, Fe${i.fy}, cover ${num(i.cover, 0)} mm`],
+    ['Loads (unfactored)', `dead ${num(i.pDead)}, live ${num(i.pLive)} kN`],
+    ...(r.governing ? [['Worst case', pdfText(r.governing.name)], ['Design load', `${num(r.governing.pu, 0)} kN`],
+      ['Design moments', `${num(r.governing.mux, 1)}${i.shape === 'circ' ? '' : ` and ${num(r.governing.muy, 1)}`} kN.m`]] as Row[] : []),
+    ...(r.bars ? [['Main bars', pdfText(r.bars.notation)] as Row] : []),
+    ...(r.ties ? [['Ties', pdfText(r.ties.notation)] as Row] : []),
+    ...(r.ties?.confining ? [['Ties at the ends', `${pdfText(r.ties.confining.notation)} over ${num(r.ties.confining.length, 0)} mm`] as Row] : []),
+    ...(eq ? [['Earthquake', `${num(eq.mx, 1)} kN.m at each end, ${eq.source === 'given' ? 'from frame analysis' : `estimated, zone ${eq.zone}`}`] as Row] : []),
+  ]
+}
+
+function footingSummary(data: FootingResponse): Row[] {
+  const { input: i, result: r } = data
+  return [
+    ['Footing', `${num(r.L, 0)} x ${num(r.B, 0)} x ${num(r.D, 0)} mm`],
+    ['Column', i.colShape === 'circ' ? `${num(i.colD, 0)} mm round` : `${num(i.colB, 0)} x ${num(i.colD, 0)} mm`],
+    ['Materials', `M${i.fck}, Fe${i.fy}, cover ${num(i.cover, 0)} mm`],
+    ['Loads (unfactored)', `dead ${num(i.pDead)}, live ${num(i.pLive)} kN`],
+    ['Soil', `safe ${num(i.sbc, 0)}, highest ${num(r.soil.high, 0)} kN/m2`],
+    ['Bars along length', pdfText(r.alongL.notation)],
+    ['Bars along width', pdfText(r.alongB.notation)],
+    ['Extra dowels', r.transfer.extra ? `${r.transfer.extra} of ${i.colBarDia} mm` : 'none'],
+  ]
+}
+
 export async function buildReportPdf(member: Member, data: DesignResponse, meta: ReportMeta): Promise<{ filename: string; bytes: Uint8Array<ArrayBuffer> }> {
   await loadScript(LIBS.jspdf)
   await loadScript(LIBS.autotable)
@@ -163,9 +193,9 @@ export async function buildReportPdf(member: Member, data: DesignResponse, meta:
   let y = M
 
   doc.setFont('helvetica', 'bold').setFontSize(16).setTextColor(...navy)
-  doc.text(member === 'slab' ? 'Slab design calculation' : 'Beam design calculation', M, y + 4)
+  doc.text(`${member[0].toUpperCase()}${member.slice(1)} design calculation`, M, y + 4)
   doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90)
-  doc.text(pdfText(`${data.meta.code}${member === 'beam' ? ' · IS 13920:2016 where ductile detailing applies' : ''} · RC Design Suite ${data.meta.engine}`), M, y + 10)
+  doc.text(pdfText(`${data.meta.code}${member === 'beam' || member === 'column' ? ' · IS 13920:2016 where ductile detailing applies' : ''} · RC Design Suite ${data.meta.engine}`), M, y + 10)
   y += 15
 
   autoTable(doc, {
@@ -190,11 +220,14 @@ export async function buildReportPdf(member: Member, data: DesignResponse, meta:
   doc.text(doc.splitTextToSize(pdfText(r.verdictReason), W - 2 * M - 6)[0] ?? '', M + 3, y + 9.5)
   y += 16
 
-  const summary = member === 'slab' ? slabSummary(data as SlabResponse) : beamSummary(data as BeamResponse)
+  const summary = member === 'slab' ? slabSummary(data as SlabResponse)
+    : member === 'column' ? columnSummary(data as ColumnResponse)
+    : member === 'footing' ? footingSummary(data as FootingResponse)
+    : beamSummary(data as BeamResponse)
 
   // Key results beside the section drawing
   const drawing = data.svg ? await svgToPng(data.svg) : null
-  const imgW = 62
+  const imgW = member === 'column' || member === 'footing' ? 82 : 62
   const imgH = drawing ? Math.min(85, (drawing.h / drawing.w) * imgW) : 0
   autoTable(doc, {
     startY: y,

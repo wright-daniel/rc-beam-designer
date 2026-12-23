@@ -46,6 +46,43 @@ def test_hopeless_case_says_so():
     assert s["options"] == [] and "Shorten the span" in s["none"]
 
 
+LONG_BALCONY = {**SLAB, "cantilever": True, "lx": 6, "ly": 7, "D": 220, "liveLoad": 10}
+
+
+def test_long_cantilever_slab_gets_a_new_layout():
+    """No thickness works at 6 m, so the layout changes."""
+    s = slab_service.design_response(LONG_BALCONY)["suggestions"]
+    assert "layout has to change" in s["none"] and len(s["options"]) == 3
+    beams, *shorter = s["options"]
+    assert "put beams under it" in beams["title"] and beams["changes"] == {} and beams["caution"]
+    for o in shorter:
+        assert "Shorten the projection" in o["title"] and o["cost"] is None
+        assert slab_service.design_response({**LONG_BALCONY, **o["changes"]})["result"]["verdict"] == "SAFE"
+        # the largest that passes: a little longer fails
+        longer = {**LONG_BALCONY, **o["changes"], "lx": o["changes"]["lx"] + 0.15}
+        assert slab_service.design_response(longer)["result"]["verdict"] != "SAFE"
+
+
+@pytest.mark.parametrize("service, request_", [
+    (slab_service, {**SLAB, "lx": 9, "ly": 10, "D": 220, "liveLoad": 10, "longEdges": 0, "shortEdges": 0}),
+    (beam_service, {**BEAM, "span": 9, "loads": dict(dead=150, live=100)}),
+    (beam_service, {**BEAM, "supportType": "cantilever", "span": 8, "loads": dict(dead=60, live=40)}),
+])
+def test_layout_changes_pass_when_no_size_does(service, request_):
+    s = service.design_response(request_)["suggestions"]
+    assert s["options"] and all(o["cost"] is None for o in s["options"])
+    for o in s["options"]:
+        c = dict(o["changes"])
+        changed = {**request_, **c}
+        if "live" in c:
+            changed["loads"] = {**request_["loads"], "live": c.pop("live")}
+        assert any(w["text"] for w in o["why"])
+        got = service.design_response({k: v for k, v in changed.items() if k != "live"})
+        anchored_on_site = "past the support face" in (o["caution"] or "")
+        assert got["result"]["verdict"] == "SAFE" or anchored_on_site and all(
+            c["status"] in ("SAFE", "NOT EVALUATED") or k.startswith("developmentLength") for k, c in got["result"]["checks"].items()), o["title"]
+
+
 def test_cantilever_bars_run_past_the_support():
     s = beam_service.design_response({**BEAM, "supportType": "cantilever", "span": 2.5})["suggestions"]
     assert s["options"][0]["changes"] == {} and "past the support face" in s["options"][0]["title"]

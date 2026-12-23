@@ -40,10 +40,13 @@ export interface EarthquakeInput {
 
 interface Numbers { required: number | null; provided: number | null; unit?: string }
 
+/** Form fields to change, by name. */
+export type Changes = Record<string, number | string>
+
 export interface Suggestions {
   problems: ({ text: string; name: string } & Numbers)[]
   options: {
-    title: string; changes: Record<string, number>; cost: number; caution: string | null
+    title: string; changes: Changes; cost: number | null; caution: string | null
     why: { topic: string; name: string; text: string | null; before: Numbers; after: Numbers | null }[]
   }[]
   costNote: string
@@ -164,7 +167,71 @@ export interface ReportMeta {
   preparedBy?: string
 }
 
-export type Member = 'beam' | 'slab'
+export type Member = 'beam' | 'slab' | 'column' | 'footing'
+
+interface AxialLoads { pDead: number; pLive: number; mxDead?: number; mxLive?: number; myDead?: number; myLive?: number }
+
+export interface ColumnInput extends AxialLoads {
+  shape: 'rect' | 'circ'
+  b?: number
+  D: number
+  height: number
+  ends: string
+  cover: number
+  fck: number
+  fy: number
+  exposure?: BeamInput['exposure']
+  ductile?: boolean
+  earthquake?: EarthquakeInput & { axial?: number; mx?: number; my?: number; beamSpan?: number; position?: string }
+  beamStrength?: number
+  beamBarDia?: number
+}
+
+export interface ColumnResult {
+  verdict: Status
+  verdictReason: string
+  verdictBreakdown: { label: string; status: Status }[]
+  use?: number
+  slenderness: { slender: boolean; le: number }
+  governing?: { name: string; pu: number; mux: number; muy: number }
+  bars?: { notation: string; pt: number; area: number }
+  ties?: { notation: string; confining?: { notation: string; length: number } }
+  earthquake: { source: string; zone?: string; axial: number; mx: number; my: number } | null
+  checks: Record<string, Check>
+}
+
+export interface FootingInput extends AxialLoads {
+  colShape: 'rect' | 'circ'
+  colB?: number
+  colD: number
+  colFck: number
+  colBarDia: number
+  colBars: number
+  sbc: number
+  depth: number
+  fck: number
+  fy: number
+  cover: number
+  exposure?: BeamInput['exposure']
+  earthquake?: { axial: number; mx: number; my: number }
+  L?: number
+  B?: number
+  D?: number
+}
+
+export interface FootingResult {
+  verdict: Status
+  verdictReason: string
+  verdictBreakdown: { label: string; status: Status }[]
+  L: number
+  B: number
+  D: number
+  alongL: { notation: string; mu: number }
+  alongB: { notation: string; mu: number }
+  soil: { high: number; low: number }
+  transfer: { extra: number }
+  checks: Record<string, Check>
+}
 
 export interface SlabInput {
   lx: number
@@ -214,10 +281,12 @@ export interface SlabResult {
   checks: Record<string, Check>
 }
 
+type AnyInput = BeamInput | SlabInput | ColumnInput | FootingInput
+
 /** What every design returns, whatever the member. */
 export interface DesignResponse {
   meta: { engine: string; code: string }
-  input: BeamInput | SlabInput
+  input: AnyInput
   result: { verdict: Status; verdictReason: string; checks: Record<string, Check> }
   notes: { category: string; text: string }[]
   steps: CalcSection[]
@@ -229,6 +298,16 @@ export interface DesignResponse {
 export interface SlabResponse extends DesignResponse {
   input: SlabInput
   result: SlabResult
+}
+
+export interface ColumnResponse extends DesignResponse {
+  input: ColumnInput
+  result: ColumnResult
+}
+
+export interface FootingResponse extends DesignResponse {
+  input: FootingInput
+  result: FootingResult
 }
 
 export interface BeamResponse extends DesignResponse {
@@ -248,7 +327,7 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing'
 
 async function inBrowser<T>(fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
@@ -257,7 +336,7 @@ async function inBrowser<T>(fn: EngineCall, ...args: string[]): Promise<T> {
   return reply.data
 }
 
-async function design<T>(member: Member, fn: EngineCall, input: BeamInput | SlabInput): Promise<T> {
+async function design<T>(member: Member, fn: EngineCall, input: AnyInput): Promise<T> {
   if (IN_BROWSER) return inBrowser<T>(fn, JSON.stringify(input))
   const res = await fetch(`/api/${member}/design`, {
     method: 'POST',
@@ -270,6 +349,8 @@ async function design<T>(member: Member, fn: EngineCall, input: BeamInput | Slab
 
 export const designBeam = (input: BeamInput) => design<BeamResponse>('beam', 'rc_design', input)
 export const designSlab = (input: SlabInput) => design<SlabResponse>('slab', 'rc_design_slab', input)
+export const designColumn = (input: ColumnInput) => design<ColumnResponse>('column', 'rc_design_column', input)
+export const designFooting = (input: FootingInput) => design<FootingResponse>('footing', 'rc_design_footing', input)
 
 async function errorFrom(res: Response): Promise<ApiError> {
   const body = await res.json().catch(() => null)
@@ -287,8 +368,8 @@ async function errorFrom(res: Response): Promise<ApiError> {
 
 /** Save the PDF report or Excel schedule for the design on screen. */
 export async function downloadExport(member: Member, kind: 'report.pdf' | 'bbs.xlsx', meta: ReportMeta, data: DesignResponse) {
-  if (IN_BROWSER || member === 'slab') {
-    // Made in the page: always in the in-browser build, and for slabs, which have no server report.
+  if (IN_BROWSER || member !== 'beam') {
+    // Made in the page: always in the in-browser build, and for all but beams, which alone have a server report.
     const [{ buildReportPdf, buildBbsXlsx }, { saveFile }] = await Promise.all([import('./browserExports'), import('./engine')])
     const file = kind === 'report.pdf' ? await buildReportPdf(member, data, meta) : await buildBbsXlsx(data, meta)
     return saveFile(file.filename, file.bytes)

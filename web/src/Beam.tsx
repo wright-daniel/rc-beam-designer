@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { designBeam } from './api'
-import type { BeamInput, BeamResponse, ReportMeta } from './api'
+import type { BeamInput, BeamResponse, Changes, ReportMeta } from './api'
 import { Learn } from './Learn'
 import { LoadDiagram } from './LoadDiagram'
 import { Suggestions } from './Suggestions'
@@ -111,7 +111,7 @@ function PointLoads({ form, set, error }: { form: Form; set: (k: string, v: stri
 }
 
 function Results({ data, meta, setMeta, onUse, busy }: {
-  data: BeamResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void; onUse: (c: Record<string, number>) => void; busy: boolean
+  data: BeamResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void; onUse: (c: Changes) => void; busy: boolean
 }) {
   const r = data.result
   const ps = r.providedSection
@@ -256,7 +256,7 @@ export function BeamPage({ saved, onChange, loadingEngine }: PageProps) {
     void design(form)
   }
 
-  function useSuggestion(changes: Record<string, number>) {
+  function useSuggestion(changes: Changes) {
     const next = { ...form, ...Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, String(v)])) }
     setForm(next)
     void design(next)
