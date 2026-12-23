@@ -328,6 +328,28 @@ export interface BeamResponse extends DesignResponse {
   recommendations: Recommendation[]
 }
 
+/** A regular building on a column grid (building.py). Gaps in m; `off` lists the bays without a slab. */
+export interface BuildingInput {
+  xs: number[]; ys: number[]; off: number[][]
+  floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number
+}
+
+interface Load { dead: number; live: number }
+type Spot = [number, number]
+
+export interface BuildingLoads {
+  sizes: { slab: number; beamD: number; beamB: number }
+  slabs: { id: string; bay: Spot; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes }[]
+  beams: { id: string; from: Spot; to: Spot; span: number; outer: boolean; floor: Load & { wall: number } | null; roof: Load & { wall: number }; send: Changes }[]
+  columns: { id: string; at: Spot; size: number; storeys: (Load & { level: number })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]
+  earthquake: { weight: number; zone: string; x: { force: number; share: number }; y: { force: number; share: number } }
+  total: Load & { area: number; perArea: number }
+  warnings: string[]
+  assumptions: string[]
+}
+
+export interface Described { changes: Partial<BuildingInput>; understood: string[] }
+
 export class ApiError extends Error {
   fields: { field: string | null; message: string }[]
   constructor(fields: { field: string | null; message: string }[]) {
@@ -339,7 +361,7 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_describe'
 
 async function inBrowser<T>(fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
@@ -348,9 +370,11 @@ async function inBrowser<T>(fn: EngineCall, ...args: string[]): Promise<T> {
   return reply.data
 }
 
-async function design<T>(member: Member, fn: EngineCall, input: AnyInput): Promise<T> {
+const design = <T,>(member: Member, fn: EngineCall, input: AnyInput) => ask<T>(`${member}/design`, fn, input)
+
+async function ask<T>(path: string, fn: EngineCall, input: object): Promise<T> {
   if (IN_BROWSER) return inBrowser<T>(fn, JSON.stringify(input))
-  const res = await fetch(`/api/${member}/design`, {
+  const res = await fetch(`/api/${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -363,6 +387,9 @@ export const designBeam = (input: BeamInput) => design<BeamResponse>('beam', 'rc
 export const designSlab = (input: SlabInput) => design<SlabResponse>('slab', 'rc_design_slab', input)
 export const designColumn = (input: ColumnInput) => design<ColumnResponse>('column', 'rc_design_column', input)
 export const designFooting = (input: FootingInput) => design<FootingResponse>('footing', 'rc_design_footing', input)
+
+export const buildingLoads = (input: BuildingInput) => ask<BuildingLoads>('building/loads', 'rc_building', input)
+export const describeBuilding = (text: string) => ask<Described>('building/describe', 'rc_describe', { text })
 
 async function errorFrom(res: Response): Promise<ApiError> {
   const body = await res.json().catch(() => null)

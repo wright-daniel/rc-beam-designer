@@ -1,0 +1,149 @@
+import { useEffect, useRef } from 'react'
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import type { BuildingLoads } from './api'
+import type { Grid, Pick } from './grid'
+
+const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, slab: 0xd7dce3, footing: 0x9a7b55, wall: 0xd9a27c, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff }
+
+interface View { scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; draw: () => void; model: THREE.Group; size: string }
+
+function clear(group: THREE.Group) {
+  group.traverse((o) => {
+    if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
+      o.geometry.dispose()
+      ;(o.material as THREE.Material).dispose()
+    }
+  })
+  group.clear()
+}
+
+/** The building in 3D: drag to turn, pinch or scroll to zoom, tap a part to see its loads. */
+export default function Scene({ grid, storeyHeight, floors, loads, picked, onPick, walls }: {
+  grid: Grid; storeyHeight: number; floors: number; loads: BuildingLoads; picked: Pick | null; onPick: (p: Pick) => void; walls: boolean
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const view = useRef<View | null>(null)
+  const pick = useRef(onPick)
+  useEffect(() => { pick.current = onPick }, [onPick])
+
+  useEffect(() => {
+    const host = box.current!
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    host.appendChild(renderer.domElement)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 1000)
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8d8d8d, 2.2))
+    const sun = new THREE.DirectionalLight(0xffffff, 1.8)
+    sun.position.set(-8, 16, 12)
+    scene.add(sun)
+    const model = new THREE.Group()
+    scene.add(model)
+    const controls = new OrbitControls(camera, renderer.domElement)
+    renderer.domElement.style.touchAction = 'pan-y' // a finger moving up or down still scrolls the page
+    controls.maxPolarAngle = Math.PI * 0.56
+    const draw = () => renderer.render(scene, camera)
+    controls.addEventListener('change', draw)
+    view.current = { scene, camera, controls, draw, model, size: '' }
+
+    const fit = new ResizeObserver(() => {
+      const { clientWidth: w, clientHeight: h } = host
+      if (!w || !h) return // on a hidden page
+      renderer.setSize(w, h)
+      camera.aspect = w / h
+      camera.updateProjectionMatrix()
+      draw()
+    })
+    fit.observe(host)
+
+    let from = [0, 0]
+    const down = (e: PointerEvent) => { from = [e.clientX, e.clientY] }
+    const up = (e: PointerEvent) => {
+      if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 6) return // that was a turn
+      const r = renderer.domElement.getBoundingClientRect()
+      const ray = new THREE.Raycaster()
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera)
+      const hit = ray.intersectObjects(model.children).find((h) => h.object.userData.kind)
+      if (hit) pick.current(hit.object.userData as Pick)
+    }
+    renderer.domElement.addEventListener('pointerdown', down)
+    renderer.domElement.addEventListener('pointerup', up)
+    return () => {
+      fit.disconnect()
+      controls.dispose()
+      clear(model)
+      renderer.dispose()
+      renderer.domElement.remove()
+      view.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const v = view.current
+    if (!v) return
+    clear(v.model)
+    const along = (gaps: number[]) => gaps.reduce((out, g) => [...out, out[out.length - 1] + g], [0])
+    const X = along(grid.xs), Y = along(grid.ys)
+    const W = X[X.length - 1], D = Y[Y.length - 1], H = floors * storeyHeight
+    const { sizes } = loads
+    const slab = sizes.slab / 1000, bD = sizes.beamD / 1000, bB = sizes.beamB / 1000
+    const add = (size: [number, number, number], at: [number, number, number], colour: number, part?: Pick, see = 1) => {
+      const chosen = part && picked?.kind === part.kind && picked.id === part.id
+      const material = new THREE.MeshLambertMaterial({ color: chosen ? COLOURS.picked : colour, transparent: see < 1 && !chosen, opacity: chosen ? 1 : see, depthWrite: see === 1 || !!chosen })
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material)
+      mesh.position.set(at[0] - W / 2, at[1], at[2] - D / 2)
+      mesh.userData = part ? { ...part } : {}
+      v.model.add(mesh)
+    }
+    // The outcome of the engine is for the last grid it saw; skip parts that a newer grid no longer has.
+    const has = (s: [number, number]) => s[0] < X.length && s[1] < Y.length
+    const most = Math.max(...loads.columns.map((c) => c.footing.dead + c.footing.live))
+    for (const c of loads.columns.filter((c) => has(c.at))) {
+      const [px, pz] = [X[c.at[0]], Y[c.at[1]]]
+      const s = c.size / 1000
+      const part: Pick = { kind: 'column', id: c.id }
+      for (const st of c.storeys) {
+        const heat = new THREE.Color(COLOURS.light).lerp(new THREE.Color(COLOURS.heavy), (st.dead + st.live) / most).getHex()
+        add([s, storeyHeight, s], [px, (st.level - 0.5) * storeyHeight, pz], heat, part)
+      }
+      add([s, 1, s], [px, -0.5, pz], COLOURS.column, part)
+      add([c.footing.side / 1000, 0.4, c.footing.side / 1000], [px, -1.2, pz], COLOURS.footing, part)
+    }
+    for (let level = 1; level <= floors; level++) {
+      const top = level * storeyHeight
+      for (const b of loads.beams.filter((b) => has(b.from) && has(b.to))) {
+        const x = b.from[1] === b.to[1]
+        const L = x ? X[b.to[0]] - X[b.from[0]] : Y[b.to[1]] - Y[b.from[1]]
+        const mid: [number, number] = [(X[b.from[0]] + X[b.to[0]]) / 2, (Y[b.from[1]] + Y[b.to[1]]) / 2]
+        add(x ? [L, bD, bB] : [bB, bD, L], [mid[0], top - bD / 2 - 0.005, mid[1]], COLOURS.beam, { kind: 'beam', id: b.id })
+        if (walls && b.outer) {
+          const h = storeyHeight - bD
+          add(x ? [L, h, 0.1] : [0.1, h, L], [mid[0], top - storeyHeight + h / 2, mid[1]], COLOURS.wall, undefined, 0.35)
+        }
+      }
+      for (const s of loads.slabs.filter((s) => s.bay[0] < grid.xs.length && s.bay[1] < grid.ys.length)) {
+        const [i, j] = s.bay
+        add([grid.xs[i], slab, grid.ys[j]], [X[i] + grid.xs[i] / 2, top - slab / 2, Y[j] + grid.ys[j] / 2], COLOURS.slab, { kind: 'slab', id: s.id }, 0.75)
+      }
+    }
+    const ground = new THREE.GridHelper(Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, 0x888888, 0x888888)
+    ;(ground.material as THREE.Material).transparent = true
+    ;(ground.material as THREE.Material).opacity = 0.25
+    v.model.add(ground)
+    // Stand back only when the building changes size, so a chosen view stays.
+    const size = `${W.toFixed(1)},${D.toFixed(1)},${H.toFixed(1)}`
+    if (v.size !== size) {
+      const first = !v.size
+      const reach = Math.hypot(W, D, H + 1.5)
+      const way = first ? new THREE.Vector3(0.75, 0.5, 1) : v.camera.position.clone().sub(v.controls.target)
+      v.controls.target.set(0, H / 2 - 0.4, 0)
+      v.camera.position.copy(v.controls.target).add(way.normalize().multiplyScalar(reach * 1.75))
+      v.controls.update()
+      v.size = size
+    }
+    v.draw()
+  }, [grid, storeyHeight, floors, loads, picked, walls])
+
+  return <div ref={box} className="scene" role="img" aria-label="The building in 3D" />
+}

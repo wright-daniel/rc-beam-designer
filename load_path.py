@@ -51,6 +51,17 @@ def _out(to: str, ways: list[dict[str, Any]], notes: list[str]) -> dict[str, Any
     return {"to": to, "ways": ways, "notes": notes} if ways else None
 
 
+def slab_share(lx: float, ly: float, long_edge: bool) -> tuple[float, float]:
+    """Metres of slab width that one edge beam carries: as an even load with
+    the same mid-span moment, and the true average."""
+    r = ly / lx
+    if r > 2:
+        return (lx / 2, lx / 2) if long_edge else (0.0, 0.0)
+    if long_edge:
+        return lx / 2 * (1 - 1 / (3 * r * r)), lx / 2 * (1 - 1 / (2 * r))
+    return lx / 3, lx / 4
+
+
 def from_slab(i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
     if r["verdict"] == "UNSAFE":
         return None
@@ -72,8 +83,7 @@ def from_slab(i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
         return _out("beam", [_way("Beam under a long edge", f"A long slab carries its load the short way, so this beam gets {share:g} of it.",
                                   {"dead": share * g * lx, "live": share * q * lx}, {**base, "span": ly, "torsion": ""}, None, count)],
                     [walls, "The beams under the short edges get very little: design them for their own weight and walls."])
-    ratio = ly / lx
-    long, short = lx / 2 * (1 - 1 / (3 * ratio * ratio)), lx / 3
+    long, short = slab_share(lx, ly, True)[0], slab_share(lx, ly, False)[0]
     return _out("beam", [
         _way("Beam under a long edge", "The load splits at 45° from the corners (Cl. 24.5), so this beam gets a trapezium of slab.",
              {"dead": g * long, "live": q * long}, {**base, "span": ly, "torsion": ""}, None, count),

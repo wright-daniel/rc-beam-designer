@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IN_BROWSER } from './api'
-import type { Member } from './api'
 import { BeamPage } from './Beam'
+import { BuildingPage } from './Building'
 import { ColumnPage } from './Column'
 import { FootingPage } from './Footing'
 import { ProjectBar } from './Project'
 import { SlabPage } from './Slab'
-import { MEMBERS, readItems, sameItem, title } from './saved'
-import type { Item } from './saved'
+import { PAGE_NAMES, readItems, sameItem, title } from './saved'
+import type { Item, PageName } from './saved'
 import type { PageProps } from './shared'
 import './App.css'
 
@@ -44,17 +44,18 @@ export interface Saved extends PageState {
   slab?: PageState
   column?: PageState
   footing?: PageState
-  member?: Member
+  building?: PageState
+  member?: PageName
   items?: Item[]
 }
 
-const PAGES = { beam: BeamPage, slab: SlabPage, column: ColumnPage, footing: FootingPage }
+const PAGES = { building: BuildingPage, beam: BeamPage, slab: SlabPage, column: ColumnPage, footing: FootingPage }
 
 /** A page is started afresh (new key) when its form is filled in from outside. */
 interface Start { key: number; saved?: PageState; note?: string }
 
 /** The next free name: B1 becomes B2. */
-function freeMark(items: Item[], member: Member, mark = '') {
+function freeMark(items: Item[], member: PageName, mark = '') {
   let next = mark
   while (items.some((i) => sameItem(i, member, next))) {
     const [, head, n] = /^(.*?)(\d*)$/.exec(next)!
@@ -65,11 +66,11 @@ function freeMark(items: Item[], member: Member, mark = '') {
 
 export default function App(props: { saved?: Saved; onChange?: (s: Saved) => void } = {}) {
   const { saved, onChange } = props
-  const [member, setMember] = useState<Member>(saved?.member ?? 'beam')
+  const [member, setMember] = useState<PageName>(saved?.member ?? 'beam')
   const [items, setItems] = useState<Item[]>(() => readItems(saved?.items))
   const [message, setMessage] = useState('')
-  const [starts, setStarts] = useState<Record<Member, Start>>(() => ({
-    beam: { key: 0, saved }, slab: { key: 0, saved: saved?.slab }, column: { key: 0, saved: saved?.column }, footing: { key: 0, saved: saved?.footing },
+  const [starts, setStarts] = useState<Record<PageName, Start>>(() => ({
+    building: { key: 0, saved: saved?.building }, beam: { key: 0, saved }, slab: { key: 0, saved: saved?.slab }, column: { key: 0, saved: saved?.column }, footing: { key: 0, saved: saved?.footing },
   }))
   const engine = useEngineStatus()
   const kept = useRef<Saved>({ ...saved })
@@ -79,10 +80,10 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
   }, [onChange])
   // The beam's form sits at the top level, where it was before the other pages existed.
   const keepers = useMemo(() => Object.fromEntries(
-    MEMBERS.map((m) => [m, (s: PageState) => keep(m === 'beam' ? s : { [m]: s })])) as Record<Member, (s: PageState) => void>, [keep])
-  const pageOf = (m: Member): PageState => (m === 'beam' ? { form: kept.current.form, meta: kept.current.meta } : kept.current[m]) ?? {}
+    PAGE_NAMES.map((m) => [m, (s: PageState) => keep(m === 'beam' ? s : { [m]: s })])) as Record<PageName, (s: PageState) => void>, [keep])
+  const pageOf = (m: PageName): PageState => (m === 'beam' ? { form: kept.current.form, meta: kept.current.meta } : kept.current[m]) ?? {}
 
-  function go(m: Member) {
+  function go(m: PageName) {
     setMember(m)
     keep({ member: m })
   }
@@ -93,13 +94,13 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
     setMessage(text)
   }
 
-  function start(m: Member, page: PageState, note?: string) {
+  function start(m: PageName, page: PageState, note?: string) {
     setStarts((s) => ({ ...s, [m]: { key: s[m].key + 1, saved: page, note } }))
     go(m)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  function save(m: Member) {
+  function save(m: PageName) {
     const { form, meta } = pageOf(m)
     const mark = meta?.member?.trim()
     if (!form || !mark) return
@@ -125,7 +126,7 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
       <header>
         <div>
           <h1>RC Design Suite</h1>
-          <p className="subtitle">Beams, slabs, columns and footings · IS 456:2000 · IS 13920:2016</p>
+          <p className="subtitle">Buildings, beams, slabs, columns and footings · IS 456:2000 · IS 13920:2016</p>
         </div>
         {engine && (
           <div className={`engine-status ${engine.state}`} role="status">
@@ -140,13 +141,13 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
         onRemove={(gone) => changeItems(items.filter((i) => i !== gone), `${gone.meta.member} removed.`)} />
 
       <nav className="view-switch members" aria-label="What to design">
-        {MEMBERS.map((m) => (
+        {PAGE_NAMES.map((m) => (
           <button key={m} type="button" aria-pressed={member === m} onClick={() => go(m)}>{title(m)}</button>
         ))}
       </nav>
 
       {/* All stay mounted, so switching does not lose a design. */}
-      {MEMBERS.map((m) => {
+      {PAGE_NAMES.map((m) => {
         const Page = PAGES[m]
         return (
           <div key={m} hidden={member !== m}>
