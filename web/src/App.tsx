@@ -13,7 +13,7 @@ type Form = Record<string, string>
 
 const DEFAULTS: Form = {
   b: '230', D: '450', cover: '30', exposure: 'moderate', mainBarDia: '16', fck: '25', fy: '500', mu: '95',
-  vu: '80', stirrupDia: '8', stirrupLegs: '2', stirrupFy: '',
+  vu: '80', tu: '', torsion: '', stirrupDia: '8', stirrupLegs: '2', stirrupFy: '',
   span: '5', supportType: 'simply_supported', supportWidth: '230', dPrime: '',
   ductile: '', sectionType: 'rectangular', Df: '125', bf: '',
   from: 'loads', dead: '12', live: '8', selfWeight: 'yes', spanPosition: 'end',
@@ -57,11 +57,12 @@ function toInput(f: Form): BeamInput {
   if (f.ductile === 'yes') input.ductile = true
   if (f.exposure) input.exposure = f.exposure as BeamInput['exposure']
   if (f.from === 'loads') {
-    input.loads = { dead: num('dead') ?? 0, live: num('live') ?? 0, selfWeight: f.selfWeight === 'yes' }
+    input.loads = { dead: num('dead') ?? 0, live: num('live') ?? 0, selfWeight: f.selfWeight === 'yes', torsion: num('torsion') }
     if (f.supportType === 'continuous') input.loads.spanPosition = f.spanPosition as 'end' | 'interior'
   } else {
     input.mu = num('mu')
     input.vu = num('vu')
+    input.tu = num('tu')
   }
   if (f.sectionType !== 'rectangular') {
     input.sectionType = f.sectionType as BeamInput['sectionType']
@@ -232,7 +233,8 @@ function Exports(props: { data: BeamResponse; meta: ReportMeta; setMeta: (m: Rep
 function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void }) {
   const r = data.result
   const ps = r.providedSection
-  const utilisation = ps && ps.muR && data.input.mu ? (data.input.mu / ps.muR) * 100 : null
+  const mu = r.torsion?.me1 ?? data.input.mu
+  const utilisation = ps && ps.muR && mu ? (mu / ps.muR) * 100 : null
   const lo = r.loads
   const sup = r.supportSection
   return (
@@ -254,10 +256,11 @@ function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta
           <div><dt>Bottom bars</dt><dd>{r.tensionBars?.notation ?? 'No arrangement found'}</dd></div>
           <div><dt>Top bars</dt><dd>{r.compressionBars?.notation ?? r.topBars?.notation ?? (r.isDoubly ? 'No arrangement found' : 'Nominal hanger bars')}</dd></div>
           <div><dt>{r.ductile ? 'Hoops (IS 13920)' : 'Stirrups'}</dt><dd>{r.ductile?.notation ?? r.shear?.notation ?? 'Not designed (no Vu given)'}</dd></div>
+          {r.torsion && <div><dt>Twisting Tu / shear with twisting Ve</dt><dd>{fmt(r.torsion.tu)} kN·m / {fmt(r.torsion.ve)} kN</dd></div>}
           {r.sideFaceBars && <div><dt>Side-face bars</dt><dd>{r.sideFaceBars.notation}</dd></div>}
           <div><dt>Ast required / provided</dt><dd>{fmt(r.astTotal, 0)} / {fmt(r.tensionBars?.totalArea, 0)} mm²</dd></div>
           <div><dt>Effective depth</dt><dd>{fmt(ps?.dProvided ?? r.d, 0)} mm</dd></div>
-          <div><dt>Moment Mu / Mu,R</dt><dd>{fmt(data.input.mu)} / {fmt(ps?.muR)} kN·m{utilisation !== null && ` (${fmt(utilisation, 0)}% used)`}</dd></div>
+          <div><dt>Moment {r.torsion ? 'with twisting' : 'Mu'} / Mu,R</dt><dd>{fmt(mu)} / {fmt(ps?.muR)} kN·m{utilisation !== null && ` (${fmt(utilisation, 0)}% used)`}</dd></div>
           <div><dt>Neutral axis xu / xu,max</dt><dd>{fmt(ps?.xu ?? r.xu, 0)} / {fmt(ps?.xuMax ?? r.xuMax, 0)} mm</dd></div>
         </dl>
         {r.tensionBars?.selectionNote && <p className="row-note">{r.tensionBars.selectionNote}</p>}
@@ -287,7 +290,7 @@ function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta
             <div><dt>Moment</dt><dd>{fmt(sup.mu)} kN·m hogging ({sup.label})</dd></div>
             <div><dt>Top bars at support</dt><dd>{sup.topBars?.notation ?? 'No arrangement found'}</dd></div>
             <div><dt>Bottom bars at support</dt><dd>{sup.bottomBars?.notation ?? 'Bottom bars carried through'}</dd></div>
-            <div><dt>Mu / Mu,R</dt><dd>{fmt(sup.mu)} / {fmt(sup.providedSection?.muR)} kN·m</dd></div>
+            <div><dt>{sup.torsion ? 'With twisting' : 'Mu'} / Mu,R</dt><dd>{fmt(sup.torsion?.me1 ?? sup.mu)} / {fmt(sup.providedSection?.muR)} kN·m</dd></div>
           </dl>
           {sup.verdict !== 'SAFE' && sup.verdictReason && <p className="row-note">{sup.verdictReason}</p>}
         </section>
@@ -487,6 +490,8 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
               <>
                 <NumberField name="dead" label="Dead load" unit="kN/m" hint="Slab share, finishes, walls" error={errors.loads} {...fieldProps} />
                 <NumberField name="live" label="Live load" unit="kN/m" {...fieldProps} />
+                <NumberField name="torsion" label="Twisting moment" unit="kN·m/m" optional
+                  hint="Balcony on one side: load per m² × (balcony width)² ÷ 2" error={errors.torsion} {...fieldProps} />
                 <label className="check">
                   <input type="checkbox" checked={form.selfWeight === 'yes'} onChange={(e) => set('selfWeight', e.target.checked ? 'yes' : '')} />
                   <span>Add the beam's own weight</span>
@@ -496,6 +501,7 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
               <>
                 <NumberField name="mu" label="Moment Mu" unit="kN·m" error={errors.mu} {...fieldProps} />
                 <NumberField name="vu" label="Shear Vu" unit="kN" optional hint="Leave blank to skip shear" error={errors.vu} {...fieldProps} />
+                <NumberField name="tu" label="Twisting Tu" unit="kN·m" optional hint="For a slab or balcony on one side" error={errors.tu} {...fieldProps} />
               </>
             )}
           </fieldset>

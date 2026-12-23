@@ -162,6 +162,12 @@ def validate_beam_input(input_dict):
     if input_dict.get("exposure") is not None and input_dict["exposure"] not in VALID_EXPOSURES:
         errors.append(ValidationError("exposure", f"Exposure must be one of: {', '.join(VALID_EXPOSURES)}"))
 
+    tu = input_dict.get("tu")
+    if tu is not None and tu < 0:
+        errors.append(ValidationError("tu", "Factored twisting moment (Tu) cannot be negative (kNm)"))
+    if tu and vu is None and not input_dict.get("loads"):
+        errors.append(ValidationError("vu", "Enter the shear Vu as well: twisting and shear are designed together"))
+
     if vu is not None and vu < 0:
         errors.append(ValidationError("vu", "Factored shear force (Vu) cannot be negative (kN)"))
 

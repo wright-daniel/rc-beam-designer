@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # reports/beam_pdf.py is left out.
 FILES = [
     "beam_design.py", "beam_loads.py", "code_limits.py", "constants.py", "database.py",
-    "ductile_beam.py", "flanged_beam.py", "reinforcement_optimizer.py", "schema.py", "validation.py",
+    "ductile_beam.py", "flanged_beam.py", "reinforcement_optimizer.py", "schema.py", "torsion.py", "validation.py",
     "drawing/__init__.py", "drawing/context_builder.py", "drawing/geometry_builder.py",
     "drawing/layout.py", "drawing/metadata_builder.py", "drawing/svg_renderer.py",
     "engineering/__init__.py", "engineering/rules/__init__.py", "engineering/rules/beam_rules.py",

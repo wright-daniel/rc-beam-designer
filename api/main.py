@@ -57,6 +57,7 @@ class BeamLoads(BaseModel):
 
     dead: float = Field(0, ge=0, description="Dead load excluding the beam's own weight (kN/m)")
     live: float = Field(0, ge=0, description="Live (imposed) load (kN/m)")
+    torsion: float = Field(0, ge=0, description="Twisting moment spread along the beam (kN·m per metre, unfactored)")
     selfWeight: bool = Field(True, description="Add the beam's own weight (25 kN/m³)")
     spanPosition: Optional[Literal["end", "interior"]] = Field(
         None, description="Continuous beams: end span or interior span (IS 456 Tables 12 and 13)")
@@ -74,6 +75,7 @@ class BeamInput(BaseModel):
     mu: Optional[float] = Field(None, gt=0, description="Factored bending moment Mu (kN·m); omit when loads are given",
                                 examples=[95])
     vu: Optional[float] = Field(None, ge=0, description="Factored shear Vu (kN); omit to skip shear")
+    tu: Optional[float] = Field(None, ge=0, description="Factored twisting moment Tu (kN·m), IS 456 Cl. 41; needs Vu")
     stirrupDia: Optional[int] = Field(None, description="Stirrup diameter (mm), default 8")
     stirrupLegs: Optional[int] = Field(None, description="Stirrup legs (2, 4 or 6), default 2")
     stirrupFy: Optional[int] = Field(None, description="Stirrup steel grade (N/mm²); capped at 415 in design")

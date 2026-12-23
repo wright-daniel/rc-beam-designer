@@ -63,6 +63,7 @@ def run_design(beam: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         loads.setdefault("selfWeight", True)
         inputs.pop("mu", None)
         inputs.pop("vu", None)
+        inputs.pop("tu", None)
         if not inputs.get("span"):
             errors.append({"field": "span", "message": "Enter the span to design from loads."})
         if not (loads.get("dead") or loads.get("live") or loads.get("selfWeight", True)):
@@ -82,6 +83,8 @@ def run_design(beam: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
             inputs["mu"] = (result["loads"]["muHogging"] if result["designSection"].startswith("support")
                             else result["loads"]["muSagging"])
             inputs["vu"] = result["loads"]["designShear"]
+            if result["loads"].get("tu"):
+                inputs["tu"] = result["loads"]["tu"]
         else:
             result = design_beam(inputs)
     except (ValueError, ZeroDivisionError) as exc:  # engine refuses the section

@@ -122,6 +122,19 @@ BEAM_RECOMMENDATION_RULES = {
             ("Re-check after redesign -- Mt/Mc shift with the new depth", "Low"),
         ],
     },
+    "torsionStirrups": {
+        "title": "Stirrups Too Far Apart for Twisting",
+        "required_label": "Max Allowed", "provided_label": "Spacing Adopted", "unit": "mm",
+        "actions": [
+            ("Increase stirrup diameter", "High"),
+            ("Increase beam width b", "High"),
+        ],
+    },
+    "torsionOppositeSteel": {
+        "title": "Opposite Face Too Weak for Twisting",
+        "required_label": "Me2", "provided_label": "Mu,R", "unit": "kN\u00b7m",
+        "actions": [("Increase beam width or depth", "High")],
+    },
     "nominalCover": {
         "title": "Cover Too Small for the Exposure",
         "required_label": "Cover Required", "provided_label": "Cover Given", "unit": "mm",

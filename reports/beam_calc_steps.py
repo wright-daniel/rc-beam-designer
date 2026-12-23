@@ -58,6 +58,27 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
     if lo:
         sections.append({"title": "Loads and design forces", "steps": _load_steps(lo, inputs)})
 
+    # Twisting: equivalent forces; from here on Mu means Me1.
+    tor = result.get("torsion")
+    if tor:
+        mu = tor["me1"]
+        same = ("The largest Mu, Vu and Tu are used together, on the safe side." if tor["fullReverse"]
+                else "Mu, Vu and Tu are taken as acting at the same section.")
+        sections.append({"title": "Twisting (torsion)", "steps": [
+            _step("Equivalent shear", "Ve = Vu + 1.6 Tu / b",
+                  f"{_n(tor['vu'])} + 1.6 x {_n(tor['tu'])}x10^3 / {_n(b,0)}", tor["ve"], "kN", "Cl. 41.3.1", same,
+                  key="ve"),
+            _step("Moment from twisting", "Mt = Tu (1 + D/b) / 1.7",
+                  f"{_n(tor['tu'])} x (1 + {_n(D,0)}/{_n(b,0)}) / 1.7", tor["mt"], "kN.m", "Cl. 41.4.2", key="mt"),
+            _step("Equivalent moment, main steel", "Me1 = Mu + Mt", f"{_n(tor['mu'])} + {_n(tor['mt'])}",
+                  tor["me1"], "kN.m", "Cl. 41.4.2", "Used as Mu in the steps that follow.", key="me1"),
+            _step("Equivalent moment, opposite face", "Me2 = Mt" if tor["fullReverse"] else "Me2 = Mt - Mu, if Mt > Mu",
+                  None, tor["me2"], "kN.m", "Cl. 41.4.2.1",
+                  "Near a support twisting is largest while the span moment is small, so all of Mt is used."
+                  if tor["fullReverse"] else None if tor["me2"] else "Mt is not more than Mu: no extra steel needed.",
+                  key="me2"),
+        ]})
+
     # 0. Flanged section ---------------------------------------------------
     if geo:
         fl: list[dict[str, Any]] = []
@@ -187,6 +208,11 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
     if cb.get("fits"):
         prov.append(_step("Compression bars provided", None, cb.get("notation"), cb["totalArea"], "mm2",
                           None, cb.get("selectionNote")))
+    opp = (result.get("checks") or {}).get("torsionOppositeSteel")
+    if opp:
+        obars = result.get("compressionBars") or result.get("topBars") or {}
+        prov.append(_step("Opposite-face bars for twisting", None, obars.get("notation"), obars.get("totalArea"), "mm2",
+                          "Cl. 41.4.2.1", f"Moment of resistance {_n(opp['provided'])} kN.m, needs {_n(opp['required'])} kN.m."))
     if ps:
         asc_term = ""
         if ps["ascProvided"]:
@@ -229,6 +255,9 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
     sh = result.get("shear")
     if sh:
         st = [
+            _step("Equivalent shear stress", "tau_ve = Ve / (b d)",
+                  f"{_n(tor['ve'])}x10^3 / ({_n(b,0)} x {_n(sh['d'])})", sh["tauV"], "N/mm2", "Cl. 41.3.1", key="tauV")
+            if tor else
             _step("Nominal shear stress", "tau_v = Vu / (b d)", f"{_n(sh['vu'])}x10^3 / ({_n(b,0)} x {_n(sh['d'])})",
                   sh["tauV"], "N/mm2", "Cl. 40.1", key="tauV"),
             _step("Maximum shear stress", "tau_c,max (Table 20)", f"M{fck}", sh["tauCMax"], "N/mm2",
@@ -246,7 +275,7 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
             st.append(_step("Stirrup area", "Asv = legs x pi/4 x phi_st^2",
                             f"{sh['legs']} x pi/4 x {sh['stirrupDia']}^2", sh["asv"], "mm2"))
             if sh.get("vus") is not None and inputs.get("ductile"):
-                st.append(_step("Shear carried by stirrups", "Vus = Vu (concrete not counted)",
+                st.append(_step("Shear carried by stirrups", "Vus = Ve (concrete not counted)" if tor else "Vus = Vu (concrete not counted)",
                                 f"{_n(sh['tauV'],3)} x {_n(b,0)} x {_n(sh['d'])} / 10^3",
                                 sh["vus"], "kN", "IS 13920 Cl. 6.3.4",
                                 "In an earthquake-resisting frame the stirrups carry all the shear.", key="vus"))
@@ -264,6 +293,7 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
                       0.87 * fyv * sh["asv"] / (0.4 * b), "mm", "Cl. 26.5.1.6"),
                 _step("Maximum spacing", "Sv,max = min(0.75 d, 300)", f"min(0.75 x {_n(sh['d'])}, 300)",
                       sh["maxSpacingClause"], "mm", "Cl. 26.5.1.5"),
+                *_torsion_stirrup_steps(tor, fyv),
                 *([_step("Spacing to hold compression bars", "Sv <= min(b, 16 x smallest bar, 300)", None,
                          sh["compressionLinkLimit"], "mm", "Cl. 26.5.1.2, 26.5.3.2(c)", key="compressionLinks")]
                   if sh.get("compressionLinkLimit") else []),
@@ -365,7 +395,7 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
     side = result.get("sideFaceBars")
     if side:
         lim.append(_step("Side-face steel", "0.1% of the web area, half on each face", f"0.001 x {_n(b,0)} x {_n(D,0)}",
-                         side["required"], "mm2", "Cl. 26.5.1.3", f"Provide {side['notation']}.", key="sideFace"))
+                         side["required"], "mm2", "Cl. 26.5.1.7(b)" if tor else "Cl. 26.5.1.3", f"Provide {side['notation']}.", key="sideFace"))
     if ch.get("lateralStability"):
         c = ch["lateralStability"]
         k = "min(25 b, 100 b^2/d)" if inputs.get("supportType") == "cantilever" else "min(60 b, 250 b^2/d)"
@@ -422,8 +452,12 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
         ps = sup.get("providedSection") or {}
         top = sup.get("topBars") or {}
         bot = sup.get("bottomBars") or {}
+        sup_mu = (sup.get("torsion") or {}).get("me1") or sup["mu"]
         sections.append({"title": "Support section (hogging moment)", "steps": [
             _step("Design moment at support", None, sup["label"], sup["mu"], "kN.m", "Cl. 22.5"),
+            *([_step("Equivalent moment with twisting", "Me1 = Mu + Mt",
+                     f"{_n(sup['mu'])} + {_n(sup['torsion']['mt'])}", sup["torsion"]["me1"], "kN.m", "Cl. 41.4.2")]
+              if sup.get("torsion") else []),
             _step("Section", "Slab in tension: rectangle of the web width", f"b = {_n(b,0)} mm", None, "",
                   "Cl. 23.1.2" if geo else None),
             _step("Limiting moment of resistance", "Mu,lim = 0.36 fck b xu,max (d - 0.42 xu,max)", None,
@@ -435,12 +469,30 @@ def build_beam_calc_steps(inputs: dict[str, Any], result: dict[str, Any]) -> lis
             _step("Bottom bars at support", None, bot.get("notation") or "-", bot.get("totalArea"), "mm2", None,
                   "Act as compression steel at the support."),
             _step("Moment of resistance", None, None, ps.get("muR"), "kN.m", "Annex G-1.1(b)",
-                  (f"{'OK' if ps.get('muR') and sup['mu'] <= ps['muR'] * (1 + 1e-9) else 'Not OK'}: "
-                   f"Mu = {_n(sup['mu'])} kN.m."), key="supportMuR"),
+                  (f"{'OK' if ps.get('muR') and sup_mu <= ps['muR'] * (1 + 1e-9) else 'Not OK'}: "
+                   f"{'Me1' if sup.get('torsion') else 'Mu'} = {_n(sup_mu)} kN.m."), key="supportMuR"),
         ]})
 
     explain(sections)
     return sections
+
+
+def _torsion_stirrup_steps(tor: dict[str, Any] | None, fyv: float) -> list[dict[str, Any]]:
+    st = (tor or {}).get("stirrups")
+    if not st:
+        return []
+    steps = [_step("Core between corner bars", "b1 x d1, centre to centre", f"b1 = {_n(st['b1'],0)}, d1 = {_n(st['d1'],0)} mm",
+                   None, "", "Cl. 41.4.3")]
+    if st.get("governsStrength"):
+        steps.append(_step(
+            "Spacing for shear and twisting", "Sv = Asv 0.87 fyv / (Tu / (b1 d1) + Vu / (2.5 d1))",
+            f"{_n(st['asvOuter'])} x 0.87 x {_n(fyv,0)} / ({_n(tor['tu'])}x10^6 / ({_n(st['b1'],0)} x {_n(st['d1'],0)}) + "
+            f"{_n(tor['vu'])}x10^3 / (2.5 x {_n(st['d1'],0)}))",
+            st["spacingStrength"], "mm", "Cl. 41.4.3", "Counts only the two outer legs.", key="torsionSpacing"))
+    steps.append(_step("Maximum spacing with twisting", "min(x1, (x1 + y1)/4, 300)",
+                       f"x1 = {_n(st['x1'],0)}, y1 = {_n(st['y1'],0)}", st["spacingLimit"], "mm", "Cl. 26.5.1.7(a)",
+                       "x1, y1: short and long sides of the closed stirrup.", key="torsionMaxSpacing"))
+    return steps
 
 
 def _load_steps(lo: dict[str, Any], inputs: dict[str, Any]) -> list[dict[str, Any]]:
@@ -484,6 +536,11 @@ def _load_steps(lo: dict[str, Any], inputs: dict[str, Any]) -> list[dict[str, An
             _step("Shear at support", "Vu = wu L / 2", f"{_n(lo['wu'],2)} x {_n(L,2)} / 2", lo["vu"], "kN",
                   key="vu"),
         ]
+    if lo.get("tu"):
+        cant = sup == "cantilever"
+        steps.append(_step("Twisting moment at support", "Tu = 1.5 t L" if cant else "Tu = 1.5 t L / 2",
+                           f"1.5 x {_n(lo['torsionLoad'],2)} x {_n(L,2)}" + ("" if cant else " / 2"), lo["tu"], "kN.m",
+                           None, "The supports must be able to hold the beam against twisting.", key="tu"))
     return steps
 
 

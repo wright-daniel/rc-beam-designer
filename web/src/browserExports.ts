@@ -158,6 +158,7 @@ export async function buildReportPdf(data: BeamResponse, meta: ReportMeta): Prom
     ['Materials', `M${inp.fck}, Fe${inp.fy}`],
     ['Design moment Mu', `${num(inp.mu, 1)} kN.m`],
     ['Design shear Vu', `${num(inp.vu, 1)} kN`],
+    ...(r.torsion ? [['Twisting moment Tu', `${num(r.torsion.tu, 1)} kN.m`] as [string, string]] : []),
     ['Effective depth d', `${num(r.d, 0)} mm`],
     ['Mu,lim', `${num(r.muLim, 1)} kN.m`],
     ['Tension steel', `${bars(r.tensionBars)} (${num(r.tensionBars?.totalArea, 0)} mm2)`],
