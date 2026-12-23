@@ -3,7 +3,9 @@ import type { FormEvent } from 'react'
 import { designBeam } from './api'
 import type { BeamInput, BeamResponse, ReportMeta } from './api'
 import { Learn } from './Learn'
-import { BARS, CONCRETE, EXPOSURE, STEEL, fmt, readErrors } from './shared'
+import { LoadDiagram } from './LoadDiagram'
+import { Suggestions } from './Suggestions'
+import { BARS, CONCRETE, EXPOSURE, LIMITS, STEEL, fmt, readErrors } from './shared'
 import type { Form, PageProps } from './shared'
 import { Badge, BbsTable, ChecksTable, Exports, Notes, NumberField, SelectField, Verdict, ViewSwitch } from './ui'
 
@@ -13,6 +15,8 @@ const DEFAULTS: Form = {
   span: '5', supportType: 'simply_supported', supportWidth: '230', dPrime: '',
   ductile: '', sectionType: 'rectangular', Df: '125', bf: '',
   from: 'loads', dead: '12', live: '8', selfWeight: 'yes', spanPosition: 'end',
+  eqMode: 'estimate', eqMoment: '', eqZone: 'III', eqSoil: 'medium', eqImportance: '1', eqStoreys: '3', eqStoreyHeight: '3',
+  eqBays: '3', eqFrameSpacing: '4', eqFloorWeight: '12',
   points: '0', ...Object.fromEntries([1, 2, 3, 4].flatMap((n) => [[`p${n}Dead`, ''], [`p${n}Live`, ''], [`p${n}At`, '']])),
 }
 
@@ -39,7 +43,16 @@ function toInput(f: Form): BeamInput {
         dead: num(`p${n}Dead`) ?? 0, live: num(`p${n}Live`) ?? 0, at: Number(f[`p${n}At`]),
       }))
     }
-    if (f.supportType === 'continuous') input.loads.spanPosition = f.spanPosition as 'end' | 'interior'
+    if (f.supportType === 'continuous') {
+      input.loads.spanPosition = f.spanPosition as 'end' | 'interior'
+      if (f.ductile === 'yes' && f.eqMode === 'given') input.loads.earthquake = { mode: 'given', moment: num('eqMoment') }
+      if (f.ductile === 'yes' && f.eqMode === 'estimate') {
+        input.loads.earthquake = {
+          mode: 'estimate', zone: f.eqZone, soil: f.eqSoil, importance: num('eqImportance'), storeys: num('eqStoreys'),
+          storeyHeight: num('eqStoreyHeight'), bays: num('eqBays'), frameSpacing: num('eqFrameSpacing'), floorWeight: num('eqFloorWeight'),
+        }
+      }
+    }
   } else {
     input.mu = num('mu')
     input.vu = num('vu')
@@ -51,6 +64,19 @@ function toInput(f: Form): BeamInput {
     input.bf = num('bf')
   }
   return input
+}
+
+/** What the form's loads look like on the beam. */
+function diagram(f: Form) {
+  const n = (k: string) => Number(f[k]) || 0
+  const depth = n('D') - (f.sectionType !== 'rectangular' ? n('Df') : 0) // the slab's weight is in its own load
+  const continuous = f.supportType === 'continuous'
+  return {
+    unit: 'kN/m', dead: n('dead'), live: n('live'), ownWeight: f.selfWeight === 'yes' ? (25 * n('b') * Math.max(depth, 0)) / 1e6 : 0,
+    span: n('span'), support: f.supportType === 'cantilever' ? 'cantilever' as const : 'simple' as const,
+    onLeft: continuous && f.spanPosition === 'interior', onRight: continuous,
+    points: Array.from({ length: n('points') }, (_, k) => ({ dead: n(`p${k + 1}Dead`), live: n(`p${k + 1}Live`), at: n(`p${k + 1}At`) })),
+  }
 }
 
 /** Loads at one spot, such as another beam resting on this one. */
@@ -84,7 +110,9 @@ function PointLoads({ form, set, error }: { form: Form; set: (k: string, v: stri
   )
 }
 
-function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void }) {
+function Results({ data, meta, setMeta, onUse, busy }: {
+  data: BeamResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void; onUse: (c: Record<string, number>) => void; busy: boolean
+}) {
   const r = data.result
   const ps = r.providedSection
   const mu = r.torsion?.me1 ?? data.input.mu
@@ -94,6 +122,7 @@ function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta
   return (
     <div className="results">
       <Verdict r={r} />
+      <Suggestions data={data.suggestions} onUse={onUse} busy={busy} />
 
       <section className="card">
         <h2>Design summary</h2>
@@ -127,6 +156,32 @@ function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta
             <div><dt>Shear at support</dt><dd>{fmt(lo.vu)} kN</dd></div>
             {lo.capacityShear && <div><dt>Capacity-design shear (IS 13920)</dt><dd>{fmt(lo.capacityShear.vu)} kN</dd></div>}
           </dl>
+          {lo.earthquake && (
+            <>
+              <h3>With the earthquake</h3>
+              <p className="row-note">
+                The earthquake bends each end of the beam by ±{fmt(lo.earthquake.me)} kN·m
+                {lo.earthquake.source === 'estimate' ? `, estimated for zone ${lo.earthquake.zone}. Confirm it with a frame analysis.` : ', from your frame analysis.'}
+              </p>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Combination</th><th className="num">Sagging</th><th className="num">Hogging</th><th className="num">Shear</th></tr></thead>
+                  <tbody>
+                    {[{ name: '1.5 (DL + LL)', sagging: lo.earthquake.gravity.muSagging, hogging: lo.earthquake.gravity.muHogging, shear: lo.earthquake.gravity.vu },
+                      ...lo.earthquake.combinations].map((c) => (
+                      <tr key={c.name}>
+                        <td>{c.name}</td>
+                        <td className="num">{fmt(c.sagging)} <span className="unit">kN·m</span></td>
+                        <td className="num">{fmt(c.hogging)} <span className="unit">kN·m</span></td>
+                        <td className="num">{fmt(c.shear)} <span className="unit">kN</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="row-note">DL: dead load, LL: live load, EL: earthquake. The beam is designed for the largest in each column.</p>
+            </>
+          )}
           {lo.points && data.input.supportType === 'continuous' && (
             <p className="row-note">With point loads, a continuous beam is worked out as five equal spans that all carry these loads.</p>
           )}
@@ -178,21 +233,6 @@ function Results({ data, meta, setMeta }: { data: BeamResponse; meta: ReportMeta
         </section>
       )}
 
-      {data.recommendations.length > 0 && (
-        <section className="card">
-          <h2>What to change</h2>
-          {data.recommendations.map((rec, i) => (
-            <div key={i} className="rec">
-              <div className="rec-title"><Badge status={rec.status} /> {rec.title}</div>
-              {rec.detail && <p>{rec.detail}</p>}
-              {rec.actions && (
-                <ul>{rec.actions.map(([text, prio], j) => <li key={j}>{text} <span className="prio">{prio}</span></li>)}</ul>
-              )}
-            </div>
-          ))}
-        </section>
-      )}
-
       <Notes data={data} />
     </div>
   )
@@ -211,8 +251,24 @@ export function BeamPage({ saved, onChange, loadingEngine }: PageProps) {
 
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }))
 
-  async function onSubmit(e: FormEvent) {
+  function onSubmit(e: FormEvent) {
     e.preventDefault()
+    void design(form)
+  }
+
+  function useSuggestion(changes: Record<string, number>) {
+    const next = { ...form, ...Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, String(v)])) }
+    setForm(next)
+    void design(next)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function setDuctile(on: boolean) {
+    // Frame beams are joined to their columns, so they are continuous.
+    setForm((f) => ({ ...f, ductile: on ? 'yes' : '', ...(on && f.supportType === 'simply_supported' ? { supportType: 'continuous' } : {}) }))
+  }
+
+  async function design(form: Form) {
     setBusy(true)
     setErrors({})
     setGeneral(null)
@@ -229,7 +285,7 @@ export function BeamPage({ saved, onChange, loadingEngine }: PageProps) {
     }
   }
 
-  const fieldProps = { form, set }
+  const fieldProps = { form, set, limits: LIMITS.beam }
   return (
     <main>
         <form className="card form" onSubmit={onSubmit}>
@@ -272,8 +328,9 @@ export function BeamPage({ saved, onChange, loadingEngine }: PageProps) {
             />
             {form.from === 'loads' ? (
               <>
-                <NumberField name="dead" label="Dead load" unit="kN/m" hint="Slab share, finishes, walls" error={errors.loads} {...fieldProps} />
-                <NumberField name="live" label="Live load" unit="kN/m" {...fieldProps} />
+                <LoadDiagram d={diagram(form)} />
+                <NumberField name="dead" label="Dead load" unit="kN/m" hint="Slab share, finishes, walls" error={errors.dead} {...fieldProps} />
+                <NumberField name="live" label="Live load" unit="kN/m" error={errors.live} {...fieldProps} />
                 <NumberField name="torsion" label="Twisting moment" unit="kN·m/m" optional
                   hint="Balcony on one side: load per m² × (balcony width)² ÷ 2" error={errors.torsion} {...fieldProps} />
                 <label className="check">
@@ -317,15 +374,44 @@ export function BeamPage({ saved, onChange, loadingEngine }: PageProps) {
             <NumberField name="dPrime" label="Top steel cover d′" unit="mm" optional hint="Doubly reinforced only" error={errors.dPrime} {...fieldProps} />
           </fieldset>
 
-          <fieldset className="single">
+          <fieldset>
             <legend>Earthquake design</legend>
-            <label className="check">
-              <input type="checkbox" checked={form.ductile === 'yes'} onChange={(e) => set('ductile', e.target.checked ? 'yes' : '')} />
+            <label className="check wide">
+              <input type="checkbox" checked={form.ductile === 'yes'} onChange={(e) => setDuctile(e.target.checked)} />
               <span>
                 Beam is part of an earthquake-resisting frame: apply IS 13920 ductile detailing
                 <span className="hint">Needed in seismic zones III, IV and V</span>
               </span>
             </label>
+            {form.ductile === 'yes' && form.from === 'loads' && (form.supportType === 'continuous' ? (
+              <>
+                <div className="wide">
+                  <SelectField name="eqMode" label="Earthquake moments" options={['estimate', 'given', 'none']}
+                    render={(o) => ({ estimate: 'Estimate from the building', given: 'From my frame analysis', none: 'Leave out' })[o as string] ?? ''}
+                    {...fieldProps} />
+                </div>
+                {form.eqMode === 'given' && (
+                  <NumberField name="eqMoment" label="Moment at beam ends" unit="kN·m" hint="Earthquake only, before load factors" error={errors.eqMoment} {...fieldProps} />
+                )}
+                {form.eqMode === 'estimate' && (
+                  <>
+                    <SelectField name="eqZone" label="Seismic zone" options={['II', 'III', 'IV', 'V']} {...fieldProps} />
+                    <SelectField name="eqSoil" label="Soil" options={['hard', 'medium', 'soft']}
+                      render={(o) => ({ hard: 'Rock or hard', medium: 'Medium', soft: 'Soft' })[o as string] ?? ''} {...fieldProps} />
+                    <div className="wide">
+                      <SelectField name="eqImportance" label="Building use" options={['1', '1.2', '1.5']}
+                        render={(o) => ({ 1: 'Ordinary (I = 1.0)', 1.2: 'Many people inside (I = 1.2)', 1.5: 'Hospital, school, emergency (I = 1.5)' })[o] ?? ''}
+                        {...fieldProps} />
+                    </div>
+                    <NumberField name="eqStoreys" label="Storeys" unit="" error={errors.eqStoreys} {...fieldProps} />
+                    <NumberField name="eqStoreyHeight" label="Storey height" unit="m" error={errors.eqStoreyHeight} {...fieldProps} />
+                    <NumberField name="eqBays" label="Spans in the frame" unit="" hint="Beams in one line" error={errors.eqBays} {...fieldProps} />
+                    <NumberField name="eqFrameSpacing" label="Gap between frames" unit="m" error={errors.eqFrameSpacing} {...fieldProps} />
+                    <NumberField name="eqFloorWeight" label="Floor weight" unit="kN/m²" hint="With walls and frame, 10 to 15 is usual" error={errors.eqFloorWeight} {...fieldProps} />
+                  </>
+                )}
+              </>
+            ) : <span className="hint wide">Choose Continuous support to include earthquake moments.</span>)}
           </fieldset>
 
           {general && <div className="form-error">{general}</div>}
@@ -334,7 +420,7 @@ export function BeamPage({ saved, onChange, loadingEngine }: PageProps) {
 
         <div className="output">
           <ViewSwitch view={view} setView={setView} />
-          {data ? (view === 'learn' ? <Learn key={runs} data={data} /> : <Results data={data} meta={meta} setMeta={setMeta} />) : view === 'learn' ? (
+          {data ? (view === 'learn' ? <Learn key={runs} data={data} /> : <Results data={data} meta={meta} setMeta={setMeta} onUse={useSuggestion} busy={busy} />) : view === 'learn' ? (
             <div className="card empty">
               <h2>Enter a beam and press Design</h2>
               <p>Learn mode then walks through the whole design of your beam: what each step is for, the formula, your numbers in it, and the code clause. You can also hide the answers and work them out yourself.</p>

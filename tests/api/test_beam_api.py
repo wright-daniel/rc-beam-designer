@@ -143,3 +143,11 @@ def test_slab_design_and_schedule():
     x = client.post("/api/slab/bbs.xlsx", json={"slab": slab})
     assert x.status_code == 200 and x.content[:2] == b"PK"
     assert client.post("/api/slab/design", json={**slab, "ly": 2}).status_code == 422
+
+
+def test_earthquake_estimate_through_the_api():
+    beam = dict(b=300, D=500, cover=30, mainBarDia=16, fck=25, fy=500, span=5, supportType="continuous", ductile=True,
+                loads=dict(dead=12, live=8, earthquake=dict(zone="IV", storeys=3, storeyHeight=3, bays=3, frameSpacing=4,
+                                                            floorWeight=12)))
+    r = client.post("/api/beam/design", json=beam)
+    assert r.status_code == 200 and r.json()["result"]["loads"]["earthquake"]["vb"] > 0

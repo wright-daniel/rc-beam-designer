@@ -202,7 +202,7 @@ def _design_beam_once(input_dict):
         result["verdict"], result["verdictReason"] = _compute_verdict(result["checks"])
 
     # Step 5e: crack width under service loads (Cl. 35.3.2, Annex F)
-    add_beam_crack_check(input_dict, result, input_dict["mu"])
+    add_beam_crack_check(input_dict, result, input_dict["mu"] * input_dict.get("_everydayShare", 1.0))
     result["verdict"], result["verdictReason"] = _compute_verdict(result["checks"])
 
     # Step 6: Consolidated Detailing Summary -- pulls bar notations, shear
@@ -911,7 +911,8 @@ def _tension_anchorage(input_dict, result, tension_bars):
         elif not ok_b:
             check["message"] = (f"The bars must enter the support by Ld/3 = {ld / 3:.0f} mm; there is room for {embed:.0f} mm "
                                 "with a bend. Widen the support or use smaller bars.")
-            check["deficit"] = ld / 3 - embed
+            check.update(deficit=ld / 3 - embed, required=ld / 3, provided=embed,
+                         name=f"Development Length - {face} Bars into the Support, Ld/3")
         elif not pi_ok:
             check["deficit"] = None
             check["message"] = pi_message

@@ -1,0 +1,15 @@
+{
+  "beam": {
+    "b": [150, 1000, "mm"], "D": [200, 2000, "mm"], "cover": [15, 75, "mm"], "Df": [75, 500, "mm"], "bf": [200, 5000, "mm"],
+    "span": [0.5, 20, "m"], "supportWidth": [100, 1500, "mm"], "dPrime": [25, 150, "mm"],
+    "mu": [0.1, 10000, "kN·m"], "vu": [0, 5000, "kN"], "tu": [0, 1000, "kN·m"],
+    "dead": [0, 300, "kN/m"], "live": [0, 300, "kN/m"], "torsion": [0, 100, "kN·m/m"],
+    "pointDead": [0, 3000, "kN"], "pointLive": [0, 3000, "kN"], "pointAt": [0.01, 20, "m"],
+    "eqMoment": [0.1, 3000, "kN·m"], "eqStoreys": [1, 10, "storeys"], "eqStoreyHeight": [2.4, 6, "m"], "eqBays": [1, 20, "bays"],
+    "eqFrameSpacing": [2, 12, "m"], "eqFloorWeight": [5, 30, "kN/m²"]
+  },
+  "slab": {
+    "lx": [0.5, 10, "m"], "ly": [0.5, 50, "m"], "D": [75, 500, "mm"], "cover": [15, 75, "mm"], "supportWidth": [75, 1500, "mm"],
+    "floorFinish": [0, 20, "kN/m²"], "liveLoad": [0, 50, "kN/m²"]
+  }
+}

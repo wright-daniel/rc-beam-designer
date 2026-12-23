@@ -131,6 +131,8 @@ function beamSummary(data: BeamResponse): Row[] {
   if (r.shear?.notation) summary.push(['Stirrups', pdfText(r.shear.notation)])
   if (r.ductile) summary.push(['Ductile stirrups', pdfText(r.ductile.notation)])
   if (r.supportSection) summary.push(['Top steel at support', `${bars(r.supportSection.topBars)} for ${num(r.supportSection.mu, 1)} kN.m`])
+  const eq = r.loads?.earthquake
+  if (eq) summary.push(['Earthquake moment', `${num(eq.me, 1)} kN.m at each end, ${eq.source === 'given' ? 'from frame analysis' : `estimated, zone ${eq.zone}`}`])
   return summary
 }
 

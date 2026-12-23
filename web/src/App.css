@@ -126,3 +126,27 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 .point .secondary { align-self: end; }
 [hidden] { display: none !important; }
 @media (max-width: 860px) { td:first-child:not(:only-child) { min-width: 150px; } .total-row td:first-child { min-width: 0; } }
+
+/* Loads on the member, redrawn as the numbers change */
+.load-diagram { margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.load-diagram svg { display: block; width: 100%; height: auto; }
+.load-diagram text { font-size: 11px; fill: var(--text); }
+.load-diagram .dead { --c: var(--accent); }
+.load-diagram .live { --c: var(--warn); }
+.load-diagram .band { fill: color-mix(in srgb, var(--c) 16%, transparent); stroke: var(--c); }
+.load-diagram .dead line, .load-diagram .live line { stroke: var(--c); }
+.load-diagram .dead path, .load-diagram .live path { fill: var(--c); }
+.load-diagram .point-load line { stroke: var(--text); stroke-width: 2; }
+.load-diagram .point-load path { fill: var(--text); }
+.load-diagram .member { fill: var(--muted); }
+.load-diagram .member.on { opacity: 0.35; }
+.load-diagram .support { fill: var(--muted-bg); stroke: var(--muted); }
+.load-diagram .dim line { stroke: var(--muted); }
+.load-diagram figcaption { display: grid; gap: 2px; margin-top: 6px; font-size: 0.78rem; color: var(--muted); }
+.load-diagram .key::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--c); }
+
+.results h3 { margin: 14px 0 6px; font-size: 0.95rem; }
+.option { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.option-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
+.option button { width: auto; margin-top: 10px; padding: 8px 14px; }
+.notes li + li { margin-top: 6px; }

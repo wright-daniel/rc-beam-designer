@@ -98,5 +98,6 @@ def add_beam_crack_check(inputs: dict[str, Any], result: dict[str, Any], mu: flo
     geo = result.get("flange")
     r = crack_width(mu / 1.5, b, inputs["D"], ps["dProvided"], sel["totalArea"], dia, clear, spacing, inputs["fck"],
                     edge=True, bf=geo["bf"] if geo else None, df=geo["Df"] if geo else 0.0)
+    r["factoredMoment"] = mu
     result["crack"] = r
     result["checks"]["crackWidth"] = crack_check(r, inputs.get("exposure"))

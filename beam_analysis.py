@@ -22,7 +22,7 @@ SPANS = 5
 Point = tuple[float, float]  # (load kN, distance from the left support m)
 
 
-def _free_shear_left(w: float, pts: list[Point], L: float) -> float:
+def shear_left(w: float, pts: list[Point], L: float) -> float:
     return w * L / 2 + sum(p * (L - a) / L for p, a in pts)
 
 
@@ -33,7 +33,7 @@ def moment_at(x: float, v_left: float, m_left: float, w: float, pts: list[Point]
 def peak_sagging(w: float, pts: list[Point], L: float, m_left: float = 0.0, m_right: float = 0.0) -> tuple[float, float]:
     """(largest sagging moment, where). It is at a point load, or between two
     of them where the shear passes zero."""
-    v0 = _free_shear_left(w, pts, L) + (m_right - m_left) / L
+    v0 = shear_left(w, pts, L) + (m_right - m_left) / L
     stops = [0.0] + sorted(a for _, a in pts) + [L]
     xs = list(stops)
     if w > 0:
@@ -45,7 +45,7 @@ def peak_sagging(w: float, pts: list[Point], L: float, m_left: float = 0.0, m_ri
 
 
 def simply_supported(w: float, pts: list[Point], L: float) -> dict[str, float]:
-    ra = _free_shear_left(w, pts, L)
+    ra = shear_left(w, pts, L)
     rb = w * L + sum(p for p, _ in pts) - ra
     m, x = peak_sagging(w, pts, L)
     return {"ra": ra, "rb": rb, "mu": m, "x": x, "vu": max(ra, rb)}
@@ -103,7 +103,7 @@ def continuous(wd: float, wl: float, pts_dead: list[Point], pts_live: list[Point
             m = _support_moments(spans, L)
             for i in targets:
                 w, pts = spans[i]
-                v0 = _free_shear_left(w, pts, L) + (m[i + 1] - m[i]) / L
+                v0 = shear_left(w, pts, L) + (m[i + 1] - m[i]) / L
                 vr = w * L + sum(p for p, _ in pts) - v0
                 sag = max(sag, peak_sagging(w, pts, L, m[i], m[i + 1])[0])
                 hog = max(hog, -m[i], -m[i + 1])

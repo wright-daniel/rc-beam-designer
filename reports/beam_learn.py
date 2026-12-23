@@ -153,6 +153,19 @@ STEP_WHY = {
 }
 
 
+STEP_WHY.update({
+    "Building period": "The time the building takes to sway once. Stiff, low buildings sway fast and feel more force.",
+    "Earthquake coefficient": "The share of the building's weight that pushes it sideways. It grows with the zone and soft soil.",
+    "Weight carried by this frame": "Heavier buildings are pushed harder, because the force comes from their own weight.",
+    "Base shear": "The total sideways push on this frame at the ground.",
+    "Earthquake moment at beam ends": "As the frame sways, the columns bend and the beams joined to them bend too.",
+    "With earthquake": "Earthquake and gravity act together. The code gives several mixes, because the worst one is not obvious.",
+    "Design sagging moment": "The bottom bars must cope with the worst mix.",
+    "Design hogging moment": "The top bars at the supports must cope with the worst mix.",
+    "Design shear with earthquake": "Swaying pushes one end of the beam up and the other down, which adds shear.",
+})
+
+
 def _why(label: str) -> str | None:
     best = max((k for k in STEP_WHY if label.startswith(k)), key=len, default=None)
     return STEP_WHY[best] if best else None
