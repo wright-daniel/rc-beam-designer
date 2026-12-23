@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useFormHistory } from './keys'
 import type { FormEvent } from 'react'
 import { designBeam } from './api'
 import type { BeamInput, BeamResponse, Changes, ReportMeta } from './api'
@@ -242,7 +243,7 @@ function Results({ data, meta, setMeta, onUse, onSend, busy }: {
   )
 }
 
-export function BeamPage({ saved, onChange, loadingEngine, note, onSave, onSend }: PageProps) {
+export function BeamPage({ saved, onChange, loadingEngine, active, note, onSave, onSend }: PageProps) {
   const [form, setForm] = useState<Form>(() => ({ ...DEFAULTS, ...saved?.form }))
   const [data, setData] = useState<BeamResponse | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -253,6 +254,7 @@ export function BeamPage({ saved, onChange, loadingEngine, note, onSave, onSend 
   const [meta, setMeta] = useState<ReportMeta>(() => ({ ...META_DEFAULTS, ...saved?.meta }))
   useEffect(() => { onChange?.({ form, meta }) }, [form, meta, onChange])
 
+  useFormHistory(form, setForm, active)
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }))
 
   function onSubmit(e: FormEvent) {

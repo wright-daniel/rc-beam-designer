@@ -46,6 +46,7 @@ def ideas_response(request: dict[str, Any]) -> list[dict[str, Any]]:
 
 def sketch_response(request: dict[str, Any]) -> dict[str, Any]:
     try:
-        return sketch.structure(request["walls"], int(request["floors"]))
+        plans = request.get("plans") or [request["walls"]] * int(request["floors"])
+        return sketch.structure(plans, request.get("spacing") or "usual")
     except sketch.SketchError as exc:
-        raise InputError([{"field": "sketch", "message": str(exc)}]) from exc
+        raise InputError([{"field": "sketch", "message": str(exc), "marks": exc.marks, "storey": exc.storey}]) from exc

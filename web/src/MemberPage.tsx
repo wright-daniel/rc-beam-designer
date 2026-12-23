@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useFormHistory } from './keys'
 import type { FormEvent, ReactNode } from 'react'
 import type { Changes, DesignResponse, Member, ReportMeta, Status } from './api'
 import { Learn } from './Learn'
@@ -21,7 +22,7 @@ export function MemberPage<T extends Response>(props: PageProps & {
   summary: (data: T) => ReactNode
   promise: string
 }) {
-  const { member, name, defaults, design, saved, onChange, loadingEngine } = props
+  const { member, name, defaults, design, saved, onChange, loadingEngine, active } = props
   const [form, setForm] = useState<Form>(() => ({ ...defaults, ...saved?.form }))
   const [data, setData] = useState<T | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -32,6 +33,7 @@ export function MemberPage<T extends Response>(props: PageProps & {
   const [meta, setMeta] = useState<ReportMeta>(() => ({ project: '', member: props.mark, preparedBy: '', ...saved?.meta }))
   useEffect(() => { onChange({ form, meta }) }, [form, meta, onChange])
 
+  useFormHistory(form, setForm, active)
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }))
 
   async function run(form: Form) {

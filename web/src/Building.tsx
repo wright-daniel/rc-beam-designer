@@ -1,25 +1,29 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, buildingIdeas, buildingLoads, describeBuilding, designBuilding, sketchBuilding } from './api'
-import type { BuildingDesign, BuildingInput, BuildingLoads, Idea, Changes, Member, Part, ReportMeta } from './api'
+import type { BuildingDesign, BuildingInput, BuildingLoads, Idea, Changes, Member, Part, ReportMeta, Sketched, Spacing } from './api'
 import { Checks, Legend } from './Checks'
-import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, heightsOf, isRoom, listOf, repeatUp, setFloors, wallsOf } from './grid'
+import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, heightsOf, isRoom, listOf, removeRoom, repeatUp, setFloors } from './grid'
 import type { Dir, Grid, Pick } from './grid'
 import { PartCard } from './PartCard'
 import type { Trial } from './PartCard'
 import { Plan } from './Plan'
 import type { Edit, Tool } from './Plan'
 import { SaveRow } from './Project'
+import { inBox, undoKey, useKeys } from './keys'
 import { Sketch } from './Sketch'
+import type { Mark } from './Sketch'
 import { CONCRETE, LIMITS, STEEL, fmt, readErrors } from './shared'
 import type { Form, PageProps } from './shared'
 import { partsOf } from './status'
+import { toast } from './toast'
 import { NumberBox, NumberField, SelectField } from './ui'
+import { floorsOf, floorsText, planOf, wallsOf } from './walls'
 
 const Scene = lazy(() => import('./Scene'))
 
 const DEFAULTS: Form = {
-  text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', sizes: '', sketch: '', sketchAt: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
+  text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
   heights: '', goneColumns: '', goneBeams: '', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
 }
@@ -65,7 +69,7 @@ const text = (c: Changes): Form => Object.fromEntries(Object.entries(c).map(([k,
 
 const TOOLS: Record<Tool, string> = { loads: 'Parts', rooms: 'Rooms', split: 'Split', balcony: 'Balcony' }
 const HELP: Record<Tool, string> = {
-  loads: 'Tap a part to see its checks, change its size or take it out. Type a size in the boxes, or drag a circle to move that line of columns. Tap a dashed part to put it back.',
+  loads: 'Tap a part to see its checks, change its size or take it out. Type a size in the boxes, or drag a circle to move that line of columns. Press Delete to take out the chosen part, and tap a dashed part to put it back.',
   rooms: 'Tap + to add a room, inside or outside the plan. Tap × to remove one.',
   split: 'Tap a room to split it. Tap it again to join the parts. Leave the box empty for the middle.',
   balcony: 'Tap + on an outer wall to hang a balcony there. No columns are added.',
@@ -95,7 +99,7 @@ function Steps({ steps, at, go }: { steps: Step[]; at: number; go: (k: number) =
   )
 }
 
-export function BuildingPage({ saved, onChange, note, onSave, onSend }: PageProps) {
+export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: PageProps) {
   const [form, setForm] = useState<Form>(() => ({ ...DEFAULTS, ...(saved?.form && !saved.form.inner ? BEFORE : {}), ...saved?.form }))
   const [meta, setMeta] = useState<ReportMeta>(() => ({ member: 'House 1', ...saved?.meta }))
   const [loads, setLoads] = useState<BuildingLoads | null>(null)
@@ -113,7 +117,12 @@ export function BuildingPage({ saved, onChange, note, onSave, onSend }: PageProp
   const [wide, setWide] = useState(false)
   const [wholeLine, setWholeLine] = useState(false)
   const [way, setWay] = useState<'words' | 'sketch'>('words')
-  const [why, setWhy] = useState<string[]>([])
+  /** Storey being drawn; 0 is the drawing that every floor follows. */
+  const [drawing, setDrawing] = useState(0)
+  const [spacing, setSpacing] = useState<Spacing>('usual')
+  /** What the app made of the drawing, until it is used or the drawing changes. */
+  const [offer, setOffer] = useState<{ of: string; made?: Sketched; failed?: { message: string; marks: number[][]; storey: number | null } } | null>(null)
+  const [onPaper, setOnPaper] = useState(false)
   const [ideas, setIdeas] = useState<Idea[]>([])
   const [{ steps, now }, setHistory] = useState<{ steps: Step[]; now: number }>(() => ({ steps: [{ label: 'Start', form }], now: 0 }))
   const planCard = useRef<HTMLElement>(null)
@@ -122,7 +131,7 @@ export function BuildingPage({ saved, onChange, note, onSave, onSend }: PageProp
   const turn = useRef(0)
   useEffect(() => { onChange({ form, meta }) }, [form, meta, onChange])
 
-  const { text: words, sketch: _sketch, sketchAt: _at, mode, soilRef: _ref, soilNotes: _notes, ...shape } = form
+  const { text: words, sketch: _sketch, sketchFloors: _own, sketchAt: _at, mode, soilRef: _ref, soilNotes: _notes, ...shape } = form
   const pro = mode === 'pro'
   const key = JSON.stringify(shape)
   const grid = useMemo(() => gridOf(JSON.parse(key)), [key])
@@ -235,19 +244,90 @@ export function BuildingPage({ saved, onChange, note, onSave, onSend }: PageProp
     setTool('loads')
     planCard.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
-  async function make() {
+  // The drawings: one for every floor, and those of floors that differ.
+  const ownPlans = floorsOf(form.sketchFloors)
+  const planFor = (n: number) => planOf(form.sketch, ownPlans, n)
+  const drawnFloor = Math.min(drawing, grid.floors)
+  const paper = drawnFloor ? planFor(drawnFloor) : form.sketch
+  const drawings = JSON.stringify([form.sketch, form.sketchFloors, grid.floors])
+  const offered = offer?.of === drawings ? offer : null
+  function draw(v: string, label: string, key?: string) {
+    if (!drawnFloor) return commit(label, { sketch: v }, key)
+    commit(`${label}, ${floorName(drawnFloor).toLowerCase()} floor`, { sketchFloors: floorsText({ ...ownPlans, [drawnFloor]: v }) }, key && `${key}-${drawnFloor}`)
+  }
+  async function make(spacing: Spacing) {
+    setSpacing(spacing)
     try {
-      const { changes, origin, why } = await sketchBuilding(wallsOf(form.sketch), grid.floors)
-      commit('Structure from the sketch', { ...fromEngine(changes), sketchAt: origin.join(',') })
-      setWhy(why)
-      setPicked(null)
-      setTool('loads')
-      say('Made from your sketch. The dashed lines are the walls you drew.')
-      planCard.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const made = await sketchBuilding(Array.from({ length: grid.floors }, (_, k) => wallsOf(planFor(k + 1))), spacing)
+      setOffer({ of: drawings, made })
     } catch (err) {
-      setWhy([err instanceof ApiError ? err.message : 'The engine is not ready yet. Try again in a few seconds.'])
+      const e = err instanceof ApiError ? err.fields[0] : null
+      const storey = e?.storey ?? null
+      setOffer({ of: drawings, failed: { message: e?.message ?? 'The engine is not ready yet. Try again in a few seconds.', marks: e?.marks ?? [], storey } })
+      if (storey && storey in ownPlans) setDrawing(storey)
     }
   }
+  function accept({ changes, origin }: Sketched) {
+    commit('Structure from the drawing', { ...fromEngine(changes), sketchAt: origin.join(',') })
+    setOffer(null)
+    setPicked(null)
+    setTool('loads')
+    setLevel(Math.max(drawnFloor, 1))
+    say('Made from your drawing. The dashed lines are the walls you drew.')
+    planCard.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  // The drawing for every floor is read once, as storey 1; circles show on the floor they belong to.
+  const marks: Mark[] = offered?.failed ? offered.failed.marks.map((at) => ({ at, bad: true }))
+    : (offered?.made?.marks ?? []).filter((m) => m.storey === Math.max(drawnFloor, 1) || (m.storey === 1 && planFor(1) === paper)).map(({ at }) => ({ at, bad: false }))
+
+  /** Take out the chosen part at once. Undo brings it back. */
+  async function takeOut() {
+    if (!picked) return
+    const { kind, id } = picked
+    const undo = { label: 'Undo', go: () => back.current() }
+    const floor = `${floorName(level).toLowerCase()} floor`
+    const done = (next: Grid, label: string, text: string) => { setGrid(next, label); setPicked(null); toast(text, undo) }
+    const without = <T,>(r: Record<string, T>, key: string) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== key)) as Record<string, T>
+    const at = (name: string) => [name.charCodeAt(0) - 65, Number(name.slice(1)) - 1]
+    const ends = id.replace(/\/.*/, '').split('-').map(at)
+    const [i, j] = ends[0]
+    if (kind === 'slab') {
+      const next = removeRoom(grid, i, j, level, false)
+      return next ? done(next, `Removed room ${id}, ${floor}`, `Room ${id} removed on the ${floor}.`) : toast('A building needs at least one room.')
+    }
+    if (kind === 'balcony') return done({ ...grid, balconies: without(grid.balconies, `${ends[1][1] === j ? 'x' : 'y'},${i},${j},${level}`) }, `Removed a balcony, ${floor}`, 'Balcony removed.')
+    if (kind === 'beam' && id.endsWith('/s')) return done({ ...grid, splits: without(grid.splits, `${i},${j},${level}`) }, `Removed the extra beam in ${id.replace('/s', '')}, ${floor}`, 'Extra beam removed. The room is one slab again.')
+    const next: Grid = kind === 'column' ? { ...grid, goneColumns: { ...grid.goneColumns, [`${i},${j}`]: 1 } }
+      : { ...grid, goneBeams: { ...grid.goneBeams, [`${ends[1][1] === j ? 'x' : 'y'},${i},${j},${level}`]: true } }
+    if (kind === 'beam' && ends[1][0] - i + ends[1][1] - j > 1) return toast(`Beam ${id} runs past a column that was taken out, so it has to stay.`)
+    try {
+      const why = (await buildingLoads(toInput({ ...form, ...gridText(next) }))).back.find((b) => !loads?.back.includes(b))
+      if (why) return toast(`This ${kind} has to stay: ${why.slice(why.indexOf(': ') + 2)}`)
+    } catch {
+      return toast('This could not be worked out. Check the boxes marked red, then try again.')
+    }
+    done(next, `Took out ${kind} ${id}${kind === 'beam' ? `, ${floor}` : ''}`, kind === 'column' ? `Column ${id} taken out. The beams beside it now span further; any part that turns red needs attention.`
+      : `Beam ${id} taken out on the ${floor}. The slabs beside it are now one.`)
+  }
+  function step(way: -1 | 1) {
+    if (!steps[now + way]) return toast(way < 0 ? 'Nothing more to undo.' : 'Nothing to redo.')
+    toast(way < 0 ? `Undone: ${steps[now].label}.` : `Redone: ${steps[now + 1].label}.`)
+    go(now + way)
+  }
+  const back = useRef(() => {})
+  useEffect(() => { back.current = () => step(-1) })
+  const paperKeys = way === 'sketch' && onPaper
+  useKeys(active, (e) => {
+    const way = undoKey(e)
+    if (way) return step(way)
+    if (paperKeys || inBox(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
+    const k = e.key.toLowerCase()
+    const to = ({ p: 'loads', r: 'rooms', s: 'split', b: 'balcony' } as Record<string, Tool>)[k]
+    if ((k === 'delete' || k === 'backspace') && picked) { e.preventDefault(); void takeOut() }
+    else if (k === 'escape') { setPicked(null); setTool('loads') }
+    else if (to) { setTool(to); say(null) }
+    else if (k === '[' || k === ']') { setLevel(Math.min(Math.max(level + (k === ']' ? 1 : -1), 1), grid.floors)); say(null) }
+  })
 
   async function describe(e: FormEvent) {
     e.preventDefault()
@@ -283,9 +363,10 @@ export function BuildingPage({ saved, onChange, note, onSave, onSend }: PageProp
   const innerOptions = [...Object.keys(INNER), ...(form.inner in INNER ? [] : [form.inner])]
   // The walls that were drawn, over the plan made from them. Once the plan has another size they no longer match.
   const [ox, oy] = (form.sketchAt || 'none').split(',').map(Number)
-  const moved = Number.isNaN(ox) ? [] : wallsOf(form.sketch).map(([x1, y1, x2, y2]) => [x1 - ox, y1 - oy, x2 - ox, y2 - oy])
-  const fits = (gaps: number[], ends: number[]) => Math.abs(Math.max(...ends) - gaps.reduce((a, b) => a + b, 0)) < 0.35
-  const drawn = moved.length && fits(grid.xs, moved.flatMap((w) => [w[0], w[2]])) && fits(grid.ys, moved.flatMap((w) => [w[1], w[3]])) ? moved : []
+  const onSheet = (s: string) => Number.isNaN(ox) ? [] : wallsOf(s).map(([x1, y1, x2, y2]) => [x1 - ox, y1 - oy, x2 - ox, y2 - oy])
+  const fits = (gaps: number[], ends: number[]) => Math.abs(Math.max(...ends) - gaps.reduce((a, b) => a + b, 0)) < 1.05
+  const everyWall = Array.from({ length: grid.floors }, (_, k) => onSheet(planFor(k + 1))).flat()
+  const drawn = everyWall.length && fits(grid.xs, everyWall.flatMap((w) => [w[0], w[2]])) && fits(grid.ys, everyWall.flatMap((w) => [w[1], w[3]])) ? onSheet(planFor(level)) : []
   const likeness = (s: number) => JSON.stringify([grid.xs.map((_, i) => grid.ys.map((_, j) => isRoom(grid, i, j, s))),
     [grid.splits, grid.partitions, grid.balconies, grid.goneBeams].map((r) => Object.entries(r).filter(([k]) => k.endsWith(`,${s}`)).map(([k, v]) => [k.slice(0, k.lastIndexOf(',')), v]).sort())])
   const differs = Array.from({ length: grid.floors - level }, (_, k) => level + 1 + k).some((s) => likeness(s) !== likeness(level))
@@ -311,14 +392,53 @@ export function BuildingPage({ saved, onChange, note, onSave, onSend }: PageProp
       <section className="card start">
         <div className="view-switch small" role="group" aria-label="How to start">
           <button type="button" aria-pressed={way === 'words'} onClick={() => setWay('words')}>Describe it</button>
-          <button type="button" aria-pressed={way === 'sketch'} onClick={() => setWay('sketch')}>Draw the walls</button>
+          <button type="button" aria-pressed={way === 'sketch'} onClick={() => { setWay('sketch'); setOnPaper(true) }}>Draw the walls</button>
         </div>
         {way === 'sketch' && (
-          <>
-            <p className="row-note">Draw the rooms as you want them. The app then decides where the columns, beams, slabs and footings go. That replaces the floor plan below; Undo brings it back.</p>
-            <Sketch value={form.sketch} busy={!loads} onMake={make} onChange={(v, label) => { setWhy([]); commit(label, { sketch: v }) }} />
-            {why.length > 0 && <ul className="notes" role="status">{why.map((w) => <li key={w}>{w}</li>)}</ul>}
-          </>
+          <div onPointerDown={() => setOnPaper(true)} onFocus={() => setOnPaper(true)}>
+            <p className="row-note">Draw the rooms as you want them; rough is fine. The app then shows where the columns, beams, slabs and footings go, and you decide whether to use it.</p>
+            <h3>Which floor are you drawing?</h3>
+            <div className="floors" role="group" aria-label="Floor to draw">
+              <button type="button" aria-pressed={!drawnFloor} onClick={() => setDrawing(0)}>Every floor</button>
+              {levels.map((n) => <button key={n} type="button" aria-pressed={n === drawnFloor} onClick={() => setDrawing(n)}>{floorName(n)}{n in ownPlans ? ' ✎' : ''}</button>)}
+              <button type="button" className="step" aria-label="Add a floor" disabled={grid.floors >= MAX_FLOORS} onClick={() => floors(grid.floors + 1)}>+</button>
+              <button type="button" className="step" aria-label="Remove the top floor" disabled={grid.floors <= 1} onClick={() => floors(grid.floors - 1)}>−</button>
+            </div>
+            <p className="row-note" role="status">
+              {!drawnFloor ? `This drawing is used on all ${grid.floors > 1 ? `${grid.floors} floors` : 'floors'}${levels.some((n) => n in ownPlans) ? `, except the ${levels.filter((n) => n in ownPlans).map((n) => floorName(n).toLowerCase()).join(', ')} floor, drawn separately` : ''}. To make one floor different, choose it above.`
+                : drawnFloor in ownPlans ? `Only the ${floorName(drawnFloor).toLowerCase()} floor. ${drawnFloor > 1 ? 'The grey lines are the floor below. ' : ''}`
+                  : `The ${floorName(drawnFloor).toLowerCase()} floor follows the drawing for every floor. Change anything here and it becomes a drawing for this floor only.`}
+              {drawnFloor > 0 && drawnFloor in ownPlans && <button type="button" className="link" onClick={() => {
+                const { [drawnFloor]: _, ...rest } = ownPlans
+                commit(`${floorName(drawnFloor)} floor follows the drawing for every floor`, { sketchFloors: floorsText(rest) })
+              }}>Use the drawing for every floor instead</button>}
+            </p>
+            <Sketch value={paper} below={drawnFloor > 1 && drawnFloor in ownPlans ? planFor(drawnFloor - 1) : ''} marks={marks} frame={offered?.made?.frame ?? null} storey={Math.max(drawnFloor, 1)}
+              active={active && paperKeys} onChange={draw} />
+            {!offered?.made && <button type="button" className="make" disabled={!loads || !levels.some((n) => planFor(n))} onClick={() => make(spacing)}>Place columns, beams, slabs and footings</button>}
+            {offered?.failed && <p className="too-small" role="alert">{offered.failed.message} Your drawing is kept as it is.</p>}
+            {offered?.made && (
+              <div className="offer" role="status">
+                <h3>Your structure is ready to look at</h3>
+                <p className="row-note">Squares are columns, each on its own footing. Blue lines are beams. {levels.some((n) => n in ownPlans) ? 'Choose a floor above to see its part. ' : ''}Nothing has changed yet.</p>
+                <div className="reach-row">
+                  <label>Columns
+                    <select value={spacing} onChange={(e) => make(e.target.value as Spacing)}>
+                      <option value="usual">Usual spacing, about 4 m</option>
+                      <option value="fewer">Fewer, with deeper beams</option>
+                      <option value="closer">Closer, with smaller beams</option>
+                    </select>
+                  </label>
+                </div>
+                <ul className="notes">{offered.made.why.map((w) => <li key={w}>{w}</li>)}</ul>
+                <div className="size-boxes">
+                  <button type="button" onClick={() => accept(offered.made!)}>Use this structure</button>
+                  <button type="button" className="secondary" onClick={() => setOffer(null)}>Keep drawing</button>
+                </div>
+                <p className="row-note">Using it replaces the floor plan below. Undo brings the old one back.</p>
+              </div>
+            )}
+          </div>
         )}
       <form className="describe" hidden={way !== 'words'} onSubmit={describe}>
         <label htmlFor="describe">Describe your building</label>
@@ -329,14 +449,14 @@ export function BuildingPage({ saved, onChange, note, onSave, onSend }: PageProp
         {heard && <p className="row-note" role="status">{heard}</p>}
       </form>
       </section>
-      <main className="building">
+      <main className="building" onPointerDown={() => setOnPaper(false)} onFocus={() => setOnPaper(false)}>
         <div className="output">
           <section className="card plan-card" ref={planCard}>
             <div className="project-head">
               <h2>Floor plan</h2>
               <div className="history">
-                <button type="button" className="secondary undo" disabled={!now} onClick={() => go(now - 1)}>Undo</button>
-                <button type="button" className="secondary undo" disabled={now >= steps.length - 1} onClick={() => go(now + 1)}>Redo</button>
+                <button type="button" className="secondary undo" title="Undo (Ctrl + Z)" disabled={!now} onClick={() => step(-1)}>Undo</button>
+                <button type="button" className="secondary undo" title="Redo (Ctrl + Y)" disabled={now >= steps.length - 1} onClick={() => step(1)}>Redo</button>
               </div>
             </div>
             <Steps steps={steps} at={now} go={go} />
@@ -381,6 +501,13 @@ export function BuildingPage({ saved, onChange, note, onSave, onSend }: PageProp
             <Plan grid={grid} level={level} loads={loads} picked={picked} onPick={setPicked} onGrid={setGrid} tool={tool} wide={wide} wholeLine={wholeLine} cut={cut} hangOut={hangOut} parts={parts} sketch={drawn} say={say} />
             <p className="row-note" role="status">{said ?? (tool === 'balcony' && level === 1 ? 'Balconies start on the 1st floor. Open a higher floor first.'
               : tool === 'split' && wholeLine ? 'Tap a room to put a line of columns through it. Tap an × in a circle to take that line out.' : HELP[tool])}</p>
+            {picked && tool === 'loads' && (
+              <div className="picked-row">
+                <strong>{{ slab: 'Room', beam: picked.id.endsWith('/s') ? 'Extra beam in' : 'Beam', column: 'Column', balcony: 'Balcony' }[picked.kind]} {picked.id.replace(/\/.*/, '')}</strong>
+                <button type="button" className="secondary danger" title="Delete key" onClick={() => takeOut()}>Delete</button>
+                <button type="button" className="secondary" onClick={() => setPicked(null)}>Close</button>
+              </div>
+            )}
             <div className="plan-extras">
               <NumberBox key={`${level} ${now}`} label={`Height of the ${floorName(level).toLowerCase()} floor`} value={grid.heights[level] ?? null} low={lowest} high={highest} placeholder={`${usual} (usual)`}
                 onChange={(v) => {

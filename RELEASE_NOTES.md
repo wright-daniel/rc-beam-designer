@@ -2,6 +2,14 @@
 
 ---
 
+## Unreleased: Phase 1 step 18 (wall drawing and keyboard shortcuts)
+
+- `sketch.py` reads rough drawings. Outline corners closer than 1 m share a column line instead of being refused; loose ends and door gaps up to about 1.5 m are closed; bays are filled when at least half of them is inside. What was closed or straightened is marked in amber. What cannot be read is marked in red, and the drawing is kept.
+- One drawing for every floor, or a drawing of its own for any floor. All floors share the same column lines, so columns stand on each other down to the footings.
+- The structure is shown over the drawing first, with a choice of column spacing, and is only used when accepted.
+- Drawing tools: select, move (joined walls stretch), typed lengths, box selection, zoom and pan, snapping to 1 m, 0.5 m or 0.1 m and to walls already drawn.
+- Keys on every page: undo, redo, save. On the building: Delete for the chosen column, beam, balcony or room, tools, floors. The list is under "?".
+
 ## Unreleased: Phase 1 step 17 (the building designs itself)
 
 - `building_design.py`: every slab, balcony, beam, column and footing is designed in full with the code of the design pages, and again after each change. Automatic sizes that fail grow until they pass; sizes chosen by the user are only judged. Columns are checked against the strength of the beams that meet them (IS 13920 Cl. 7.2.1).
