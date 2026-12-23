@@ -292,6 +292,17 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .tools button { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 8px 12px; font-size: 0.88rem; color: var(--text); background: transparent; border: 1px solid var(--line); }
 .tools button[aria-pressed='true'] { color: #fff; background: var(--accent); border-color: var(--accent); }
 .tools svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.tools kbd { padding: 0 5px; font-size: 0.72rem; color: inherit; background: transparent; border-color: currentColor; opacity: 0.55; }
+@media (hover: none), (max-width: 600px) { .tools kbd { display: none; } }
+.paper-place { position: relative; }
+.on-paper { position: absolute; width: 96px; padding: 6px 8px; font: inherit; font-size: 16px; font-weight: 700; text-align: center; color: var(--text); background: var(--card); border: 2px solid var(--accent); border-radius: 8px; transform: translate(-50%, -50%); }
+.paper .wall.cut { stroke: #d93a2f; stroke-width: 0.3; }
+.paper .row { fill: none; stroke: var(--accent); stroke-width: 0.18; stroke-linecap: square; }
+.paper .corner { fill: var(--field); stroke: var(--accent); stroke-width: 0.08; }
+.paper .length.quiet { fill: var(--muted); font-weight: 600; }
+.paper.select .length { cursor: text; }
+.changed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 10px 0; padding: 10px 14px; font-size: 0.92rem; border: 1px solid var(--warn-line); border-radius: 8px; }
+.changed button { width: auto; padding: 8px 16px; }
 .tools .zoom { display: flex; gap: 6px; margin-left: auto; }
 .start h3 { margin: 14px 0 6px; font-size: 0.95rem; }
 .start .make { width: auto; margin-top: 12px; padding: 10px 16px; }

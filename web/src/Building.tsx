@@ -28,7 +28,7 @@ import type { View3d } from './Scene'
 const Scene = lazy(() => import('./Scene'))
 
 const DEFAULTS: Form = {
-  text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
+  text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
   heights: '', goneColumns: '', goneBeams: '', foot: 'auto', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
 }
@@ -41,6 +41,8 @@ const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own 
 const FEET: Record<string, string> = { auto: 'Join them under one footing', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
 const MODES: Record<string, string> = { guided: 'Guided', pro: 'Professional' }
 const SOIL: Record<string, string> = { auto: 'From the kind of soil', hard: 'Rock or hard', medium: 'Medium', soft: 'Soft' }
+
+const markOf = (s: string) => { let h = 5381; for (let n = 0; n < s.length; n += 1) h = (h * 33 + s.charCodeAt(n)) >>> 0; return h.toString(36) }
 
 type Pick2 = { kind: Part['kind']; id: string; storey?: number }
 
@@ -136,7 +138,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const turn = useRef(0)
   useEffect(() => { onChange({ form, meta }) }, [form, meta, onChange])
 
-  const { text: words, sketch: _sketch, sketchFloors: _own, sketchAt: _at, mode, soilRef: _ref, soilNotes: _notes, ...shape } = form
+  const { text: words, sketch: _sketch, sketchFloors: _own, sketchAt: _at, sketchUsed: _used, mode, soilRef: _ref, soilNotes: _notes, ...shape } = form
   const pro = mode === 'pro'
   const key = JSON.stringify(shape)
   const grid = useMemo(() => gridOf(JSON.parse(key)), [key])
@@ -256,6 +258,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const drawnFloor = Math.min(drawing, grid.floors)
   const paper = drawnFloor ? planFor(drawnFloor) : form.sketch
   const drawings = JSON.stringify([form.sketch, form.sketchFloors, grid.floors])
+  // The drawing the structure was made from, as a short mark.
+  const drawnMark = markOf(JSON.stringify([form.sketch, form.sketchFloors]))
+  const outdated = !!form.sketchUsed && !!form.sketchAt && form.sketchUsed !== drawnMark && !!(form.sketch || form.sketchFloors)
   const offered = offer?.of === drawings ? offer : null
   function draw(v: string, label: string, key?: string) {
     if (!drawnFloor) return commit(label, { sketch: v }, key)
@@ -277,7 +282,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     }
   }
   function accept({ changes, origin }: Sketched) {
-    commit('Structure from the drawing', { ...fromEngine(changes), sketchAt: origin.join(',') })
+    commit('Structure from the drawing', { ...fromEngine(changes), sketchAt: origin.join(','), sketchUsed: drawnMark })
     setOffer(null)
     setPicked(null)
     setTool('loads')
@@ -324,6 +329,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     toast(way < 0 ? `Undone: ${steps[now].label}.` : `Redone: ${steps[now + 1].label}.`)
     go(now + way)
   }
+  const startCard = useRef<HTMLElement>(null)
   const back = useRef(() => {})
   useEffect(() => { back.current = () => step(-1) })
   const paperKeys = way === 'sketch' && onPaper
@@ -399,7 +405,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
           : own >= 3 ? 'You have sized several parts yourself. Professional lets you copy a size to similar parts in one tap.'
             : 'The software sizes everything and explains it. You can still change any part.'}</p>
       </div>
-      <section className="card start">
+      <section className="card start" ref={startCard}>
         <div className="view-switch small" role="group" aria-label="How to start">
           <button type="button" aria-pressed={way === 'words'} onClick={() => setWay('words')}>Describe it</button>
           <button type="button" aria-pressed={way === 'sketch'} onClick={() => { setWay('sketch'); setOnPaper(true) }}>Draw the walls</button>
@@ -425,7 +431,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             </p>
             <Sketch value={paper} below={drawnFloor > 1 && drawnFloor in ownPlans ? planFor(drawnFloor - 1) : ''} marks={marks} frame={offered?.made?.frame ?? null} storey={Math.max(drawnFloor, 1)}
               active={active && paperKeys} onChange={draw} />
-            {!offered?.made && <button type="button" className="make" disabled={!loads || !levels.some((n) => planFor(n))} onClick={() => make(spacing)}>Place columns, beams, slabs and footings</button>}
+            {!offered?.made && <button type="button" className="make" disabled={!loads || !levels.some((n) => planFor(n))} onClick={() => make(spacing)}>{outdated ? 'Update the structure' : 'Place columns, beams, slabs and footings'}</button>}
+            {outdated && !offered && <p className="row-note">Your drawing has changed since the structure below was made from it.</p>}
             {offered?.failed && <p className="too-small" role="alert">{offered.failed.message} Your drawing is kept as it is.</p>}
             {offered?.made && (
               <div className="offer" role="status">
@@ -503,6 +510,12 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               </div>
             )}
             <p className={`plan-status ${!design ? '' : bad ? 'bad' : 'ok'}`} role="status">{!design ? 'Checking every part…' : bad ? `${bad} of ${design.parts.length} parts need attention` : `All ${design.parts.length} parts pass their own checks`}</p>
+            {outdated && (
+              <div className="changed" role="status">
+                <span>Your drawing has changed since this structure was made from it.</span>
+                <button type="button" onClick={() => { setWay('sketch'); setOnPaper(true); void make(spacing); startCard.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Update the structure</button>
+              </div>
+            )}
             <Plan grid={grid} level={level} loads={loads} picked={picked} onPick={setPicked} onGrid={setGrid} tool={tool} wide={wide} wholeLine={wholeLine} cut={cut} hangOut={hangOut} parts={parts} sketch={drawn} say={say} />
             <p className="row-note" role="status">{said ?? (tool === 'balcony' && level === 1 ? 'Balconies start on the 1st floor. Open a higher floor first.'
               : tool === 'split' && wholeLine ? 'Tap a room to put a line of columns through it. Tap an × in a circle to take that line out.' : HELP[tool])}</p>

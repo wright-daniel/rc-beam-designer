@@ -49,15 +49,129 @@ export function moveWalls(walls: Wall[], chosen: number[], dx: number, dy: numbe
   })
 }
 
-/** Give a wall another length by moving its far end, and whatever stands there. */
-export function resizeWall(walls: Wall[], n: number, length: number): Wall[] {
+/** Move one end of a wall (0: left or top, 1: right or bottom) to another place along it, with whatever stands there. */
+export function moveEnd(walls: Wall[], n: number, end: 0 | 1, to: number): Wall[] {
   const w = walls[n], down = isDown(w)
   const [at, a, z] = span(w)
-  const by = cm(length - (z - a))
-  const [x, y] = down ? [at, z] : [z, at]
+  const was = end ? z : a, by = cm(to - was)
+  const [x, y] = down ? [at, was] : [was, at]
   const there = walls.flatMap((o, k) => (isDown(o) !== down && on(o, x, y) ? [k] : []))
   if (there.length) return moveWalls(walls, there, down ? 0 : by, down ? by : 0)
-  return walls.map((o, k) => (k === n ? wall(down, at, a, cm(z + by)) : o))
+  return walls.map((o, k) => (k === n ? wall(down, at, end ? a : cm(to), end ? cm(to) : z) : o))
+}
+
+/** Give a wall another length. `end` is the one that moves; the other stays where it is. */
+export function resizeWall(walls: Wall[], n: number, length: number, end: 0 | 1 = 1): Wall[] {
+  const [, a, z] = span(walls[n])
+  return moveEnd(walls, n, end, end ? a + length : z - length)
+}
+
+/** Where walls that run the other way meet or cross this one, between its ends. */
+const cuts = (walls: Wall[], w: Wall) => {
+  const [at, a, z] = span(w)
+  return [...new Set(walls.filter((o) => isDown(o) !== isDown(w)).flatMap((o) => {
+    const [x, from, to] = span(o)
+    return x > a + 0.005 && x < z - 0.005 && at > from - 0.005 && at < to + 0.005 ? [x] : []
+  }))].sort((p, q) => p - q)
+}
+
+/** Cut away the piece of a wall at a point, up to the walls that cross it. Null where none does. */
+export function trimWall(walls: Wall[], n: number, x: number, y: number): { piece: Wall; walls: Wall[] } | null {
+  const w = walls[n], down = isDown(w)
+  const [at, a, z] = span(w)
+  const at2 = cuts(walls, w)
+  if (!at2.length) return null
+  const along = down ? y : x
+  const from = at2.filter((c) => c <= along).pop() ?? a, to = at2.find((c) => c > along) ?? z
+  const rest = [[a, from], [to, z]].filter(([p, q]) => q - p > 0.005).map(([p, q]) => wall(down, at, p, q))
+  return { piece: wall(down, at, from, to), walls: walls.flatMap((o, k) => (k === n ? rest : [o])) }
+}
+
+/** Lengthen a wall, at the end nearest the point, to the next wall in its way. Null where there is none. */
+export function extendWall(walls: Wall[], n: number, x: number, y: number): { piece: Wall; walls: Wall[] } | null {
+  const w = walls[n], down = isDown(w)
+  const [at, a, z] = span(w)
+  const late = (down ? y : x) > (a + z) / 2, end = late ? z : a
+  const ahead = walls.flatMap((o, k) => {
+    if (k === n) return []
+    const [p, from, to] = span(o)
+    if (isDown(o) !== down) return at > from - 0.005 && at < to + 0.005 ? [p] : []
+    return same(p, at) ? [late ? from : to] : []
+  }).filter((p) => (late ? p > end + 0.005 : p < end - 0.005)).sort((p, q) => Math.abs(p - end) - Math.abs(q - end))
+  if (!ahead.length) return null
+  return { piece: wall(down, at, Math.min(end, ahead[0]), Math.max(end, ahead[0])), walls: walls.map((o, k) => (k === n ? wall(down, at, late ? a : ahead[0], late ? ahead[0] : z) : o)) }
+}
+
+const STUB = 0.6 // m of wall past a corner that goes when the corner is joined
+
+/** Bring the end of a wall to a point on its line. A wall that runs well past the point stays: that is a T. */
+function reach(walls: Wall[], w: Wall, to: number): Wall {
+  const down = isDown(w), [at, a, z] = span(w)
+  if (to < a) return wall(down, at, to, z)
+  if (to > z) return wall(down, at, a, to)
+  const [first, last] = [Math.min(...cuts(walls, w), to), Math.max(...cuts(walls, w), to)]
+  if (z - to <= STUB && last <= to + 0.005 && z - to <= to - a) return wall(down, at, a, to)
+  if (to - a <= STUB && first >= to - 0.005) return wall(down, at, to, z)
+  return w
+}
+
+/**
+ * Join walls. Two that run the same way become one; two that do not get a
+ * corner. Of three or more, only ends up to 1 m apart are closed. The answer
+ * is the walls with the joined ones chosen, or what stands in the way.
+ */
+export function joinWalls(walls: Wall[], chosen: number[]): { walls: Wall[]; ids: number[] } | string {
+  let all = walls
+  let mine = chosen.map((n) => walls[n])
+  const two = mine.length === 2
+  const swap = (from: Wall, to: Wall) => { all = all.map((w) => (w === from ? to : w)); mine = mine.map((w) => (w === from ? to : w)) }
+  let done = false
+  for (let i = 0; i < mine.length; i += 1) {
+    for (let j = i + 1; j < mine.length; j += 1) {
+      const p = mine[i], q = mine[j]
+      const [at, a, z] = span(p), [at2, a2, z2] = span(q)
+      if (isDown(p) === isDown(q)) {
+        const apart = Math.max(a, a2) - Math.min(z, z2)
+        if (Math.abs(at - at2) > (two ? 1 : 0.005) || (!two && apart > 1)) {
+          if (two) return 'These two run side by side. Move one onto the line of the other first.'
+          continue
+        }
+        const k = all.indexOf(q), by = cm(at - at2)
+        const moved = by ? moveWalls(all, [k], isDown(q) ? by : 0, isDown(q) ? 0 : by) : all
+        mine = mine.map((w) => moved[all.indexOf(w)])
+        all = moved
+        const [one, other] = [mine[i], mine[j]]
+        const whole = wall(isDown(one), at, Math.min(a, a2), Math.max(z, z2))
+        all = all.filter((w) => w !== other)
+        mine = mine.filter((w) => w !== other)
+        swap(one, whole)
+        done = true
+        j = i
+      } else {
+        const far = (v: number, from: number, to: number) => Math.max(from - v, v - to, 0)
+        if (!two && Math.max(far(at2, a, z), far(at, a2, z2)) > 1) continue
+        const [p2, q2] = [reach(all, p, at2), reach(all, q, at)]
+        if (textOf([p2, q2]) === textOf([p, q])) continue
+        swap(p, p2)
+        swap(q, q2)
+        done = true
+      }
+    }
+  }
+  if (!done) return two ? 'These two are joined already.' : 'Nothing to join: no two ends are within 1 m of each other.'
+  return { walls: all, ids: mine.map((w) => all.indexOf(w)) }
+}
+
+/** This wall and all that hang together with it. */
+export function connected(walls: Wall[], n: number): number[] {
+  const got = [n]
+  const touch = (p: Wall, q: Wall) => {
+    const [at, a, z] = span(p), [at2, a2, z2] = span(q)
+    return isDown(p) === isDown(q) ? same(at, at2) && Math.max(a, a2) <= Math.min(z, z2) + 0.005
+      : at2 > a - 0.005 && at2 < z + 0.005 && at > a2 - 0.005 && at < z2 + 0.005
+  }
+  for (const g of got) walls.forEach((w, k) => { if (!got.includes(k) && touch(walls[g], w)) got.push(k) })
+  return got
 }
 
 /** The wall nearest to a point, if it is within `reach`. */
