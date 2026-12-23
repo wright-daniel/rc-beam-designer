@@ -996,7 +996,8 @@ def _design_deflection(input_dict, result, span):
     b_pct = geo["bf"] if geo else b
     pt = (100 * ast_provided) / (b_pct * d)
     fs = 0.58 * fy * (ast_required / ast_provided)
-    mt = min(2.0, 1 / (0.225 + 0.00322 * fs + 0.625 * math.log10(pt))) if pt > 0 else 2.0
+    # With little steel or stress the curve of Fig. 4 runs off the chart (or below zero): the most is 2.
+    mt = 1 / max(0.225 + 0.00322 * fs + 0.625 * math.log10(pt), 0.5) if pt > 0 else 2.0
 
     mc = 1.0
     pc = 0.0

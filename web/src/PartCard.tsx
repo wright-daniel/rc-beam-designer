@@ -127,6 +127,22 @@ const total = (m: { dead: number; live: number }) => m.dead + m.live
 const most = (b: BuildingBeam) => Math.max(...b.levels.map(total))
 
 /** Copy one size to parts like it. Each one is then checked on its own. */
+/** What the frame analysis found for this part. */
+function Forces({ part }: { part?: Part }) {
+  if (!part) return null
+  const n = (k: string) => Number(part.send[k]) || 0
+  if (part.kind === 'beam' && part.send.moments === 'frame') {
+    return <p className="row-note">Frame analysis, with load factors: bending {fmt(n('frSag'), 0)} kN·m in the span and {fmt(n('frHog'), 0)} kN·m at the columns, shear {fmt(n('frV'), 0)} kN.</p>
+  }
+  if (part.kind === 'column' && part.send.eqMode === 'given') {
+    return (
+      <p className="row-note">Frame analysis: the {floorName(n('storey')).toLowerCase()} floor decides its bars. There it carries {fmt(n('pDead') + n('pLive'), 0)} kN,
+        and the earthquake bends it by {fmt(Math.max(n('eqMx'), n('eqMy')), 0)} kN·m.</p>
+    )
+  }
+  return null
+}
+
 function Similar({ loads, beam, column, onSizes }: {
   loads: BuildingLoads; beam?: BuildingBeam; column?: BuildingLoads['columns'][number]; onSizes: (ids: string[], size: number[]) => void
 }) {
@@ -259,6 +275,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
         {column && `${fmt(total(column.footing), 0)} kN on its footing, ${column.storeys.length} storey${column.storeys.length > 1 ? 's' : ''} high`}
       </p>
       <Result part={part} />
+      <Forces part={part} />
       {column && footing && <Result part={footing} title="Its footing" />}
       {slab && <SizeRow id="slab" lists={[SLABS]} names={['Thickness of all slabs']} size={[loads.slab]} auto={[loads.slabAuto]} mine={loads.slabMine} onSize={onSize} />}
       {beam && <SizeRow id={beam.id} lists={[WIDTHS, DEPTHS]} names={['Width', 'Depth']} size={[beam.b, beam.D]} auto={beam.auto} mine={beam.mine} onSize={onSize}

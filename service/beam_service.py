@@ -57,6 +57,9 @@ def _strip_none(d: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# Results of a frame analysis, and the fields of the beam page that take them.
+FRAME_FIELDS = {"sagging": "frSag", "hogging": "frHog", "shear": "frV", "gravitySagging": "frSagG", "gravityHogging": "frHogG", "gravityShear": "frVG",
+                "reach": "frReach", "me": "frMe"}
 _EQ_FIELDS = {"storeys": "eqStoreys", "storeyHeight": "eqStoreyHeight", "bays": "eqBays", "frameSpacing": "eqFrameSpacing",
               "floorWeight": "eqFloorWeight"}
 
@@ -67,6 +70,10 @@ def _range_errors(inputs: dict[str, Any]) -> list[dict[str, Any]]:
     for n, p in enumerate(loads.get("points") or [], start=1):
         errors += [{"field": "points", "message": f"Point load {n}: {e['message'].lower()}"} for e in range_errors(
             "beam", p, {"dead": "pointDead", "live": "pointLive"})]
+    if loads.get("analysis"):
+        if inputs.get("supportType") != "continuous":
+            errors.append({"field": "supportType", "message": "Moments from a frame analysis are for a beam joined to its columns. Choose Continuous."})
+        errors += range_errors("beam", loads["analysis"], FRAME_FIELDS)
     eq = loads.get("earthquake")
     if eq:
         if not inputs.get("ductile"):

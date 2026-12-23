@@ -59,7 +59,7 @@ Load path
   earthquake moments of a portal frame. Rules of thumb for bending and shear;
   the design pages do the full checks.
 - Column: half of every beam that meets it. Continuity moves some load to the
-  first inner columns; only a frame analysis shows how much.
+  first inner columns; frame.py works out how much.
 - Footing: the lowest column plus the ground floor walls and their tie beams.
   The ground floor slab rests on the soil.
 - Earthquake: IS 1893 static method on the dead load and part of the live load
@@ -638,7 +638,10 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
                              "send": _simple_beam(b, size[key], spans[key], worst[key])})
         else:
             beam_out.append({**fields, "from": _ends(key)[0], "to": _ends(key)[1], "long": key[0].isupper(),
-                             "send": _send_beam(b, key, lines[(key, worst[key]["level"])], size[key], worst[key], ductile, per_floor)})
+                             "send": _send_beam(b, key, lines[(key, worst[key]["level"])], size[key], worst[key], ductile, per_floor),
+                             # The same with the loads as they are, to go with moments from the frame analysis.
+                             "sendTrue": _send_beam(b, key, lines[(key, worst[key]["level"])], size[key],
+                                                    {**max(rows[key], key=lambda x: x["evenDead"] + x["evenLive"]), "up": 1.0}, False, per_floor)})
     for c in columns:
         c["send"] = _send_column(b, c, ductile, per_floor)
         c["footing"]["send"] = _send_footing(b, c)
@@ -649,6 +652,7 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
         + sum((c["size"] / 1000) ** 2 * (c["run"] + b["footDepth"]) for c in columns) + sum(x["out"] * x["length"] * x["D"] / 1000 for x in balconies)
     return {"slab": slab, "slabAuto": slab_auto, "slabMine": "slab" in mine, "slabs": slabs, "beams": beam_out, "columns": columns, "balconies": balconies,
             "earthquake": _quake(b, weight, sum(b["xs"]), sum(b["ys"])), "ground": b["ground"], "back": shape["back"],
+            "tall": b["tall"], "footDepth": b["footDepth"], "importance": importance(b),
             "total": {**total, "area": area, "perArea": (total["dead"] + total["live"]) / area, "concrete": concrete},
             "warnings": _warnings(b, shape, columns, slab, beam_out, balconies), "assumptions": _assumptions(b, slab)}
 
@@ -696,7 +700,7 @@ def _columns(b, rows, shape, size, spans, me, mine, ductile, sides) -> list[dict
             dead += part_of["dead"] + weigh * (b["tall"][level - 1] - deep[col] / 1000)
             live += part_of["live"]
             counted += part * part_of["count"]
-            storeys.insert(0, {"level": level, "dead": dead, "live": live})
+            storeys.insert(0, {"level": level, "dead": dead, "live": live, "counted": counted})
         # The column above, where there is one, takes half of each joint moment.
         joints = [_moments(at[col][k], 0.5) for k in range(1, top)] or [_moments(at[col][1], 1.0)]
         moments = {k: max(m[k] for m in joints) for k in joints[0]}
@@ -771,7 +775,7 @@ def _balcony(b, key, level, out, name) -> dict[str, Any]:
 
 def _simple_beam(b, size, span, load) -> dict[str, Any]:
     return {"from": "loads", "span": _r(span), "b": size[0], "D": size[1], "sectionType": "rectangular", "dead": _r(load["evenDead"]),
-            "live": _r(load["evenLive"]), "selfWeight": "yes", "torsion": "", "points": "0", "supportType": "simply_supported", "ductile": "",
+            "live": _r(load["evenLive"]), "selfWeight": "yes", "torsion": "", "points": "0", "moments": "tables", "supportType": "simply_supported", "ductile": "",
             "supportWidth": BEAMS[0][0], "fck": b["fck"], "fy": b["fy"]}
 
 
@@ -782,7 +786,7 @@ def _send_beam(b, key, line, size, load, ductile, per_floor) -> dict[str, Any]:
     dead, live = (load["plainDead"], load["plainLive"]) if points else (load["evenDead"], load["evenLive"])
     d = key[0].lower()
     out = {"from": "loads", "span": _r(spans[at]), "b": size[0], "D": size[1], "sectionType": "rectangular", "dead": _r(up * dead + (up - 1) * own),
-           "live": _r(up * live), "selfWeight": "yes", "torsion": "", "points": str(len(points)), "supportType": "continuous",
+           "live": _r(up * live), "selfWeight": "yes", "torsion": "", "points": str(len(points)), "moments": "tables", "supportType": "continuous",
            "spanPosition": "interior" if up == 1 and 0 < at < len(spans) - 1 else "end", "ductile": "yes" if ductile else "",
            "supportWidth": _least_column(ductile), "fck": b["fck"], "fy": b["fy"]}
     for k, p in enumerate(points, 1):
@@ -885,10 +889,13 @@ def _assumptions(b, slab) -> list[str]:
             b["inner"], f"Inner walls {b.get('wallIn') or inside:g} mm ({inner:.1f} kN/m²), spread over the floors at {INNER.get(b['inner']) or _number(b['inner']) or 0:.2f} m of wall per m², "
                         "at least 1 kN/m² (IS 875-2 Cl. 3.1.2). Their exact place does not matter."))
     soil = {"report": "from your soil report", "own": "entered by you, not checked against a soil report", "assumed": "assumed, because no value was given"}[base["source"]]
-    return [f"Slab {slab} mm, concrete M{b['fck']:g}, steel Fe{b['fy']:g}. Automatic beams and columns are the smallest usual size for their load and an estimated earthquake.",
+    return [f"Slab {slab} mm, concrete M{b['fck']:g}, steel Fe{b['fy']:g}. Automatic beams and columns are the smallest usual size for their load and an estimated earthquake, made bigger where the full design needs it.",
             f"Live load {USES[b['use']][1]:g} kN/m² on floors and {ROOF_LIVE:g} on the roof (IS 875-2). Finishes {FINISH:g} and {ROOF_FINISH:g} kN/m².", walls,
-            "Beam lines with fewer than three similar spans are designed for a raised load, so that the moments in IS 456 Tables 12 and 13 are large enough for them.",
-            "Each beam gives half its load to each column. Stairs, water tanks, lifts and wind are not included yet.",
+            "Beams, columns and footings are designed for a frame analysis of the whole building: each floor under its own load (IS 456 Cl. 22.4), and the whole frame "
+            "pushed by the earthquake both ways, with twisting (IS 1893). Concrete is taken as cracked in an earthquake, and walls as weight only, not as strength.",
+            "The columns are taken as free between the footing and the first floor. Tie beams at ground level still have to be built, but are not designed here.",
+            "The loads listed for each part give half of a beam to each of its columns; the design adds what the stiffness of the frame moves. "
+            "Stairs, water tanks, lifts and wind are not included yet.",
             f"Footings {b['footDepth']:g} m deep. Safe soil pressure {b['sbc']:g} kN/m², {soil}."]
 
 

@@ -10,7 +10,7 @@ import { NumberField, SelectField } from './ui'
 const DEFAULTS: Form = {
   shape: 'rect', b: '300', D: '450', height: '3', ends: 'fixed', cover: '40', exposure: 'moderate', fck: '25', fy: '500',
   pDead: '600', pLive: '250', mxDead: '20', mxLive: '10', myDead: '', myLive: '',
-  ductile: '', beamStrength: '', beamBarDia: '16', eqMode: 'estimate', eqBoth: 'yes', eqAxial: '', eqMx: '', eqMy: '', eqZone: 'III', eqSoil: 'medium',
+  ductile: '', beamStrength: '', beamBarDia: '16', eqMode: 'estimate', eqBoth: 'yes', eqOrdinary: '', eqAxial: '', eqMx: '', eqMy: '', eqZone: 'III', eqSoil: 'medium',
   eqImportance: '1', eqStoreys: '3', eqStoreyHeight: '3', eqBays: '3', eqBeamSpan: '4', eqFrameSpacing: '4', eqFloorWeight: '12', eqPosition: 'inner',
 }
 
@@ -23,6 +23,9 @@ const ENDS: Record<string, string> = {
   free: 'Fixed at the base, free at the top (2.0)',
 }
 
+/** From a building in zone II, where IS 13920 detailing can be left out but the earthquake cannot. */
+const ordinary = (f: Form) => f.eqOrdinary === 'yes' && f.ductile !== 'yes'
+
 function toInput(f: Form): ColumnInput {
   const num = (k: string) => (f[k] === '' ? undefined : Number(f[k]))
   const input: ColumnInput = {
@@ -31,6 +34,7 @@ function toInput(f: Form): ColumnInput {
     mxDead: num('mxDead'), mxLive: num('mxLive'), myDead: num('myDead'), myLive: num('myLive'),
   }
   if (f.shape === 'rect') input.b = Number(f.b)
+  if (ordinary(f)) input.earthquake = { both: f.eqBoth === 'yes', ordinary: true, mode: 'given', axial: num('eqAxial'), mx: num('eqMx'), my: num('eqMy') }
   if (f.ductile === 'yes') {
     input.ductile = true
     input.beamStrength = num('beamStrength')
@@ -91,6 +95,13 @@ function Fields({ form, set, errors }: FieldsProps) {
           <span>Column is part of an earthquake-resisting frame: apply IS 13920
             <span className="hint">Needed in seismic zones III, IV and V</span></span>
         </label>
+        {ordinary(form) && (
+          <>
+            <NumberField name="eqAxial" label="Push or pull" unit="kN" optional hint="From the frame analysis, zone II" error={errors.eqAxial} {...p} />
+            <NumberField name="eqMx" label="End moment, along depth" unit="kN·m" optional error={errors.eqMx} {...p} />
+            <NumberField name="eqMy" label="End moment, along width" unit="kN·m" optional error={errors.eqMy} {...p} />
+          </>
+        )}
         {form.ductile === 'yes' && (
           <>
             <SelectField name="beamBarDia" label="Largest beam bar" options={BARS.filter((x) => x >= 12)} unit="mm" error={errors.beamBarDia} {...p} />

@@ -20,6 +20,7 @@ const DEFAULTS: Form = {
   from: 'loads', dead: '12', live: '8', selfWeight: 'yes', spanPosition: 'end',
   eqMode: 'estimate', eqMoment: '', eqZone: 'III', eqSoil: 'medium', eqImportance: '1', eqStoreys: '3', eqStoreyHeight: '3',
   eqBays: '3', eqFrameSpacing: '4', eqFloorWeight: '12',
+  moments: 'tables', frSag: '', frHog: '', frV: '', frSagG: '', frHogG: '', frVG: '', frReach: '', frMe: '',
   points: '0', ...Object.fromEntries([1, 2, 3, 4].flatMap((n) => [[`p${n}Dead`, ''], [`p${n}Live`, ''], [`p${n}At`, '']])),
 }
 
@@ -48,8 +49,15 @@ function toInput(f: Form): BeamInput {
     }
     if (f.supportType === 'continuous') {
       input.loads.spanPosition = f.spanPosition as 'end' | 'interior'
-      if (f.ductile === 'yes' && f.eqMode === 'given') input.loads.earthquake = { mode: 'given', moment: num('eqMoment') }
-      if (f.ductile === 'yes' && f.eqMode === 'estimate') {
+      if (f.moments === 'frame') {
+        // The part without the earthquake, never more than the whole.
+        const gravity = (k: string) => Math.min(Number(f[`${k}G`] || f[k]), Number(f[k]))
+        input.loads.analysis = {
+          sagging: Number(f.frSag), hogging: Number(f.frHog), shear: Number(f.frV), gravitySagging: gravity('frSag'), gravityHogging: gravity('frHog'),
+          gravityShear: gravity('frV'), reach: Number(f.frReach), me: Number(f.frMe),
+        }
+      } else if (f.ductile === 'yes' && f.eqMode === 'given') input.loads.earthquake = { mode: 'given', moment: num('eqMoment') }
+      if (f.moments !== 'frame' && f.ductile === 'yes' && f.eqMode === 'estimate') {
         input.loads.earthquake = {
           mode: 'estimate', zone: f.eqZone, soil: f.eqSoil, importance: num('eqImportance'), storeys: num('eqStoreys'),
           storeyHeight: num('eqStoreyHeight'), bays: num('eqBays'), frameSpacing: num('eqFrameSpacing'), floorWeight: num('eqFloorWeight'),
@@ -165,9 +173,9 @@ function Results({ data, meta, setMeta, onUse, onSend, busy }: {
               <h3>With the earthquake</h3>
               <p className="row-note">
                 The earthquake bends each end of the beam by ±{fmt(lo.earthquake.me)} kN·m
-                {lo.earthquake.source === 'estimate' ? `, estimated for zone ${lo.earthquake.zone}. Confirm it with a frame analysis.` : ', from your frame analysis.'}
+                {lo.earthquake.source === 'estimate' ? `, estimated for zone ${lo.earthquake.zone}. Confirm it with a frame analysis.` : ', from the frame analysis.'}
               </p>
-              <div className="table-wrap">
+              {lo.earthquake.combinations.length > 0 && <div className="table-wrap">
                 <table>
                   <thead><tr><th>Combination</th><th className="num">Sagging</th><th className="num">Hogging</th><th className="num">Shear</th></tr></thead>
                   <tbody>
@@ -182,11 +190,11 @@ function Results({ data, meta, setMeta, onUse, onSend, busy }: {
                     ))}
                   </tbody>
                 </table>
-              </div>
-              <p className="row-note">DL: dead load, LL: live load, EL: earthquake. The beam is designed for the largest in each column.</p>
+              </div>}
+              <p className="row-note">{lo.earthquake.combinations.length > 0 ? 'DL: dead load, LL: live load, EL: earthquake. The beam is designed for the largest in each column.' : 'The moments and shear above are the largest with the earthquake.'}</p>
             </>
           )}
-          {lo.points && data.input.supportType === 'continuous' && (
+          {lo.points && data.input.supportType === 'continuous' && !data.input.loads?.analysis && (
             <p className="row-note">With point loads, a continuous beam is worked out as five equal spans that all carry these loads.</p>
           )}
           {lo.capacityShear && <p className="row-note">Stirrups and hoops are designed for {fmt(lo.designShear)} kN.</p>}
@@ -292,6 +300,7 @@ export function BeamPage({ saved, onChange, loadingEngine, active, note, onSave,
   }
 
   const fieldProps = { form, set, limits: LIMITS.beam }
+  const framed = form.moments === 'frame' && form.supportType === 'continuous' && form.from === 'loads'
   return (
     <main>
         <form className="card form" onSubmit={onSubmit}>
@@ -372,6 +381,20 @@ export function BeamPage({ saved, onChange, loadingEngine, active, note, onSave,
               error={errors.supportType} {...fieldProps}
             />
             {form.supportType === 'continuous' && form.from === 'loads' && (
+              <SelectField name="moments" label="Moments from" options={['tables', 'frame']}
+                render={(o) => (o === 'tables' ? 'IS 456 tables' : 'Frame analysis')} {...fieldProps} />
+            )}
+            {framed && (
+              <>
+                <NumberField name="frSag" label="Moment in the span" unit="kN·m" hint="Largest, with load factors" error={errors.frSag} {...fieldProps} />
+                <NumberField name="frHog" label="Moment at the column" unit="kN·m" hint="Largest, with load factors" error={errors.frHog} {...fieldProps} />
+                <NumberField name="frV" label="Shear" unit="kN" hint="Largest, with load factors" error={errors.frV} {...fieldProps} />
+                <NumberField name="frMe" label="Earthquake end moment" unit="kN·m" optional hint="On its own, no load factor" error={errors.frMe} {...fieldProps} />
+                <NumberField name="frReach" label="Top bars needed up to" unit="m" optional hint="From the column centre" error={errors.frReach} {...fieldProps} />
+                <span className="hint wide">These belong to one size and one set of loads. After a big change, run the frame analysis again on the Building page.</span>
+              </>
+            )}
+            {form.supportType === 'continuous' && form.from === 'loads' && (
               <SelectField
                 name="spanPosition" label="Span" options={['end', 'interior']}
                 render={(o) => (o === 'end' ? 'End span' : 'Interior span')} {...fieldProps}
@@ -390,7 +413,7 @@ export function BeamPage({ saved, onChange, loadingEngine, active, note, onSave,
                 <span className="hint">Needed in seismic zones III, IV and V</span>
               </span>
             </label>
-            {form.ductile === 'yes' && form.from === 'loads' && (form.supportType === 'continuous' ? (
+            {form.ductile === 'yes' && form.from === 'loads' && !framed && (form.supportType === 'continuous' ? (
               <>
                 <div className="wide">
                   <SelectField name="eqMode" label="Earthquake moments" options={['estimate', 'given', 'none']}

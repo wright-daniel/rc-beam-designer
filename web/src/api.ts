@@ -19,7 +19,7 @@ export interface BeamInput {
   supportWidth?: number
   ductile?: boolean
   exposure?: 'mild' | 'moderate' | 'severe' | 'very_severe' | 'extreme'
-  loads?: { dead: number; live: number; selfWeight: boolean; torsion?: number; points?: { dead: number; live: number; at: number }[]; spanPosition?: 'end' | 'interior'; earthquake?: EarthquakeInput }
+  loads?: { dead: number; live: number; selfWeight: boolean; torsion?: number; points?: { dead: number; live: number; at: number }[]; spanPosition?: 'end' | 'interior'; earthquake?: EarthquakeInput; analysis?: Record<string, number> }
   sectionType?: 'rectangular' | 'T' | 'L'
   Df?: number
   bf?: number
@@ -100,7 +100,7 @@ export interface BeamResult {
     muSagging: number; muHogging: number; vu: number; designShear: number
     points?: { dead: number; live: number; at: number; pu: number }[]
     earthquake?: {
-      source: 'given' | 'estimate'; me: number; vb?: number; zone?: string
+      source: 'given' | 'estimate' | 'frame'; me: number; vb?: number; zone?: string
       gravity: { muSagging: number; muHogging: number; vu: number }
       combinations: { name: string; sagging: number; hogging: number; shear: number }[]
     }
@@ -182,7 +182,7 @@ export interface ColumnInput extends AxialLoads {
   fy: number
   exposure?: BeamInput['exposure']
   ductile?: boolean
-  earthquake?: EarthquakeInput & { axial?: number; mx?: number; my?: number; both?: boolean; beamSpan?: number; position?: string }
+  earthquake?: EarthquakeInput & { axial?: number; mx?: number; my?: number; both?: boolean; beamSpan?: number; position?: string; ordinary?: boolean }
   beamStrength?: number
   beamBarDia?: number
 }
@@ -393,7 +393,17 @@ export interface BuildingLoads {
   total: Load & { area: number; perArea: number; concrete: number }
   warnings: string[]
   assumptions: string[]
+  tall: number[]; footDepth: number
+  /** Only with the full design. */
+  frame?: FrameAnalysis
 }
+
+/** One way the ground can shake (frame.py). */
+export interface Sway {
+  base: number; share: number; period: number; weight: number; offCentre: number; push: number[]; drift: number; stability: number; twist: number
+  storeys: { level: number; shear: number; move: number; ratio: number; stability: number }[]
+}
+export interface FrameAnalysis { sway: { directions: { x: Sway; y: Sway }; limit: number; drift: number; stability: number; twist: number; moves: boolean } }
 
 export interface Described { changes: Partial<BuildingInput>; understood: string[] }
 

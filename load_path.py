@@ -48,6 +48,9 @@ def _way(label, why, add, set_=None, joint=None, count=None) -> dict[str, Any]:
 
 
 def _out(to: str, ways: list[dict[str, Any]], notes: list[str]) -> dict[str, Any] | None:
+    if to == "beam":  # moments left from an earlier frame analysis do not belong to these loads
+        for w in ways:
+            w["set"]["moments"] = "tables"
     return {"to": to, "ways": ways, "notes": notes} if ways else None
 
 

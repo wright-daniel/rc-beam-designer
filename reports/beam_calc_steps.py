@@ -611,6 +611,14 @@ def _load_steps(lo: dict[str, Any], inputs: dict[str, Any]) -> list[dict[str, An
     ]
     sup = lo["supportType"]
     pts = lo.get("points")
+    if lo.get("analysis"):
+        a = lo["analysis"]
+        note = "Largest of all load combinations and live load arrangements, from the frame analysis of the building."
+        return steps + [
+            _step("Largest moment in the span", "Mu", None, a["sagging"], "kN.m", "Cl. 22.4", note, key="muSagging"),
+            _step("Largest moment at the support", "Mu", None, a["hogging"], "kN.m", "Cl. 22.4, 22.6.1", "At the face of the column.", key="muHogging"),
+            _step("Largest shear at the support", "Vu", None, a["shear"], "kN", "Cl. 22.4", key="vu"),
+        ]
     if pts:
         steps += _point_load_steps(lo)
     elif sup == "continuous":

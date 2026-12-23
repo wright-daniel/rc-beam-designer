@@ -2,6 +2,16 @@
 
 ---
 
+## Unreleased: Phase 1 step 19 (frame analysis and building report)
+
+- `frame.py`: the forces of the whole building. Gravity floor by floor with substitute frames and the worst live-load pattern (IS 456 Cl. 22.4). Earthquake by the static method on the frames of both directions, tied by stiff floors, with design eccentricity, cracked sections and 30% from the other direction (IS 1893). Pure Python, checked against textbook frames, equilibrium and symmetry.
+- Beams, columns and footings of the Building page are designed from these forces instead of coefficients and the portal estimate. Columns are designed at up to three storeys and take the most demanding result.
+- Storey movement is checked against 0.004 of the height (IS 1893 Cl. 7.11.1); columns grow when it is passed. Twisting and the stability index are reported.
+- The full-design pages can take moments from a frame analysis.
+- One PDF report for the whole building: what is still to do, plans, frame analysis, every part with its bars, failures, and the assumptions.
+- Fixed: the deflection factor (IS 456 Fig. 4) turned negative at very low steel stress, so some lightly loaded beams and slabs were wrongly called unsafe.
+- Not covered: tie beams, stairs, lifts, water tanks, wind, response spectrum. Known: buildings of about 7 storeys in zone V on weak soil can have footings with no passing size; they show in red.
+
 ## Unreleased: Phase 1 step 18 (wall drawing and keyboard shortcuts)
 
 - `sketch.py` reads rough drawings. Outline corners closer than 1 m share a column line instead of being refused; loose ends and door gaps up to about 1.5 m are closed; bays are filled when at least half of them is inside. What was closed or straightened is marked in amber. What cannot be read is marked in red, and the drawing is kept.

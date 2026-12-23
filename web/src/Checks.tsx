@@ -1,4 +1,5 @@
-import type { BuildingDesign, Part } from './api'
+import { useState } from 'react'
+import type { BuildingDesign, FrameAnalysis, Part } from './api'
 import { floorName } from './grid'
 import { fmt } from './shared'
 import { LOOK_NAMES, lookOf } from './status'
@@ -12,12 +13,40 @@ export function Legend({ looks }: { looks: Look[] }) {
   return <ul className="legend" aria-label="What the colours mean">{looks.map((l) => <li key={l} className={l}>{LOOK_NAMES[l]}</li>)}</ul>
 }
 
+/** How far each floor moves in an earthquake. */
+function Movement({ frame }: { frame: FrameAnalysis }) {
+  const { x, y } = frame.sway.directions
+  return (
+    <details>
+      <summary>How far it moves in an earthquake</summary>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Floor</th><th className="num">Across</th><th className="num">Down the plan</th><th className="num">Of the limit</th></tr></thead>
+          <tbody>
+            {x.storeys.map((s, k) => (
+              <tr key={s.level}><td>{floorName(s.level)}</td><td className="num">{fmt(s.move, 1)} mm</td><td className="num">{fmt(y.storeys[k].move, 1)} mm</td>
+                <td className="num">{fmt((100 * Math.max(s.ratio, y.storeys[k].ratio)) / frame.sway.limit, 0)}%</td></tr>
+            )).reverse()}
+          </tbody>
+        </table>
+      </div>
+      <p className="row-note">How much further the top of each floor moves than its foot, from the frame analysis. The limit is 4 mm for every metre of height (IS 1893 Cl. 7.11.1).</p>
+    </details>
+  )
+}
+
 /** The whole building at a glance: how many parts pass, which need attention, and what is still open. */
-export function Checks({ design, pro, onPick, onAuto }: {
+export function Checks({ design, pro, onPick, onAuto, onReport }: {
   design: BuildingDesign | null; pro: boolean; onPick: (p: Part) => void
   /** Let the software size these parts again. */
   onAuto: (parts: Part[]) => void
+  onReport: () => Promise<void>
 }) {
+  const [report, setReport] = useState<'busy' | string | null>(null)
+  function make() {
+    setReport('busy')
+    onReport().then(() => setReport(null), (e: unknown) => setReport(e instanceof Error ? e.message : 'The report could not be made. Try again.'))
+  }
   const parts = design?.parts ?? []
   const bad = parts.filter((p) => p.state !== 'ok')
   const mine = bad.filter((p) => p.mine)
@@ -46,6 +75,11 @@ export function Checks({ design, pro, onPick, onAuto }: {
           {bad.length > 0 && <><h3>Need attention</h3>{chips(bad)}
             {mine.length > 0 && <button type="button" className="secondary small-button" onClick={() => onAuto(mine)}>Let the software size {mine.length === 1 ? 'the one' : `the ${mine.length}`} you sized</button>}</>}
           {big.length > 0 && <><h3>Safe, but bigger than needed</h3>{chips(big)}</>}
+          <div className="export-buttons">
+            <button type="button" disabled={report === 'busy'} onClick={make}>{report === 'busy' ? 'Making the report…' : 'Download the building report (PDF)'}</button>
+          </div>
+          {report && report !== 'busy' && <p className="error-text" role="alert">{report}</p>}
+          {design.loads.frame && <Movement frame={design.loads.frame} />}
           <h3>Still to do before building</h3>
           <ul className="todo">{design.todo.map((t) => <li key={t.name} className={t.done ? 'done' : ''}><strong>{t.name}</strong>: {t.text}</li>)}</ul>
           {pro && (

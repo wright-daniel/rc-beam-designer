@@ -1,0 +1,523 @@
+"""
+frame.py
+
+Frame analysis of a whole building.py building: the forces in every beam and
+column from the building acting as one structure.
+
+Everything up and down (IS 456 Cl. 22.4)
+- Each floor of each column line is a substitute frame (Cl. 22.4.2): its beams,
+  with the columns above and below fixed at their far ends. Full sections.
+- Dead load on all spans. Live load on whichever spans make each result worst,
+  which covers every arrangement in Cl. 22.4.1.
+- Beam moments are taken at the face of the column (Cl. 22.6.1).
+- A beam that rests on another beam, where a column is left out, turns freely
+  at that end.
+
+Earthquake (IS 1893 Part 1:2016)
+- Static method (Cl. 7.6): the force from the building's own weight, spread up
+  the height by W h².
+- Each column line is a plane frame with sway, turning joints and columns that
+  shorten. The slabs are stiff in their own plane and tie the lines together,
+  so each floor moves two ways and twists (Cl. 7.6.4).
+- Cracked sections: 0.35 of the full stiffness for beams, 0.70 for columns
+  (Cl. 6.4.3.1).
+- The force acts off centre by 1.5 e + 0.05 b, and by e - 0.05 b (Cl. 7.8.2),
+  with 30% of the other direction at the same time (Cl. 6.3.2.2).
+- Sideways movement of a storey at most 0.004 of its height (Cl. 7.11.1).
+- Columns are fixed at the footing, so the lowest ones are as long as the
+  ground storey and the footing depth together. Help from the soil and the tie
+  beams at ground level is not counted, which is on the safe side.
+
+Not covered: stairs, lift walls, wind, the stiffness of brick walls, floors
+that are not one stiff plate, shaking in more than one mode, sinking supports.
+
+Units: kN, m. Moments in a beam are positive when it sags.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import earthquake as quake
+
+BEAM_CRACKED, COLUMN_CRACKED = 0.35, 0.70
+DRIFT_LIMIT = 0.004
+SWAY_LIMIT = 0.04     # stability index, IS 456 Annex E-2
+STATIONS = 20
+TWIST_LIMIT = 1.5     # most over least movement of a floor, IS 1893 Table 5 (i)
+ORDINARY = 3.0        # response reduction of a frame without IS 13920 detailing (zone II only), Table 9
+
+
+# ---- Small linear algebra ----
+
+def solve_banded(a: list[list[float]], width: int, loads: list[list[float]]) -> list[list[float]]:
+    """Solve a symmetric banded system for several load vectors. a[r][k] is the entry in row r, column r + k."""
+    n = len(a)
+    a = [row[:] for row in a]
+    x = [v[:] for v in loads]
+    for p in range(n):
+        row = a[p]
+        for r in range(1, min(width, n - 1 - p) + 1):
+            if row[r] == 0.0:
+                continue
+            f = row[r] / row[0]
+            low = a[p + r]
+            for k in range(r, min(width, n - 1 - p) + 1):
+                low[k - r] -= f * row[k]
+            for v in x:
+                v[p + r] -= f * v[p]
+    for v in x:
+        for p in range(n - 1, -1, -1):
+            row = a[p]
+            v[p] = (v[p] - sum(row[k] * v[p + k] for k in range(1, min(width, n - 1 - p) + 1))) / row[0]
+    return x
+
+
+def solve(a: list[list[float]], loads: list[list[float]]) -> list[list[float]]:
+    """Solve a small full system for several load vectors, with row swaps."""
+    n = len(a)
+    m = [a[r][:] + [v[r] for v in loads] for r in range(n)]
+    for p in range(n):
+        best = max(range(p, n), key=lambda r: abs(m[r][p]))
+        m[p], m[best] = m[best], m[p]
+        for r in range(n):
+            if r != p and m[r][p]:
+                f = m[r][p] / m[p][p]
+                m[r] = [u - f * v for u, v in zip(m[r], m[p])]
+    return [[m[r][n + k] / m[r][r] for r in range(n)] for k in range(len(loads))]
+
+
+# ---- One floor under its own load ----
+
+def fixed_ends(w: float, points: list[tuple[float, float]], L: float) -> tuple[float, float]:
+    """Hogging moments at the two fixed ends of a span, for an even load and point loads (P, distance)."""
+    left = w * L * L / 12 + sum(p * a * (L - a) ** 2 / L ** 2 for p, a in points)
+    right = w * L * L / 12 + sum(p * a * a * (L - a) / L ** 2 for p, a in points)
+    return left, right
+
+
+def simple_moment(w: float, points: list[tuple[float, float]], L: float, x: float) -> float:
+    return w * x * (L - x) / 2 + sum(p * (L - a) * x / L if x <= a else p * a * (L - x) / L for p, a in points)
+
+
+def floor_line(joints: list[float], spans: list[dict[str, Any]], cases: list[tuple[int, float, list[tuple[float, float]]]]):
+    """A row of beams on columns. joints: turning stiffness of the columns at each
+    joint, or None where the end only rests on another beam. spans: {"L", "ei",
+    "from", "to"} by joint number. cases: (span, even load, point loads).
+    Returns for each case the turn of every joint and the hogging end moments of every span."""
+    n = len(joints)
+    a = [[(k or 0.0), 0.0] for k in joints]
+    for s in spans:
+        p, q, k = s["from"], s["to"], s["ei"] / s["L"]
+        free = [joints[p] is None, joints[q] is None]
+        if not any(free):
+            a[p][0] += 4 * k
+            a[q][0] += 4 * k
+            a[p][1] += 2 * k
+        elif free[0] != free[1]:
+            a[p if free[1] else q][0] += 3 * k
+    for j, k in enumerate(joints):
+        if k is None:
+            a[j][0] = 1.0
+    ends, loads = [], []
+    for at, w, points in cases:
+        s = spans[at]
+        left, right = fixed_ends(w, points, s["L"])
+        if joints[s["from"]] is None and joints[s["to"]] is None:
+            left = right = 0.0
+        elif joints[s["from"]] is None:
+            left, right = 0.0, right + left / 2
+        elif joints[s["to"]] is None:
+            left, right = left + right / 2, 0.0
+        v = [0.0] * n
+        # Turns are clockwise positive. The load turns the left joint clockwise and the right one back.
+        v[s["from"]] += left
+        v[s["to"]] -= right
+        ends.append((left, right))
+        loads.append(v)
+    turns = solve_banded(a, 1, loads)
+    out = []
+    for (at, _, _), (left, right), t in zip(cases, ends, turns):
+        rows = []
+        for m, s in enumerate(spans):
+            p, q, k = s["from"], s["to"], s["ei"] / s["L"]
+            fl, fr = (left, right) if m == at else (0.0, 0.0)
+            if joints[p] is None and joints[q] is None:
+                rows.append((0.0, 0.0))
+            elif joints[p] is None:
+                rows.append((0.0, fr + 3 * k * t[q]))
+            elif joints[q] is None:
+                rows.append((fl - 3 * k * t[p], 0.0))
+            else:
+                rows.append((fl - k * (4 * t[p] + 2 * t[q]), fr + k * (4 * t[q] + 2 * t[p])))
+        out.append((t, rows))
+    return out
+
+
+# ---- One column line pushed sideways ----
+
+class Line:
+    """A plane frame. columns: {(column, storey): (EI, EA, h)}, storey k ends at level k and starts at k - 1.
+    beams: [(name, level, left column, right column, L, EI)]."""
+
+    def __init__(self, columns: dict[tuple[Any, int], tuple[float, float, float]], beams: list[tuple]):
+        self.columns, self.beams = columns, beams
+        self.top = max(k for _, k in columns)
+        order = sorted({c for c, _ in columns})
+        self.at: dict[Any, int] = {}
+        n = 0
+        for level in range(1, self.top + 1):
+            self.at[level] = n
+            n += 1
+            for c in order:
+                if (c, level) in columns:
+                    self.at[(c, level)] = n  # moves up; the next number is its turn
+                    n += 2
+        self.size = n
+        members = [self._column(*key) for key in columns] + [self._beam(b) for b in beams]
+        self.width = max(max(dofs) - min(dofs) for dofs, _ in members)
+        a = [[0.0] * (self.width + 1) for _ in range(n)]
+        for dofs, k in members:
+            for r, dr in enumerate(dofs):
+                for c, dc in enumerate(dofs):
+                    if dc >= dr:
+                        a[dr][dc - dr] += k[r][c]
+        unit = [[1.0 if r == self.at[level] else 0.0 for r in range(n)] for level in range(1, self.top + 1)]
+        self.moves = solve_banded(a, self.width, unit)
+        flex = [[m[self.at[level]] for m in self.moves] for level in range(1, self.top + 1)]
+        eye = [[1.0 if r == c else 0.0 for r in range(self.top)] for c in range(self.top)]
+        inverse = solve(flex, eye)
+        self.stiff = [[inverse[c][r] for c in range(self.top)] for r in range(self.top)]
+
+    def _column(self, c, k):
+        ei, ea, h = self.columns[(c, k)]
+        a, b, d, e = 12 * ei / h ** 3, 6 * ei / h ** 2, 4 * ei / h, 2 * ei / h
+        # Sideways, up and turn at the top, then at the bottom.
+        full = [[a, 0, -b, -a, 0, -b], [0, ea / h, 0, 0, -ea / h, 0], [-b, 0, d, b, 0, e], [-a, 0, b, a, 0, b], [0, -ea / h, 0, 0, ea / h, 0], [-b, 0, e, b, 0, d]]
+        up = self.at[(c, k)]
+        dofs = [self.at[k], up, up + 1]
+        if k > 1:
+            low = self.at[(c, k - 1)]
+            dofs += [self.at[k - 1], low, low + 1]
+        return dofs, [row[:len(dofs)] for row in full[:len(dofs)]]
+
+    def _beam(self, beam):
+        _, level, p, q, L, ei = beam
+        a, b, d, e = 12 * ei / L ** 3, 6 * ei / L ** 2, 4 * ei / L, 2 * ei / L
+        # Up and turn (clockwise) at the left, then at the right.
+        full = [[a, -b, -a, -b], [-b, d, b, e], [-a, b, a, b], [-b, e, b, d]]
+        one, two = self.at[(p, level)], self.at[(q, level)]
+        return [one, one + 1, two, two + 1], full
+
+    def forces(self, moved: list[float]) -> dict[str, Any]:
+        """Member forces when level k has moved sideways by moved[k - 1]."""
+        push = [sum(k * m for k, m in zip(row, moved)) for row in self.stiff]
+        x = [sum(f * m[r] for f, m in zip(push, self.moves)) for r in range(self.size)]
+        get = lambda dofs: [x[d] for d in dofs]  # noqa: E731
+        columns = {}
+        for key in self.columns:
+            dofs, _ = self._column(*key)
+            ei, ea, h = self.columns[key]
+            u1, v1, t1, u0, v0, t0 = (get(dofs) + [0.0] * 3)[:6]
+            slope = 6 * ei / h ** 2 * (u1 - u0)
+            columns[key] = {"top": ei / h * (4 * t1 + 2 * t0) - slope, "bottom": ei / h * (4 * t0 + 2 * t1) - slope, "axial": ea / h * (v0 - v1)}
+        beams = {}
+        for beam in self.beams:
+            dofs, _ = self._beam(beam)
+            L, ei = beam[4], beam[5]
+            v1, t1, v2, t2 = get(dofs)
+            slope = 6 * ei / L ** 2 * (v2 - v1)
+            # The clockwise moment on the left end makes it sag, on the right end hog.
+            beams[(beam[0], beam[1])] = (ei / L * (4 * t1 + 2 * t2) + slope, -(ei / L * (4 * t2 + 2 * t1) + slope))
+        return {"push": push, "columns": columns, "beams": beams}
+
+
+# ---- The building ----
+
+def _inertia(width: float, depth: float) -> float:
+    return width * depth ** 3 / 12 / 1e12
+
+
+def _up(v: float) -> float:
+    """Rounded up a little, so that a small change elsewhere does not mean a new design here."""
+    step = 0.5 if v < 20 else 1.0 if v < 100 else 2.0 if v < 200 else 5.0
+    return math.ceil(v / step - 1e-6) * step
+
+
+def analyse(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
+    """b: the building as entered. r: building.loads(b)."""
+    tall = [r["tall"][0] + r["footDepth"], *r["tall"][1:]]
+    e = 5000 * math.sqrt(b.get("fck") or 25) * 1000  # kN/m2, IS 456 Cl. 6.2.3.1
+    x_at = [sum(b["xs"][:i]) for i in range(len(b["xs"]) + 1)]
+    y_at = [sum(b["ys"][:j]) for j in range(len(b["ys"]) + 1)]
+    cols = {tuple(c["at"]): c for c in r["columns"]}
+    side = {at: c["size"] / 1000 for at, c in cols.items()}
+    top = {at: len(c["storeys"]) for at, c in cols.items()}
+    ei_col = {at: e * s ** 4 / 12 for at, s in side.items()}
+    beams = [m for m in r["beams"] if "from" in m]
+    for_level = {(m["id"], load["level"]): load for m in beams for load in m["levels"]}
+    held = lambda at, level: top.get(tuple(at), 0) >= level  # noqa: E731
+
+    result: dict[str, Any] = {"beams": {}, "columns": {}}
+    # Each storey of a column: moments at its two ends and the load that the beams' continuity moves to it.
+    gravity = {at: [{k: [0.0, 0.0] for k in ("xDead", "xLive", "yDead", "yLive")} | {"dead": 0.0, "live": 0.0} for _ in range(n)] for at, n in top.items()}
+    spans: dict[tuple[str, int], dict[str, Any]] = {}
+    lines: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for m in beams:
+        d = "x" if m["from"][1] == m["to"][1] else "y"
+        lines.setdefault((d, m["from"][1] if d == "x" else m["from"][0]), []).append(m)
+    for (d, _), members in lines.items():
+        n = 0 if d == "x" else 1
+        for level in sorted({load["level"] for m in members for load in m["levels"]}):
+            here = sorted((m for m in members if (m["id"], level) in for_level), key=lambda m: m["from"][n])
+            _floor(here, level, d, for_level, held, side, ei_col, e, tall, top, gravity, spans)
+
+    lateral = _sideways(b, r, beams, cols, side, top, held, e, tall, x_at, y_at)
+    for m in beams:
+        rows = [_envelope(m, spans[(m["id"], load["level"])], lateral["beams"].get((m["id"], load["level"]), (0.0, 0.0)), side) for load in m["levels"]]
+        worst = {k: max(row[k] for row in rows) for k in rows[0]}
+        result["beams"][m["id"]] = {k: _up(v) if k != "reach" else math.ceil(v * 20) / 20 for k, v in worst.items()}
+    for at, c in cols.items():
+        storeys = []
+        for k in range(1, top[at] + 1):
+            g, q, load = gravity[at][k - 1], lateral["columns"][(at, k)], c["storeys"][k - 1]
+            deadly = sum(x["dead"] for x in gravity[at][k - 1:])
+            lively = sum(x["live"] for x in gravity[at][k - 1:])
+            storeys.append({"level": k, "dead": max(load["dead"] + deadly, 0.0), "live": max(load["live"] + lively, 0.0),
+                            **{name: max(abs(v) for v in g[name]) for name in ("xDead", "xLive", "yDead", "yLive")},
+                            "eqAxial": q["axial"], "eqX": q["x"], "eqY": q["y"], "baseX": q["baseX"], "baseY": q["baseY"]})
+        result["columns"][c["id"]] = storeys
+    return {**result, "sway": lateral["sway"]}
+
+
+def _floor(here, level, d, loads, held, side, ei_col, e, tall, top, gravity, spans) -> None:
+    """One floor of one column line, dead and live load."""
+    n = 0 if d == "x" else 1
+    names = sorted({tuple(end) for m in here for end in (m["from"], m["to"])}, key=lambda at: at[n])
+    # A joint without a column is two loose ends, one for each beam that stops there.
+    number: dict[Any, int] = {}
+    joints: list[float | None] = []
+    for m in here:
+        for end, at in ((0, tuple(m["from"])), (1, tuple(m["to"]))):
+            key = at if held(at, level) else (at, m["id"], end)
+            if key not in number:
+                number[key] = len(joints)
+                joints.append(None if not held(at, level) else sum(4 * ei_col[at] / tall[k - 1] for k in (level, level + 1) if k <= top[at]))
+    rows = [{"L": m["span"], "ei": e * _inertia(m["b"], m["D"]),
+             "from": number.get(tuple(m["from"]), number.get((tuple(m["from"]), m["id"], 0))),
+             "to": number.get(tuple(m["to"]), number.get((tuple(m["to"]), m["id"], 1)))} for m in here]
+    for m, row in zip(here, rows):
+        if not held(m["from"], level):
+            row["from"] = number[(tuple(m["from"]), m["id"], 0)]
+        if not held(m["to"], level):
+            row["to"] = number[(tuple(m["to"]), m["id"], 1)]
+    cases = []
+    for kind in ("dead", "live"):
+        for k, m in enumerate(here):
+            load = loads[(m["id"], level)]
+            even = load["plainDead"] + load["own"] if kind == "dead" else load["plainLive"]
+            cases.append((k, even, [(p[kind], p["at"]) for p in load["points"]]))
+    got = floor_line(joints, rows, cases)
+    count = len(here)
+    for k, m in enumerate(here):
+        L = m["span"]
+        dead = tuple(sum(got[c][1][k][s] for c in range(count)) for s in (0, 1))
+        live = [got[count + c][1][k] for c in range(count)]
+        spans[(m["id"], level)] = {"dead": dead, "live": live, "own": k, "wd": cases[k][1], "pd": cases[k][2], "wl": cases[count + k][1], "pl": cases[count + k][2]}
+        # Continuity moves some of the load from one end to the other.
+        for name, (left, right) in (("dead", dead), ("live", tuple(sum(v[s] for v in live) for s in (0, 1)))):
+            more = (left - right) / L
+            for at, v in ((tuple(m["from"]), more), (tuple(m["to"]), -more)):
+                if held(at, level):
+                    gravity[at][level - 1][name] += v
+    for at in names:
+        if not held(at, level):
+            continue
+        j = number[at]
+        dead = sum(got[c][0][j] for c in range(count))
+        turns = [got[count + c][0][j] for c in range(count)]
+        live = max(sum(t for t in turns if t > 0), -sum(t for t in turns if t < 0))
+        for storey, end in ((level, 0), (level + 1, 1)):  # the column below ends here at its top, the one above at its foot
+            if storey <= top[at]:
+                k = 4 * ei_col[at] / tall[storey - 1]
+                gravity[at][storey - 1][d + "Dead"][end] = k * dead
+                gravity[at][storey - 1][d + "Live"][end] = k * live
+
+
+def _envelope(m, s, sway, side) -> dict[str, float]:
+    """The largest factored forces in one span, between the faces of its columns."""
+    L = m["span"]
+    faces = [side.get(tuple(m[end]), 0.0) / 2 for end in ("from", "to")]
+    xs = [faces[0] + (L - sum(faces)) * k / STATIONS for k in range(STATIONS + 1)]
+    share = [x / L for x in xs]
+    dead = [simple_moment(s["wd"], s["pd"], L, x) - s["dead"][0] * (1 - f) - s["dead"][1] * f for x, f in zip(xs, share)]
+    high, low = [0.0] * len(xs), [0.0] * len(xs)
+    for k, (left, right) in enumerate(s["live"]):
+        own = k == s["own"]
+        for n, (x, f) in enumerate(zip(xs, share)):
+            v = (simple_moment(s["wl"], s["pl"], L, x) if own else 0.0) - left * (1 - f) - right * f
+            if v > 0:
+                high[n] += v
+            else:
+                low[n] += v
+    # Shear at the two faces.
+    left_end = lambda w, points, ends: w * (L / 2 - faces[0]) + sum(p * (L - a) / L for p, a in points) + (ends[0] - ends[1]) / L  # noqa: E731
+    right_end = lambda w, points, ends: w * (L / 2 - faces[1]) + sum(p * a / L for p, a in points) + (ends[1] - ends[0]) / L  # noqa: E731
+    v_dead = left_end(s["wd"], s["pd"], s["dead"]), right_end(s["wd"], s["pd"], s["dead"])
+    v_live = [0.0, 0.0]
+    for k, ends in enumerate(s["live"]):
+        on = (s["wl"], s["pl"]) if k == s["own"] else (0.0, [])
+        v_live[0] += max(left_end(*on, ends), 0.0)
+        v_live[1] += max(right_end(*on, ends), 0.0)
+    e_l, e_r = sway
+    quake_m = [e_l * (1 - f) - e_r * f for f in share]
+    e_v = (e_l + e_r) / L
+    sag = max(max(1.5 * (g + q) for g, q in zip(dead, high)), 0.0)
+    hog = max(-min(1.5 * (g + q) for g, q in zip(dead, low)), 0.0)
+    shear = 1.5 * max(v_dead[0] + v_live[0], v_dead[1] + v_live[1])
+    out = {"gravitySagging": sag, "gravityHogging": hog, "gravityShear": shear, "me": max(e_l, e_r)}
+    reach = 0.0
+    cases = [(1.5, 1.5, 0.0)] + [c[1:] for c in quake.COMBINATIONS if e_l or e_r]
+    for fd, fl, fe in cases:
+        for g, up, down, q, x in zip(dead, high, low, quake_m, xs):
+            sag = max(sag, fd * g + fl * up + fe * abs(q))
+            lowest = fd * g + fl * down - fe * abs(q)
+            hog = max(hog, -lowest)
+        shear = max(shear, fd * max(v_dead) + fl * max(v_live) + fe * e_v)
+    for fd, fl, fe in cases:  # where the hogging has dropped to what two thin bars can take
+        for g, down, q, x in zip(dead, low, quake_m, xs):
+            if fd * g + fl * down - fe * abs(q) < -0.12 * hog:
+                reach = max(reach, min(x, L - x))
+    out["gravitySagging"], sag = max(out["gravitySagging"], 1.0), max(sag, 1.0)
+    return {**out, "sagging": sag, "hogging": hog, "shear": shear, "reach": min(reach + (L - sum(faces)) / STATIONS, L / 2)}
+
+
+def _sideways(b, r, beams, cols, side, top, held, e, tall, x_at, y_at) -> dict[str, Any]:
+    """The earthquake both ways on the whole building."""
+    floors = max(top.values())
+    weight = [0.0] * floors
+    centre = [[0.0, 0.0] for _ in range(floors)]
+    carried = [0.0] * floors
+    for (i, j), c in cols.items():
+        rows = c["storeys"] + [{"dead": 0.0, "live": 0.0, "counted": 0.0}]
+        for k in range(top[(i, j)]):
+            w = rows[k]["dead"] - rows[k + 1]["dead"] + rows[k]["counted"] - rows[k + 1]["counted"]
+            weight[k] += w
+            centre[k][0] += w * x_at[i]
+            centre[k][1] += w * y_at[j]
+            carried[k] += rows[k]["dead"] + rows[k]["live"]
+    centre = [[v / w for v in at] for at, w in zip(centre, weight)]
+    heights = [sum(r["tall"][:k + 1]) for k in range(floors)]  # above the ground
+    size = {"x": x_at[-1], "y": y_at[-1]}
+    ductile = b["zone"] != "II"
+    importance = r["importance"]
+
+    lines: list[tuple[str, float, Line]] = []
+    for d, count in (("x", len(y_at)), ("y", len(x_at))):
+        for n in range(count):
+            mine = [at for at in cols if at[1 if d == "x" else 0] == n]
+            if not mine:
+                continue
+            columns = {(at, k): (COLUMN_CRACKED * e * side[at] ** 4 / 12, e * side[at] ** 2, tall[k - 1]) for at in mine for k in range(1, top[at] + 1)}
+            on = [(m["id"], load["level"], tuple(m["from"]), tuple(m["to"]), m["span"], BEAM_CRACKED * e * _inertia(m["b"], m["D"])) for m in beams
+                  if (m["from"][1] == m["to"][1]) == (d == "x") and m["from"][1 if d == "x" else 0] == n
+                  for load in m["levels"] if held(m["from"], load["level"]) and held(m["to"], load["level"])]
+            lines.append((d, y_at[n] if d == "x" else x_at[n], Line(columns, on)))
+
+    # Each floor: moves along x, along y and turns. A line at y moves by ux - turn y, one at x by uy + turn x.
+    full = [[0.0] * (3 * floors) for _ in range(3 * floors)]
+    for d, at, line in lines:
+        way, arm = (0, -at) if d == "x" else (1, at)
+        for p in range(line.top):
+            for q in range(line.top):
+                k = line.stiff[p][q]
+                full[3 * p + way][3 * q + way] += k
+                full[3 * p + way][3 * q + 2] += k * arm
+                full[3 * p + 2][3 * q + way] += k * arm
+                full[3 * p + 2][3 * q + 2] += k * arm * arm
+
+    sway: dict[str, Any] = {"directions": {}, "limit": DRIFT_LIMIT}
+    runs: list[tuple[str, list[list[float]]]] = []
+    for d, way in (("x", 0), ("y", 1)):
+        total, h = sum(weight), heights[-1]
+        period = min(0.075 * h ** 0.75, 0.09 * h / size[d] ** 0.5)
+        sa = quake.spectrum(period, r["ground"]["soil"])
+        ah = quake.ZONE_FACTOR[b["zone"]] / 2 * importance / (quake.RESPONSE_REDUCTION if ductile else ORDINARY) * sa
+        least = quake.MIN_PERCENT[b["zone"]] / 100
+        base = max(ah, least) * total
+        squares = [w * z * z for w, z in zip(weight, heights)]
+        push = [base * s / sum(squares) for s in squares]
+        # The line through which a push does not twist the building: hold the floors straight and see where the lines push back.
+        only = [[full[3 * p + way][3 * q + way] for q in range(floors)] for p in range(floors)]
+        straight = solve(only, [push])[0]
+        back = [(at, sum(sum(k * m for k, m in zip(row, straight)) for row in line.stiff)) for dd, at, line in lines if dd == d]
+        stiff_at = sum(at * f for at, f in back) / sum(f for _, f in back)
+        other = 1 - way
+        wide = size["y" if d == "x" else "x"]
+        apply = []
+        for rule in (0, 1, 2):  # the last one through the centre of the weight, only to see how far the plan itself twists
+            v = [0.0] * (3 * floors)
+            for k, f in enumerate(push):
+                off = centre[k][other] - stiff_at
+                turn = 1.0 if off >= 0 else -1.0
+                arm = stiff_at + (1.5 * off + turn * 0.05 * wide, off - turn * 0.05 * wide, off)[rule]
+                v[3 * k + way] = f
+                v[3 * k + 2] = f * (-arm if d == "x" else arm)
+            apply.append(v)
+        *moved, plain = solve(full, apply)
+        for m in moved:
+            runs.append((d, m))
+        off = max(abs(centre[k][other] - stiff_at) for k in range(floors))
+        sway["directions"][d] = {"push": push, "base": base, "share": max(ah, least), "period": period, "weight": total, "offCentre": off,
+                                 "twist": _twist(d, plain, lines, floors, way),
+                                 **_drift(d, moved, lines, floors, tall, push, carried, way)}
+    columns: dict[Any, dict[str, float]] = {(at, k): {"axial": 0.0, "x": 0.0, "y": 0.0, "baseX": 0.0, "baseY": 0.0} for at, n in top.items() for k in range(1, n + 1)}
+    out_beams: dict[Any, tuple[float, float]] = {}
+    each: dict[str, dict[Any, list[float]]] = {"x": {}, "y": {}}
+    for d, m in runs:
+        axial: dict[Any, float] = {}
+        for own, at, line in lines:
+            way, arm = (0, -at) if own == "x" else (1, at)
+            got = line.forces([m[3 * k + way] + arm * m[3 * k + 2] for k in range(line.top)])
+            for key, f in got["columns"].items():
+                axial[key] = axial.get(key, 0.0) + f["axial"]
+                c = columns[key]
+                c[own] = max(c[own], abs(f["top"]), abs(f["bottom"]))
+                c["base" + own.upper()] = max(c["base" + own.upper()], abs(f["bottom"]))
+            for key, (left, right) in got["beams"].items():
+                old = each[d].setdefault(key, [0.0, 0.0])
+                each[d][key] = [max(old[0], abs(left)), max(old[1], abs(right))]
+        for key, n in axial.items():
+            columns[key]["axial"] = max(columns[key]["axial"], abs(n))
+    for key in set(each["x"]) | set(each["y"]):
+        one, two = each["x"].get(key, [0.0, 0.0]), each["y"].get(key, [0.0, 0.0])
+        out_beams[key] = tuple(max(p + quake.OTHER_WAY * q, q + quake.OTHER_WAY * p) for p, q in zip(one, two))
+    both = sway["directions"].values()
+    sway.update({k: max(v[k] for v in both) for k in ("drift", "stability", "twist")})
+    sway["moves"] = sway["stability"] > SWAY_LIMIT
+    return {"beams": out_beams, "columns": columns, "sway": sway}
+
+
+def _twist(d, m, lines, floors, way) -> float:
+    """Most over least sideways movement of the column lines at a floor, IS 1893 Table 5 (i)."""
+    worst = 1.0
+    for k in range(floors):
+        moves = [abs(m[3 * k + way] + (-at if d == "x" else at) * m[3 * k + 2]) for own, at, line in lines if own == d and line.top > k]
+        worst = max(worst, max(moves) / max(min(moves), 1e-12))
+    return worst
+
+
+def _drift(d, moved, lines, floors, tall, push, carried, way) -> dict[str, Any]:
+    """Sideways movement of each storey at its worst column line, and the stability index."""
+    storeys = []
+    for k in range(floors):
+        worst = middle = 0.0
+        for m in moved:
+            step = lambda n: m[n] - (m[n - 3] if k else 0.0)  # noqa: E731
+            at_lines = [abs(step(3 * k + way) + (-at if d == "x" else at) * step(3 * k + 2)) for own, at, line in lines if own == d and line.top > k]
+            worst = max(worst, *at_lines)
+            middle = max(middle, sum(at_lines) / len(at_lines))
+        shear = sum(push[k:])
+        storeys.append({"level": k + 1, "shear": shear, "move": worst * 1000, "ratio": worst / tall[k], "stability": 1.2 * carried[k] * middle / (shear * tall[k])})
+    return {"storeys": storeys, "drift": max(s["ratio"] for s in storeys), "stability": max(s["stability"] for s in storeys)}

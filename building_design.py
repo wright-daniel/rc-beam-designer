@@ -5,6 +5,12 @@ Designs every slab, beam, column and footing of a building.py building in
 full, with the same code as the design pages, following the load down: slabs
 and beams, then columns, then footings.
 
+- The moments and shears of beams on columns, and all forces of columns and
+  footings, come from the frame analysis in frame.py. Extra beams inside rooms
+  are simple spans.
+- One set of column bars runs the whole height. It is designed at the lowest
+  storey, at the storey above where bending is largest for the load, and at the
+  shortest one; the most steel and the closest ties are kept.
 - Automatic sizes that do not pass are made bigger and the loads worked out
   again, until all pass or no usual size is left. Sizes chosen by the user are
   never changed, only judged.
@@ -24,9 +30,10 @@ from collections import OrderedDict
 from typing import Any
 
 import building
+import frame
 from load_path import from_column
 from service import beam_service, column_footing_service, slab_service
-from service.beam_service import InputError
+from service.beam_service import FRAME_FIELDS, InputError
 
 KEEP = 3000
 ROUNDS = 40
@@ -59,10 +66,54 @@ class Clock:
 def _building_loads(b: dict[str, Any]) -> dict[str, Any]:
     key = json.dumps(b, sort_keys=True)
     if key not in _loads:
-        _loads[key] = building.loads(b)
+        r = building.loads(b)
+        r["frame"] = frame.analyse(b, r)
+        _loads[key] = r
         while len(_loads) > 40:
             _loads.popitem(last=False)
     return _loads[key]
+
+
+# ---- The frame analysis as fields of the design pages ----
+
+def _beam_form(m: dict[str, Any], forces: dict[str, float], ductile: bool) -> dict[str, Any]:
+    return {**m["sendTrue"], "ductile": "yes" if ductile else "", "moments": "frame", **{field: round(forces[name], 2) for name, field in FRAME_FIELDS.items()}}
+
+
+def _column_forms(b: dict[str, Any], r: dict[str, Any], c: dict[str, Any]) -> list[dict[str, Any]]:
+    """The design page's fields for each storey that can decide the bars, lowest first."""
+    storeys = r["frame"]["columns"][c["id"]]
+    deep = max(r["tall"][:len(storeys)]) - c["height"]
+    clear = [h - deep + (r["footDepth"] if k == 0 else 0.0) for k, h in enumerate(r["tall"][:len(storeys)])]
+    side = c["size"] / 1000
+    text = lambda v: frame._up(v) if v > 0.05 else ""  # noqa: E731
+    moment = lambda s: max(1.5 * (s[a + "Dead"] + s[a + "Live"]) + 1.2 * s["eq" + a.upper()] for a in "xy")  # noqa: E731
+    pick = {0}
+    if len(storeys) > 1:
+        # Bending counts for more where little load presses on the column.
+        pick.add(max(range(1, len(storeys)), key=lambda k: moment(storeys[k]) - 0.9 * storeys[k]["dead"] * 0.35 * side))
+        if min(clear[1:]) < clear[0]:
+            pick.add(min(range(1, len(storeys)), key=lambda k: clear[k]))
+    out = []
+    for k in sorted(pick):
+        s = storeys[k]
+        own = building.CONCRETE * side ** 2 * clear[k]
+        dead = s["dead"] + (building.CONCRETE * side ** 2 * r["footDepth"] if k == 0 else 0.0)
+        out.append({**{f: v for f, v in c["send"].items() if not f.startswith("eq")}, "height": round(clear[k], 2),
+                    "ends": "sway" if r["frame"]["sway"]["moves"] else "fixed", "pDead": round(max(dead - own, 0.1)), "pLive": round(s["live"]),
+                    "mxDead": text(s["xDead"]), "mxLive": text(s["xLive"]), "myDead": text(s["yDead"]), "myLive": text(s["yLive"]),
+                    "eqMode": "given", "eqBoth": "yes", "eqAxial": text(s["eqAxial"]), "eqMx": text(max(s["eqX"], 0.1)), "eqMy": text(max(s["eqY"], 0.1)),
+                    "eqOrdinary": "" if c["send"]["ductile"] else "yes", "storey": s["level"]})
+    return out
+
+
+def _footing_form(r: dict[str, Any], c: dict[str, Any]) -> dict[str, Any]:
+    low = r["frame"]["columns"][c["id"]][0]
+    text = lambda v: frame._up(v) if v > 0.05 else ""  # noqa: E731
+    # Half of a moment at the top of a column reaches its fixed foot.
+    return {**c["footing"]["send"], "pDead": round(max(c["footing"]["dead"] + low["dead"] - c["storeys"][0]["dead"], 1.0)), "pLive": round(low["live"]),
+            "mxDead": text(low["xDead"] / 2), "mxLive": text(low["xLive"] / 2), "myDead": text(low["yDead"] / 2), "myLive": text(low["yLive"] / 2),
+            "quake": "yes", "eqBoth": "yes", "eqAxial": text(low["eqAxial"]), "eqMx": text(low["baseX"]), "eqMy": text(low["baseY"])}
 
 
 # ---- The form fields of a design page ("send") as a request to its service ----
@@ -98,14 +149,21 @@ def request(kind: str, f: dict[str, Any]) -> dict[str, Any]:
         out.update({k: int(f[k]) for k in ("stirrupLegs", "stirrupDia") if f.get(k)})
         if f["supportType"] == "continuous":
             loads["spanPosition"] = f["spanPosition"]
-            if f["ductile"]:
+            if f.get("moments") == "frame":
+                loads["analysis"] = {name: float(f[field]) for name, field in FRAME_FIELDS.items()}
+            elif f["ductile"]:
                 loads["earthquake"] = _quake(f)
         return {**out, "ductile": True} if f["ductile"] else out
     moments = {k: _n(f, k) for k in ("mxDead", "mxLive", "myDead", "myLive")}
     if kind == "column":
         out = {**material, "shape": "rect", "b": f["b"], "D": f["D"], "height": f["height"], "ends": f["ends"], "cover": 40, "pDead": f["pDead"], "pLive": f["pLive"], **moments}
         if f["ductile"]:
-            out.update(ductile=True, earthquake=_quake(f, True), beamStrength=_n(f, "beamStrength"))
+            out.update(ductile=True, beamStrength=_n(f, "beamStrength"))
+        if f.get("eqMode") == "given":
+            out["earthquake"] = _some({"mode": "given", "both": True, "ordinary": None if f["ductile"] else True,
+                                       "axial": _n(f, "eqAxial"), "mx": _n(f, "eqMx"), "my": _n(f, "eqMy")})
+        elif f["ductile"]:
+            out["earthquake"] = _quake(f, True)
         return _some(out)
     out = {**material, "colShape": "rect", **{k: f[k] for k in ("colB", "colD", "colFck", "colBarDia", "colBars", "pDead", "pLive", "sbc", "depth")}, "cover": 50, **moments}
     out.update({k: f[k] for k in ("L", "B") if f.get(k)})
@@ -180,12 +238,25 @@ def _design(kind: str, form: dict[str, Any], clock: Clock) -> dict[str, Any]:
         if kind == "column":
             hand = from_column(i, r)
             out["hand"] = hand and hand["ways"][0]["set"]
+            out["steel"] = (r.get("bars") or {}).get("area") or 0.0
+            out["ties"] = (r.get("ties") or {}).get("spacing") or 0
     except InputError as exc:
         out = {"verdict": "UNSAFE", "reason": exc.errors[0]["message"], "use": 0.0, "bars": [], "fails": []}
     _done[key] = out
     while len(_done) > KEEP:
         _done.popitem(last=False)
     return out
+
+
+def _column_design(forms: list[dict[str, Any]], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The storey that decides, with the closest ties of all."""
+    all_ = [(form, _design("column", form, clock)) for form in forms]
+    bad = [x for x in all_ if x[1]["verdict"] != "SAFE"]
+    form, d = max(bad or all_, key=lambda x: x[1]["steel"] if x[1].get("steel") else 0.0)
+    tight = min((x for _, x in all_ if x.get("ties")), key=lambda x: x["ties"], default=d)
+    ties = next((x for x in tight["bars"] if x["label"] == "Ties"), None)
+    bars = [ties if ties and x["label"] == "Ties" else x for x in d["bars"]]
+    return form, {**d, "bars": bars, "use": max(x["use"] for _, x in all_), "hand": d.get("hand") if not bad else None}
 
 
 def _slab_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -256,7 +327,7 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
     grow: dict[str, list[int]] = {}
 
     def add(kind, name, mine, d, form, size, **more):
-        parts.append({"id": name, "kind": kind, "mine": mine, "send": form, "size": size, **{k: v for k, v in d.items() if k not in ("strengths", "hand")}, **more})
+        parts.append({"id": name, "kind": kind, "mine": mine, "send": form, "size": size, **{k: v for k, v in d.items() if k not in ("strengths", "hand", "steel", "ties")}, **more})
         return d["verdict"] != "SAFE" and not mine
 
     for s in r["slabs"]:
@@ -269,7 +340,8 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
             grow[s["id"]] = [max(s["D"] + 10, *grow.get(s["id"], [0]))]
     ends: dict[tuple[int, int], list] = {}
     for m in r["beams"]:
-        form, d = _beam_design(m["send"], clock)
+        on_columns = "from" in m
+        form, d = _beam_design(_beam_form(m, r["frame"]["beams"][m["id"]], b["zone"] != "II") if on_columns else m["send"], clock)
         if add("beam", m["id"], m["mine"], d, form, f"{m['b']} × {m['D']} mm") and (to := _bigger(b, m["span"], (m["b"], m["D"]), tries)):
             grow[m["id"]] = to
         if "from" in m and d.get("strengths"):
@@ -280,19 +352,21 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         return r, parts, grow
     for c in r["columns"]:
         strength = _beam_strength(c, ends) if c["send"]["ductile"] else 0.0
-        form = {**c["send"], "beamStrength": round(strength, 1) if strength else ""}
-        d = _design("column", form, clock)
+        forms = [{**form, "beamStrength": round(strength, 1) if strength else ""} for form in _column_forms(b, r, c)]
+        form, d = _column_design(forms, clock)
         if add("column", c["id"], c["mine"], d, form, f"{c['size']} × {c['size']} mm") and c["size"] < 900:
             grow[c["id"]] = [c["size"] + 50]
-        foot = c["footing"]["send"]
+        foot = _footing_form(r, c)
         hand = d.get("hand")
         if hand:
-            foot = {**foot, **{k: hand[k] for k in ("quake", "eqAxial", "eqMx", "eqMy", "eqBoth", "colBarDia", "colBars") if k in hand}}
+            foot = {**foot, **{k: hand[k] for k in ("colBarDia", "colBars") if k in hand}}
         foot, f = _footing_design(foot, clock)
         size = next((x["text"].split(" mm")[0] + " mm" for x in f["bars"] if x["label"] == "Size"), "")
         f = {k: v for k, v in f.items() if k != "base"}
         parts.append({"id": f"{c['id']}/f", "kind": "footing", "mine": False, "send": foot, "size": size, **f,
                       **({} if hand else {"verdict": "DETAILING REQUIRED", "reason": f"Column {c['id']} must pass first, because its footing takes over the column's forces."})})
+    if not grow and r["frame"]["sway"]["drift"] > frame.DRIFT_LIMIT:  # strong enough, but it moves too far sideways
+        grow = {c["id"]: [c["size"] + 50] for c in r["columns"] if not c["mine"] and c["size"] < 900}
     return r, parts, grow
 
 
@@ -320,6 +394,17 @@ def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
     return {"done": True, "loads": r, "parts": parts, "todo": _todo(b, r, parts)}
 
 
+def _sway_todo(sway) -> dict[str, Any]:
+    limit = 1000 / (1000 * frame.DRIFT_LIMIT)
+    worst = f"one part in {1 / sway['drift']:.0f} of a floor's height, and the limit is one in {limit:.0f} (IS 1893 Cl. 7.11.1)"
+    if sway["drift"] > frame.DRIFT_LIMIT:
+        return {"name": "Frame analysis of the whole building", "done": False, "text": f"Done, but the building moves too far sideways in an earthquake: {worst}. Use bigger columns or deeper beams."}
+    if sway["twist"] > frame.TWIST_LIMIT:
+        return {"name": "Frame analysis of the whole building", "done": False,
+                "text": "Done, but the building twists: one side moves more than 1.5 times as far as the other (IS 1893 Table 5). Make the plan or the columns more even, or have an engineer check it."}
+    return {"name": "Frame analysis of the whole building", "done": True, "text": f"All moments come from it. In an earthquake it moves at most {worst}."}
+
+
 def _todo(b, r, parts) -> list[dict[str, Any]]:
     """What a finished set of designs still does not cover."""
     source = r["ground"]["source"]
@@ -330,7 +415,7 @@ def _todo(b, r, parts) -> list[dict[str, Any]]:
         {"name": "Soil report", "done": source == "report",
          "text": {"report": "The soil strength is from your report.", "own": f"{r['ground']['sbc']:g} kN/m² was entered without a report. Get one before building.",
                   "assumed": f"{r['ground']['sbc']:g} kN/m² is only assumed. Get a soil report before building."}[source]},
-        {"name": "Frame analysis of the whole building", "done": False, "text": "Not done by this app yet. Moments come from code tables and an estimate of the earthquake."},
+        _sway_todo(r["frame"]["sway"]),
         {"name": "Review by a structural engineer", "done": False, "text": "Needed before anything is built."},
     ]
 
