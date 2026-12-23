@@ -396,7 +396,7 @@ def _beam_layouts(raw: dict[str, Any], i: dict[str, Any], deepest: float) -> Cal
     cantilever = i.get("supportType") == "cantilever"
 
     def layouts(attempt):
-        if not span or not loads:  # moments typed in directly do not follow the span
+        if not span or not loads or loads.get("analysis"):  # moments typed in directly do not follow the span
             return []
         out = []
         b, D = i["b"], i["D"]

@@ -9,6 +9,7 @@ import { PartCard } from './PartCard'
 import type { Trial } from './PartCard'
 import { Plan } from './Plan'
 import type { Edit, Tool } from './Plan'
+import { SOIL_KINDS, USES, WALLS } from './names'
 import { SaveRow } from './Project'
 import { inBox, undoKey, useKeys } from './keys'
 import { Sketch } from './Sketch'
@@ -30,14 +31,8 @@ const DEFAULTS: Form = {
 /** For buildings saved before these boxes existed: what was assumed then. */
 const BEFORE: Form = { inner: 'beams', soilKind: '', sbcSource: 'own', soil: 'medium' }
 
-const USES: Record<string, string> = { home: 'Home', office: 'Office', shop: 'Shop', school: 'School', hospital: 'Hospital wards' }
-const WALLS: Record<string, string> = { brick: 'Brick', block: 'Light blocks (AAC)', none: 'No walls' }
 const USUAL_WALLS: Record<string, [number, number]> = { brick: [230, 115], block: [200, 100] }
 const INNER: Record<string, string> = { usual: 'Not decided yet (usual amount)', many: 'Many small rooms', none: 'None, open floor', beams: 'One on every inner beam' }
-const SOIL_KINDS: Record<string, string> = {
-  unknown: 'Not known yet', rock: 'Rock', gravel: 'Gravel', sand: 'Firm sand', looseSand: 'Loose or fine sand', stiffClay: 'Stiff clay', clay: 'Ordinary clay',
-  softClay: 'Soft clay', blackCotton: 'Black cotton soil', fill: 'Filled ground',
-}
 const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own figure' }
 const MODES: Record<string, string> = { guided: 'Guided', pro: 'Professional' }
 const SOIL: Record<string, string> = { auto: 'From the kind of soil', hard: 'Rock or hard', medium: 'Medium', soft: 'Soft' }
@@ -600,7 +595,12 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             <p className="row-note">Drag sideways to turn, pinch or scroll to zoom. Tap a floor to open its plan. {byLoad ? 'Columns go from green to red as their load grows; the open floor is blue.' : 'Colours show the checks, as on the plan.'}</p>
           </section>
           {loads && <PartCard loads={loads} grid={grid} picked={picked} level={level} parts={parts} pro={pro} open={open} onSize={onSize} onSizes={onSizes} onUse={onUse} onGrid={setGrid} onTry={onTry} />}
-          {loads && <Checks design={design} pro={pro} onPick={show} onAuto={(list) => {
+          {loads && <Checks design={design} pro={pro} onPick={show} onReport={async () => {
+            if (!design) return
+            const [{ buildBuildingPdf }, { saveFile }] = await Promise.all([import('./buildingReport'), import('./engine')])
+            const file = await buildBuildingPdf(design, toInput(shape), meta, { soilRef: form.soilRef, soilNotes: form.soilNotes })
+            await saveFile(file.filename, file.bytes)
+          }} onAuto={(list) => {
             const ids = new Set(list.map((p) => (p.kind === 'slab' ? 'slab' : p.id)))
             setGrid({ ...grid, sizes: Object.fromEntries(Object.entries(grid.sizes).filter(([id]) => !ids.has(id))) }, `Automatic size for ${[...ids].join(', ')}`)
           }} />}

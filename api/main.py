@@ -76,6 +76,19 @@ class Earthquake(BaseModel):
     floorWeight: Optional[float] = Field(None, gt=0, description="Average weight of a floor with walls and frame (kN/m²)")
 
 
+class FrameResult(BaseModel):
+    """The largest factored forces in the beam from a frame analysis (kN·m, kN), all combinations and with 1.5 (DL + LL) alone."""
+
+    sagging: float = Field(..., gt=0)
+    hogging: float = Field(..., gt=0, description="At the face of the support")
+    shear: float = Field(..., gt=0)
+    gravitySagging: float = Field(..., gt=0)
+    gravityHogging: float = Field(..., gt=0)
+    gravityShear: float = Field(..., gt=0)
+    reach: Optional[float] = Field(None, ge=0, description="How far from the support hogging needs top bars (m)")
+    me: float = Field(0, ge=0, description="Unfactored earthquake moment at the beam ends")
+
+
 class BeamLoads(BaseModel):
     """Characteristic (unfactored) uniformly distributed loads on the span, kN/m."""
 
@@ -83,6 +96,7 @@ class BeamLoads(BaseModel):
     live: float = Field(0, ge=0, description="Live (imposed) load (kN/m)")
     torsion: float = Field(0, ge=0, description="Twisting moment spread along the beam (kN·m per metre, unfactored)")
     earthquake: Optional[Earthquake] = Field(None, description="Add earthquake moments (continuous, ductile beams)")
+    analysis: Optional[FrameResult] = Field(None, description="Moments and shear from a frame analysis, for a continuous beam, instead of IS 456 Tables 12 and 13")
     points: list[PointLoad] = Field([], max_length=6, description="Point loads on the span")
     selfWeight: bool = Field(True, description="Add the beam's own weight (25 kN/m³)")
     spanPosition: Optional[Literal["end", "interior"]] = Field(
@@ -166,6 +180,7 @@ class ColumnEarthquake(Earthquake):
     beamSpan: Optional[float] = Field(None, gt=0, description="estimate: distance between columns (m)")
     position: Literal["inner", "outer"] = "inner"
     both: bool = Field(True, description="Add 30% of the other direction (IS 1893 Cl. 6.3.2.2)")
+    ordinary: Optional[bool] = Field(None, description="given: a frame without IS 13920 detailing, zone II only")
 
 
 class ColumnInput(AxialLoads):

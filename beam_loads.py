@@ -28,6 +28,12 @@ Design forces
   them, so a continuous beam is then analysed as five equal spans
   (beam_analysis.py).
 
+- Frame analysis (loads["analysis"], continuous beams): the largest factored
+  moments and shear from outside, such as frame.py, instead of the tables:
+  sagging, hogging, shear, the same for 1.5 (DL + LL) alone (gravitySagging,
+  gravityHogging, gravityShear), reach (m from the support that hogging needs
+  top bars) and me (unfactored earthquake end moment, 0 for none).
+
 - Earthquake (continuous beams, IS 13920 frames), if asked for: end moments
   given or estimated, and combined with gravity loads in earthquake.py.
 
@@ -63,6 +69,7 @@ CAPACITY_FACTOR = 1.4
 GRAVITY_ONLY = "All checks satisfied for the gravity loads entered. Earthquake moments are not included."
 WITH_EARTHQUAKE = {
     "given": "All checks satisfied for the gravity loads and the earthquake moment entered.",
+    "frame": "All checks satisfied for the moments of the frame analysis, earthquake included.",
     "estimate": "All checks satisfied for gravity loads and an estimated earthquake moment. Confirm it with a frame analysis.",
 }
 
@@ -106,6 +113,17 @@ def design_forces(inputs: dict[str, Any]) -> dict[str, Any]:
     if points:
         out["points"] = [{"dead": p.get("dead") or 0.0, "live": p.get("live") or 0.0, "at": p["at"],
                           "pu": LOAD_FACTOR * ((p.get("dead") or 0.0) + (p.get("live") or 0.0))} for p in points]
+    if loads.get("analysis") and support == "continuous":
+        a = loads["analysis"]
+        out.update(spanPosition=loads.get("spanPosition") or "end", muSagging=a["sagging"], muHogging=a["hogging"], vu=a["shear"], analysis=a,
+                   midLabel="largest in the span", supLabel="at the face of the column", method="Frame analysis")
+        if a.get("reach"):
+            out["hogReach"] = a["reach"]
+        if a.get("me"):
+            out["earthquake"] = {"source": "frame", "me": a["me"], "combinations": [], "gravity": {
+                "muSagging": a["gravitySagging"], "muHogging": a["gravityHogging"], "vu": a["gravityShear"]}}
+        return out
+    if points:
         _point_load_forces(inputs, out, wd, wl, points)
     elif support == "cantilever":
         out.update(muSagging=0.0, muHogging=w * span ** 2 / 2, vu=w * span,
@@ -377,7 +395,7 @@ def _seismic_forces_check(checks, mid, sup, forces):
         "required": need, "provided": mu_r, "status": "SAFE" if mu_r and mu_r >= need * (1 - 1e-9) else "UNSAFE",
         "unit": "kN·m", "comparator": "≥",
         "note": (f"The earthquake bends each beam end by ±{eq['me']:.1f} kN·m before load factors ("
-                 + ("from your frame analysis" if eq["source"] == "given" else "estimated by the portal method") + ")."),
+                 + ("estimated by the portal method" if eq["source"] == "estimate" else "from the frame analysis") + ")."),
     }
 
 

@@ -430,7 +430,7 @@ def _run_slab_checks(input_dict, result):
     allowable_ld = 35
     if result["isOneWay"]:
         fs = 0.58 * fy * (result["astRequired"] / result["astProvided"])
-        kt = min(2.0, 1 / (0.225 + 0.00322 * fs + 0.625 * math.log10(pt))) if pt > 0 else 2.0
+        kt = 1 / max(0.225 + 0.00322 * fs + 0.625 * math.log10(pt), 0.5) if pt > 0 else 2.0
         allowable_ld = (20 if support_type == "simply_supported" else 26) * kt
     else:
         allowable_ld = 35 if support_type == "simply_supported" else 40

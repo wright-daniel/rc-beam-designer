@@ -16,6 +16,9 @@ earthquake: {"mode": "given", "axial", "mx", "my"} from a frame analysis, or
 {"mode": "estimate", ...} with the building data of earthquake.py plus
 beamSpan and position ("inner" or "outer").
 
+"ordinary": True allows a frame without IS 13920 detailing, which IS 1893 Table 9
+permits in zone II only, for larger earthquake forces (R = 3).
+
 beamStrength (kN.m): the bending strengths of the beams meeting at the joint,
 added together, for the strong-column check. beamBarDia: largest beam bar.
 
@@ -78,7 +81,7 @@ def validate(i: dict[str, Any]) -> list[dict[str, str]]:
         err("pDead", "Enter the load on the column")
     eq = i.get("earthquake")
     if eq:
-        if not i.get("ductile"):
+        if not i.get("ductile") and not eq.get("ordinary"):
             err("ductile", "A column that resists earthquakes needs IS 13920 detailing")
         if eq.get("mode") == "given":
             if not any(eq.get(k) for k in ("axial", "mx", "my")):

@@ -10,6 +10,8 @@
     "mu": [0.1, 10000, "kN·m"], "vu": [0, 5000, "kN"], "tu": [0, 1000, "kN·m"],
     "dead": [0, 300, "kN/m"], "live": [0, 300, "kN/m"], "torsion": [0, 100, "kN·m/m"],
     "pointDead": [0, 3000, "kN"], "pointLive": [0, 3000, "kN"], "pointAt": [0.01, 20, "m"],
+    "frSag": [0.1, 5000, "kN·m"], "frHog": [0.1, 5000, "kN·m"], "frV": [0.1, 5000, "kN"], "frReach": [0, 12, "m"], "frMe": [0, 3000, "kN·m"],
+    "frSagG": [0.1, 5000, "kN·m"], "frHogG": [0.1, 5000, "kN·m"], "frVG": [0.1, 5000, "kN"],
     "eqMoment": [0.1, 3000, "kN·m"], "eqStoreys": [1, 10, "storeys"], "eqStoreyHeight": [2.4, 6, "m"], "eqBays": [1, 20, "bays"],
     "eqFrameSpacing": [2, 12, "m"], "eqFloorWeight": [5, 30, "kN/m²"]
   },

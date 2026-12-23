@@ -7,18 +7,18 @@
 
 import type { BeamResponse, ColumnResponse, DesignResponse, FootingResponse, Member, ReportMeta, SlabResponse, Status } from './api'
 
-const LIBS = {
+export const LIBS = {
   jspdf: 'https://cdn.jsdelivr.net/npm/jspdf@3.0.4/dist/jspdf.umd.min.js',
   autotable: 'https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js',
   xlsx: 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the UMD libraries ship no types here */
-type AnyLib = any
+export type AnyLib = any
 
 const loaded = new Map<string, Promise<void>>()
 
-function loadScript(src: string): Promise<void> {
+export function loadScript(src: string): Promise<void> {
   let p = loaded.get(src)
   if (!p) {
     p = new Promise<void>((resolve, reject) => {
@@ -37,15 +37,15 @@ function loadScript(src: string): Promise<void> {
   return p
 }
 
-const g = globalThis as AnyLib
+export const g = globalThis as AnyLib
 
-const lastY = (doc: AnyLib): number => doc.lastAutoTable.finalY
+export const lastY = (doc: AnyLib): number => doc.lastAutoTable.finalY
 
-function today(): string {
+export function today(): string {
   return new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
-function memberName(meta: ReportMeta): string {
+export function memberName(meta: ReportMeta): string {
   return (meta.member || 'design').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40) || 'design'
 }
 
@@ -63,7 +63,7 @@ const STATUS_RGB: Record<Status, [number, number, number]> = {
   'NOT EVALUATED': [100, 110, 120],
 }
 
-function num(v: number | null | undefined, digits = 2): string {
+export function num(v: number | null | undefined, digits = 2): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '-'
   return Number(v.toFixed(digits)).toString()
 }
@@ -97,7 +97,7 @@ async function svgToPng(svg: string, scale = 2): Promise<{ url: string; w: numbe
 }
 
 /** jsPDF's built-in fonts cover Latin-1 only: spell out the few symbols the engine uses. */
-function pdfText(s: string | null | undefined): string {
+export function pdfText(s: string | null | undefined): string {
   if (!s) return ''
   return s
     .replace(/≤/g, '<=').replace(/≥/g, '>=').replace(/×/g, 'x').replace(/·/g, '.')
@@ -108,6 +108,19 @@ function pdfText(s: string | null | undefined): string {
     .replace(/²/g, '2').replace(/³/g, '3').replace(/′/g, "'").replace(/→/g, '->')
     .replace(/₀/g, '0').replace(/₁/g, '1').replace(/₂/g, '2').replace(/ₓ/g, 'x')
     .replace(/[^\x20-\xff\n]/g, '')
+}
+
+/** The warning and page number at the foot of every page. */
+export function footer(doc: AnyLib) {
+  const pages = doc.getNumberOfPages()
+  const W = doc.internal.pageSize.getWidth()
+  const H = doc.internal.pageSize.getHeight()
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i)
+    doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(120)
+    doc.text('Preliminary design aid. Results must be checked and signed by a qualified structural engineer.', 15, H - 8)
+    doc.text(`Page ${i} of ${pages}`, W - 15, H - 8, { align: 'right' })
+  }
 }
 
 type Row = [string, string]
@@ -132,7 +145,7 @@ function beamSummary(data: BeamResponse): Row[] {
   if (r.ductile) summary.push(['Ductile stirrups', pdfText(r.ductile.notation)])
   if (r.supportSection) summary.push(['Top steel at support', `${bars(r.supportSection.topBars)} for ${num(r.supportSection.mu, 1)} kN.m`])
   const eq = r.loads?.earthquake
-  if (eq) summary.push(['Earthquake moment', `${num(eq.me, 1)} kN.m at each end, ${eq.source === 'given' ? 'from frame analysis' : `estimated, zone ${eq.zone}`}`])
+  if (eq) summary.push(['Earthquake moment', `${num(eq.me, 1)} kN.m at each end, ${eq.source === 'estimate' ? `estimated, zone ${eq.zone}` : 'from frame analysis'}`])
   return summary
 }
 
@@ -162,7 +175,7 @@ function columnSummary(data: ColumnResponse): Row[] {
     ...(r.bars ? [['Main bars', pdfText(r.bars.notation)] as Row] : []),
     ...(r.ties ? [['Ties', pdfText(r.ties.notation)] as Row] : []),
     ...(r.ties?.confining ? [['Ties at the ends', `${pdfText(r.ties.confining.notation)} over ${num(r.ties.confining.length, 0)} mm`] as Row] : []),
-    ...(eq ? [['Earthquake', `${num(eq.mx, 1)} kN.m at each end, ${eq.source === 'given' ? 'from frame analysis' : `estimated, zone ${eq.zone}`}`] as Row] : []),
+    ...(eq ? [['Earthquake', `${num(eq.mx, 1)} kN.m at each end, ${eq.source === 'estimate' ? `estimated, zone ${eq.zone}` : 'from frame analysis'}`] as Row] : []),
   ]
 }
 
@@ -301,15 +314,7 @@ export async function buildReportPdf(member: Member, data: DesignResponse, meta:
     })
   }
 
-  const pages = doc.getNumberOfPages()
-  for (let i = 1; i <= pages; i++) {
-    doc.setPage(i)
-    doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(120)
-    const H = doc.internal.pageSize.getHeight()
-    doc.text('Preliminary design aid. Results must be checked and signed by a qualified structural engineer.', M, H - 8)
-    doc.text(`Page ${i} of ${pages}`, W - M, H - 8, { align: 'right' })
-  }
-
+  footer(doc)
   return { filename: `${memberName(meta)}-calculation.pdf`, bytes: new Uint8Array(doc.output('arraybuffer')) }
 }
 
