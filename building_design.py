@@ -77,7 +77,7 @@ def _building_loads(b: dict[str, Any]) -> dict[str, Any]:
 # ---- The frame analysis as fields of the design pages ----
 
 def _beam_form(m: dict[str, Any], forces: dict[str, float], ductile: bool) -> dict[str, Any]:
-    return {**m["sendTrue"], "ductile": "yes" if ductile else "", "moments": "frame", **{field: round(forces[name], 2) for name, field in FRAME_FIELDS.items()}}
+    return {**m["sendTrue"], "ductile": "yes" if ductile else "", "moments": "frame", **{field: max(round(forces[name], 2), 0.0 if name in ("reach", "me") else 0.1) for name, field in FRAME_FIELDS.items()}}
 
 
 def _column_forms(b: dict[str, Any], r: dict[str, Any], c: dict[str, Any]) -> list[dict[str, Any]]:
@@ -100,7 +100,7 @@ def _column_forms(b: dict[str, Any], r: dict[str, Any], c: dict[str, Any]) -> li
         own = building.CONCRETE * side ** 2 * clear[k]
         dead = s["dead"] + (building.CONCRETE * side ** 2 * r["footDepth"] if k == 0 else 0.0)
         out.append({**{f: v for f, v in c["send"].items() if not f.startswith("eq")}, "height": round(clear[k], 2),
-                    "ends": "sway" if r["frame"]["sway"]["moves"] else "fixed", "pDead": round(max(dead - own, 0.1)), "pLive": round(s["live"]),
+                    "ends": "sway" if r["frame"]["sway"]["moves"] else "fixed", "pDead": max(round(dead - own), 1), "pLive": round(s["live"]),
                     "mxDead": text(s["xDead"]), "mxLive": text(s["xLive"]), "myDead": text(s["yDead"]), "myLive": text(s["yLive"]),
                     "eqMode": "given", "eqBoth": "yes", "eqAxial": text(s["eqAxial"]), "eqMx": text(max(s["eqX"], 0.1)), "eqMy": text(max(s["eqY"], 0.1)),
                     "eqOrdinary": "" if c["send"]["ductile"] else "yes", "storey": s["level"]})
@@ -332,7 +332,7 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
 
     for s in r["slabs"]:
         form, d = _slab_design(s["send"], clock)
-        if add("slab", s["id"], r["slabMine"], d, form, f"{r['slab']} mm thick") and r["slab"] < 250:
+        if add("slab", s["id"], r["slabMine"], d, form, f"{r['slab']} mm thick") and r["slab"] < 250 and {f["name"] for f in d["fails"]} - {"Top anchorage", "Anchorage"}:  # thicker does not help bars grip
             grow["slab"] = [r["slab"] + 10]
     for s in r["balconies"]:
         form, d = _slab_design(s["send"], clock)

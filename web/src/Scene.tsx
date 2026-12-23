@@ -123,10 +123,12 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     for (const b of loads.beams) { // extra beams inside rooms, each under the wall it carries or caps
       if (!('bay' in b) || b.bay[0] >= grid.xs.length || b.bay[1] >= grid.ys.length) continue
       const [i, j] = b.bay
-      for (const { level: on, dir, share } of b.cuts) {
+      for (const { level: on, dir, share, room: [, [p, q]] } of b.cuts) {
+        if (p + 1 >= X.length || q + 1 >= Y.length) continue
         const across = dir === 'x'
-        const L = across ? grid.xs[i] : grid.ys[j]
-        const mid = across ? [X[i] + L / 2, Y[j] + grid.ys[j] * share] : [X[i] + grid.xs[i] * share, Y[j] + L / 2]
+        const [w, l] = [X[p + 1] - X[i], Y[q + 1] - Y[j]]
+        const L = across ? w : l
+        const mid = across ? [X[i] + L / 2, Y[j] + l * share] : [X[i] + w * share, Y[j] + L / 2]
         const [bD, bB, h] = [b.D / 1000, b.b / 1000, heights[on - 1] - b.D / 1000]
         add(across ? [L, bD, bB] : [bB, bD, L], [mid[0], tops[on] - bD / 2 - 0.005, mid[1]], tint(COLOURS.extra, 'beam', b.id), on, { kind: 'beam', id: b.id })
         if (walls && isRoom(grid, i, j, on)) add(across ? [L, h, 0.08] : [0.08, h, L], [mid[0], tops[on - 1] + h / 2, mid[1]], COLOURS.wall, on, undefined, 0.35)
@@ -162,10 +164,11 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
         }
       }
     }
-    for (const s of loads.slabs.filter((s) => s.bay[0] < grid.xs.length && s.bay[1] < grid.ys.length)) {
-      const [i, j] = s.bay
-      for (let on = 1; on <= s.storeys; on++) {
-        add([grid.xs[i], slab, grid.ys[j]], [X[i] + grid.xs[i] / 2, tops[on] - slab / 2, Y[j] + grid.ys[j] / 2], parts ? pale(tint(COLOURS.slab, 'slab', s.id)) : on === level ? COLOURS.floor : COLOURS.slab, on, { kind: 'slab', id: s.id }, on === level ? 0.95 : 0.6)
+    for (const s of loads.slabs) {
+      for (const { level: on, room: [[i, j], [p, q]] } of s.areas) {
+        if (p + 1 >= X.length || q + 1 >= Y.length || on >= tops.length) continue
+        const [w, l] = [X[p + 1] - X[i], Y[q + 1] - Y[j]]
+        add([w, slab, l], [X[i] + w / 2, tops[on] - slab / 2, Y[j] + l / 2], parts ? pale(tint(COLOURS.slab, 'slab', s.id)) : on === level ? COLOURS.floor : COLOURS.slab, on, { kind: 'slab', id: s.id }, on === level ? 0.95 : 0.6)
       }
     }
     const ground = new THREE.GridHelper(Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, 0x888888, 0x888888)

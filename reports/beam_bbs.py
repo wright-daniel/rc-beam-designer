@@ -94,8 +94,10 @@ def build_beam_bbs(inputs: dict[str, Any], result: dict[str, Any], member: str =
         lo = result.get("loads") or {}
         # In an earthquake the outer end of an end span bends up as well.
         n_sup = 2 if lo.get("spanPosition") == "interior" or lo.get("earthquake") else 1
-        ext = support_bar_extension(inputs, result.get("loads"))
         for i, (n, dia) in enumerate(_bars_from_selection(sup.get("topBars"))):
+            ext = support_bar_extension(inputs, result.get("loads"), dia)
+            if n_sup == 2 and ext > (span - ws) / 2:  # the same bars reach both supports
+                n_sup = 1
             piece = ws + 2 * ext
             rows.append({
                 "mark": f"{member}-{mark}", "description": "Top bars at support" + (f", layer {i + 1}" if i else ""),

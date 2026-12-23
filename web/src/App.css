@@ -281,7 +281,8 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .paper .fresh { fill: color-mix(in srgb, var(--accent) 18%, transparent); stroke: var(--accent); stroke-width: 0.14; }
 .paper .guide { stroke: var(--accent); stroke-width: 0.04; stroke-dasharray: 0.2 0.2; }
 .paper .box { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: var(--accent); stroke-width: 0.05; stroke-dasharray: 0.2 0.15; }
-.paper .new-beam { fill: color-mix(in srgb, var(--accent) 9%, transparent); stroke: var(--accent); stroke-width: 0.13; }
+.paper .new-floor { fill: color-mix(in srgb, var(--accent) 9%, transparent); }
+.paper .new-beam { stroke: var(--accent); stroke-width: 0.13; stroke-linecap: square; }
 .paper .new-column { fill: var(--accent); }
 .paper .mark { fill: color-mix(in srgb, #d99a00 18%, transparent); stroke: #d99a00; stroke-width: 0.1; pointer-events: none; }
 .paper .mark.bad { fill: color-mix(in srgb, #d93a2f 18%, transparent); stroke: #d93a2f; }

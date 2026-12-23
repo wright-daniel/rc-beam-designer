@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { ApiError, buildingIdeas, buildingLoads, describeBuilding, designBuilding, sketchBuilding } from './api'
 import type { BuildingDesign, BuildingInput, BuildingLoads, Idea, Changes, Member, Part, ReportMeta, Sketched, Spacing } from './api'
 import { Checks, Legend } from './Checks'
-import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, heightsOf, isRoom, listOf, removeRoom, repeatUp, setFloors } from './grid'
+import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, setFloors } from './grid'
 import type { Dir, Grid, Pick } from './grid'
 import { PartCard } from './PartCard'
 import type { Trial } from './PartCard'
@@ -287,14 +287,15 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     const ends = id.replace(/\/.*/, '').split('-').map(at)
     const [i, j] = ends[0]
     if (kind === 'slab') {
-      const next = removeRoom(grid, i, j, level, false)
+      const next = removeRooms(grid, roomAt(grid, i, j, level), level, false)
       return next ? done(next, `Removed room ${id}, ${floor}`, `Room ${id} removed on the ${floor}.`) : toast('A building needs at least one room.')
     }
     if (kind === 'balcony') return done({ ...grid, balconies: without(grid.balconies, `${ends[1][1] === j ? 'x' : 'y'},${i},${j},${level}`) }, `Removed a balcony, ${floor}`, 'Balcony removed.')
     if (kind === 'beam' && id.endsWith('/s')) return done({ ...grid, splits: without(grid.splits, `${i},${j},${level}`) }, `Removed the extra beam in ${id.replace('/s', '')}, ${floor}`, 'Extra beam removed. The room is one slab again.')
+    const beam = loads?.beams.find((b) => b.id === id)
     const next: Grid = kind === 'column' ? { ...grid, goneColumns: { ...grid.goneColumns, [`${i},${j}`]: 1 } }
-      : { ...grid, goneBeams: { ...grid.goneBeams, [`${ends[1][1] === j ? 'x' : 'y'},${i},${j},${level}`]: true } }
-    if (kind === 'beam' && ends[1][0] - i + ends[1][1] - j > 1) return toast(`Beam ${id} runs past a column that was taken out, so it has to stay.`)
+      : { ...grid, goneBeams: { ...grid.goneBeams, ...piecesOf(i, j, ends[1][0], ends[1][1], level) } }
+    if (beam && 'from' in beam && beam.long) return toast(`Beam ${id} holds up other beams, so it has to stay.`)
     try {
       const why = (await buildingLoads(toInput({ ...form, ...gridText(next) }))).back.find((b) => !loads?.back.includes(b))
       if (why) return toast(`This ${kind} has to stay: ${why.slice(why.indexOf(': ') + 2)}`)
@@ -419,9 +420,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 <div className="reach-row">
                   <label>Columns
                     <select value={spacing} onChange={(e) => make(e.target.value as Spacing)}>
-                      <option value="usual">Usual spacing, about 4 m</option>
-                      <option value="fewer">Fewer, with deeper beams</option>
-                      <option value="closer">Closer, with smaller beams</option>
+                      <option value="usual">Balanced, follows the rooms</option>
+                      <option value="fewer">Fewer columns, larger beams</option>
+                      <option value="closer">More columns, shorter beams</option>
                     </select>
                   </label>
                 </div>

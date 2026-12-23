@@ -22,9 +22,11 @@ export interface Grid {
 
 export interface Pick { kind: 'slab' | 'beam' | 'column' | 'balcony'; id: string }
 
-export const MAX_BAYS = 8
+export const MAX_BAYS = 16
 export const MAX_FLOORS = 10
 export const [LOW, HIGH] = [1, 10]
+/** Lines that carry no column may be this close, m. */
+export const SMALLEST = 0.3
 const NEW_ROOM = 3.5
 export const NEW_BALCONY = 1.2
 export const BALCONY_RANGE = [0.5, 2.5]
@@ -43,6 +45,44 @@ export const storeys = (g: Grid, i: number, j: number) =>
   i < 0 || j < 0 || i >= g.xs.length || j >= g.ys.length ? 0 : Math.min(g.tall[`${i},${j}`] ?? g.floors, g.floors)
 
 export const isRoom = (g: Grid, i: number, j: number, s: number) => storeys(g, i, j) >= s && !g.open[`${i},${j},${s}`]
+
+/** A room or the slab over it, from its first cell to its last. Cells with no beam between them are one room. */
+export interface Room { i: number; j: number; p: number; q: number }
+
+/** The rooms of a storey, open ones as well. Cells that together are not a rectangle stay apart, as in the engine. */
+export function roomsOn(g: Grid, s: number): Room[] {
+  const left = new Set(spots(g).filter(([i, j]) => storeys(g, i, j) >= s).map(([i, j]) => `${i},${j}`))
+  const out: Room[] = []
+  while (left.size) {
+    const start = left.values().next().value!
+    left.delete(start)
+    const cells = [start.split(',').map(Number)]
+    for (const [i, j] of cells) {
+      for (const [a, b, edge] of [[i + 1, j, `y,${i + 1},${j}`], [i - 1, j, `y,${i},${j}`], [i, j + 1, `x,${i},${j + 1}`], [i, j - 1, `x,${i},${j}`]] as [number, number, string][]) {
+        if (left.has(`${a},${b}`) && g.goneBeams[`${edge},${s}`]) {
+          left.delete(`${a},${b}`)
+          cells.push([a, b])
+        }
+      }
+    }
+    const [is, js] = [cells.map((c) => c[0]), cells.map((c) => c[1])]
+    const r = { i: Math.min(...is), j: Math.min(...js), p: Math.max(...is), q: Math.max(...js) }
+    if (cells.length === (r.p - r.i + 1) * (r.q - r.j + 1)) out.push(r)
+    else out.push(...cells.map(([i, j]) => ({ i, j, p: i, q: j })))
+  }
+  return out
+}
+export const roomAt = (g: Grid, i: number, j: number, s: number): Room =>
+  roomsOn(g, s).find((r) => i >= r.i && i <= r.p && j >= r.j && j <= r.q) ?? { i, j, p: i, q: j }
+export const cellsOf = (r: Room) => Array.from({ length: r.p - r.i + 1 }, (_, a) => Array.from({ length: r.q - r.j + 1 }, (_, b) => [r.i + a, r.j + b] as const)).flat()
+const sum = (gaps: number[], from: number, to: number) => cm(gaps.slice(from, to + 1).reduce((a, b) => a + b, 0))
+/** Width and length of a room, m. */
+export const sizeOf = (g: Grid, r: Room) => [sum(g.xs, r.i, r.p), sum(g.ys, r.j, r.q)]
+export const roomName = (r: Room) => `${nodeName(r.i, r.j)}-${nodeName(r.p + 1, r.q + 1)}`
+
+/** A beam between two grid points as entries for goneBeams, one for each piece between lines. */
+export const piecesOf = (i: number, j: number, p: number, q: number, s: number): Record<string, true> =>
+  Object.fromEntries(Array.from({ length: p - i + q - j }, (_, k) => [j === q ? `x,${i + k},${j},${s}` : `y,${i},${j + k},${s}`, true as const]))
 
 /** The rooms on both sides of a beam line. */
 export const beside = (dir: Dir, i: number, j: number) => (dir === 'x' ? [[i, j - 1], [i, j]] : [[i - 1, j], [i, j]])
@@ -161,10 +201,21 @@ function rebuild(g: Grid, axis: 'xs' | 'ys', gaps: number[], from: (number | nul
   }
   for (const [k, out] of Object.entries(g.balconies)) for (const to of edge(k)) next.balconies[to] = out
   for (const k of Object.keys(g.goneBeams)) { // a beam that was cut in two comes back
-    const to = edge(k)
-    if (to.length === 1) next.goneBeams[to[0]] = true
+    for (const to of edge(k)) next.goneBeams[to] = true
   }
   return next
+}
+
+/** Take out the columns on a new line that would hold nothing: where it crosses the middle of a room. */
+function clearLine(g: Grid, axis: 'xs' | 'ys', line: number): Grid {
+  const goneColumns = { ...g.goneColumns }
+  const other = axis === 'xs' ? g.ys : g.xs
+  for (let n = 1; n < other.length; n++) {
+    const [i, j] = axis === 'xs' ? [line, n] : [n, line]
+    const across = axis === 'xs' ? [`x,${i - 1},${j}`, `x,${i},${j}`] : [`y,${i},${j - 1}`, `y,${i},${j}`]
+    if (Array.from({ length: g.floors }, (_, k) => k + 1).every((s) => across.every((e) => g.goneBeams[`${e},${s}`]))) goneColumns[`${i},${j}`] = 1
+  }
+  return { ...g, goneColumns }
 }
 
 const steps = (n: number) => Array.from({ length: n }, (_, k) => k)
@@ -204,6 +255,77 @@ export function addRoom(g: Grid, i: number, j: number, level: number, below: boo
   return { ...next, open, tall: { ...next.tall, [`${a},${b}`]: Math.max(level, had) } }
 }
 
+/** Places beside the plan of a storey where a room can go: next to one whole side of a room, or a gap between rooms.
+ *  Cells may lie one step outside the plan. */
+export function roomSpots(g: Grid, level: number): Room[] {
+  const taken = new Set(spots(g).filter(([i, j]) => isRoom(g, i, j, level)).map(([i, j]) => `${i},${j}`))
+  const out: Room[] = roomsOn(g, level).filter((r) => !isRoom(g, r.i, r.j, level)) // open floors: only columns there now
+  for (const r of out) for (const [i, j] of cellsOf(r)) taken.add(`${i},${j}`)
+  const near = [...roomsOn(g, level), ...(level > 1 ? roomsOn(g, level - 1) : [])]
+  const fits = (r: Room) => cellsOf(r).every(([i, j]) => !taken.has(`${i},${j}`) && canAdd(g, i, j))
+  const put = (r: Room) => { if (fits(r)) { out.push(r); for (const [i, j] of cellsOf(r)) taken.add(`${i},${j}`) } }
+  if (level > 1) for (const r of roomsOn(g, level - 1)) put(r) // on top of the room below
+  for (const r of near) {
+    for (const way of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const gaps = way[0] ? g.xs : g.ys
+      const start = way[0] ? (way[0] > 0 ? r.p + 1 : r.i - 1) : way[1] > 0 ? r.q + 1 : r.j - 1
+      const step = way[0] + way[1]
+      const strip = (end: number): Room => { const [a, z] = [Math.min(start, end), Math.max(start, end)]; return way[0] ? { i: a, j: r.j, p: z, q: r.q } : { i: r.i, j: a, p: r.p, q: z } }
+      let end = start
+      const free = (n: number) => cellsOf({ ...strip(n), ...(way[0] ? { i: n, p: n } : { j: n, q: n }) }).every(([i, j]) => !taken.has(`${i},${j}`) && !storeys(g, i, j))
+      const wide = () => (end < 0 || end >= gaps.length ? NEW_ROOM : sum(gaps, Math.min(start, end), Math.max(start, end)))
+      while (wide() < 2 && end + step >= 0 && end + step < gaps.length && free(end + step)) end += step
+      // Only the first strip has to touch the plan.
+      const spot = strip(end)
+      if (cellsOf(strip(start)).every(([i, j]) => !taken.has(`${i},${j}`) && canAdd(g, i, j)) && cellsOf(spot).every(([i, j]) => !taken.has(`${i},${j}`))) {
+        out.push(spot)
+        for (const [i, j] of cellsOf(spot)) taken.add(`${i},${j}`)
+      }
+    }
+  }
+  return out
+}
+
+/** Add a room over several cells, with no beams or columns inside it. */
+export function addRooms(g: Grid, r: Room, level: number, below: boolean): Grid {
+  let next = g
+  const [di, dj] = [r.i < 0 ? 1 : 0, r.j < 0 ? 1 : 0] // the plan moves over when a strip is added before it
+  cellsOf(r).forEach(([i, j], n) => { next = addRoom(next, n ? i + di : i, n ? j + dj : j, level, below) })
+  const at = { i: r.i + di, j: r.j + dj, p: r.p + di, q: r.q + dj }
+  const goneBeams = { ...next.goneBeams }, goneColumns = { ...next.goneColumns }
+  for (let s = 1; s <= level; s++) {
+    for (const [i, j] of cellsOf(at)) {
+      if (i < at.p) goneBeams[`y,${i + 1},${j},${s}`] = true
+      if (j < at.q) goneBeams[`x,${i},${j + 1},${s}`] = true
+    }
+  }
+  for (const [i, j] of cellsOf(at)) { // on the outer walls, where nothing else meets
+    for (const [a, b] of [[i + 1, j], [i + 1, j + 1], [i, j + 1]]) {
+      const around = [[a - 1, b - 1], [a, b - 1], [a - 1, b], [a, b]].filter(([c, d]) => storeys(next, c, d) > 0)
+      if (around.length && around.every(([c, d]) => c >= at.i && c <= at.p && d >= at.j && d <= at.q) && around.length !== 1) goneColumns[`${a},${b}`] = 1
+    }
+  }
+  return { ...next, goneBeams, goneColumns }
+}
+
+/** Remove a whole room. */
+export function removeRooms(g: Grid, r: Room, level: number, above: boolean): Grid | null {
+  const cells = cellsOf(r)
+  if (above || storeys(g, r.i, r.j) <= level) { // all at once, as the plan shrinks when a strip is empty
+    const tall = { ...g.tall }
+    for (const [i, j] of cells) {
+      let h = Math.min(level - 1, storeys(g, i, j))
+      while (h > 0 && g.open[`${i},${j},${h}`]) h--
+      tall[`${i},${j}`] = h
+    }
+    const next = clean({ ...g, tall })
+    return spots(next).some(([a, b]) => storeys(next, a, b)) ? trim(next) : null
+  }
+  let next: Grid | null = g
+  for (const [i, j] of cells) next = next && removeRoom(next, i, j, level, false)
+  return next
+}
+
 /** Remove a room: with `above`, the ones over it too; without, a room that
  *  carries others leaves its columns behind. Null if it is the last one. */
 export function removeRoom(g: Grid, i: number, j: number, level: number, above: boolean): Grid | null {
@@ -222,13 +344,14 @@ export function removeRoom(g: Grid, i: number, j: number, level: number, above: 
 export const cutRange = (whole: number, line: boolean) => (line ? [LOW, cm(whole - LOW)] : [Math.ceil(whole * 8) / 100, Math.floor(whole * 92) / 100])
 
 /** The way a split runs if none is chosen: across the longer side. */
-export const usualDir = (g: Grid, i: number, j: number): Dir => (g.ys[j] >= g.xs[i] ? 'x' : 'y')
+export const usualDir = (g: Grid, r: Room): Dir => { const [w, l] = sizeOf(g, r); return l >= w ? 'x' : 'y' }
 
 /** Cut one room in two on the given storeys, or take the cut out if it has one. `first`: m from the top or left wall. */
-export function splitOne(g: Grid, i: number, j: number, level: number, every: boolean, dir: Dir = usualDir(g, i, j), first?: number): Grid | null {
+export function splitOne(g: Grid, r: Room, level: number, every: boolean, dir: Dir = usualDir(g, r), first?: number): Grid | null {
+  const { i, j } = r
   const key = (s: number) => `${i},${j},${s}`
   const cut = !g.splits[key(level)]
-  const whole = dir === 'x' ? g.ys[j] : g.xs[i]
+  const whole = sizeOf(g, r)[dir === 'x' ? 1 : 0]
   if (cut && whole < 1.5) return null
   const splits = { ...g.splits }
   for (let s = every ? 1 : level; s <= (every ? storeys(g, i, j) : level); s++) {
@@ -251,16 +374,31 @@ export function toggleBalcony(g: Grid, dir: Dir, i: number, j: number, level: nu
 }
 
 /** Put a column line through a room: the way it is asked for, or across its longer side. */
-export function splitRoom(g: Grid, i: number, j: number, dir?: Dir, first?: number): Grid | null {
-  const order = (dir ? [dir === 'x' ? ['ys', j] : ['xs', i]] : g.xs[i] >= g.ys[j] ? [['xs', i], ['ys', j]] : [['ys', j], ['xs', i]]) as ['xs' | 'ys', number][]
-  for (const [axis, k] of order) {
-    const gap = g[axis][k], n = g[axis].length
-    if (gap < 2 * LOW || n >= MAX_BAYS) continue
-    const half = first ? cm(first) : cm(Math.round(gap / 2 * 10) / 10)
-    return rebuild(g, axis, [...g[axis].slice(0, k), half, cm(gap - half), ...g[axis].slice(k + 1)], [...steps(k + 1), ...steps(n - k).map((s) => s + k)],
-      (l) => (l > k ? l + 1 : l))
+export function splitRoom(g: Grid, r: Room, dir?: Dir, first?: number): Grid | null {
+  const [w, l] = sizeOf(g, r)
+  for (const axis of (dir ? [dir === 'x' ? 'ys' : 'xs'] : w >= l ? ['xs', 'ys'] : ['ys', 'xs']) as ['xs' | 'ys']) {
+    const [from, to] = axis === 'xs' ? [r.i, r.p] : [r.j, r.q]
+    const room = sum(g[axis], from, to), n = g[axis].length
+    if (room < 2 * LOW) continue
+    const at = first ? cm(first) : cm(Math.round(room / 2 * 10) / 10)
+    // Where a line already crosses the room close by, its beams come back.
+    const line = Array.from({ length: to - from }, (_, k) => from + 1 + k).find((k) => Math.abs(sum(g[axis], from, k - 1) - at) < SMALLEST - 1e-9)
+    if (line) return showLine(g, r, axis, line)
+    if (n >= MAX_BAYS) continue
+    let k = from
+    while (sum(g[axis], from, k) < at) k++
+    const gap = g[axis][k], half = cm(at - (k > from ? sum(g[axis], from, k - 1) : 0))
+    return clearLine(rebuild(g, axis, [...g[axis].slice(0, k), half, cm(gap - half), ...g[axis].slice(k + 1)], [...steps(k + 1), ...steps(n - k).map((s) => s + k)],
+      (l) => (l > k ? l + 1 : l)), axis, k + 1)
   }
   return null
+}
+
+/** Put the beams back on a line through a room, on every floor, with columns at their ends. */
+function showLine(g: Grid, r: Room, axis: 'xs' | 'ys', line: number): Grid {
+  const on = axis === 'xs' ? Array.from({ length: r.q - r.j + 1 }, (_, k) => `y,${line},${r.j + k},`) : Array.from({ length: r.p - r.i + 1 }, (_, k) => `x,${r.i + k},${line},`)
+  const ends = axis === 'xs' ? [`${line},${r.j}`, `${line},${r.q + 1}`] : [`${r.i},${line}`, `${r.p + 1},${line}`]
+  return { ...g, goneBeams: keep(g.goneBeams, (_, k) => !on.some((e) => k.startsWith(e))), goneColumns: keep(g.goneColumns, (_, k) => !ends.includes(k)) }
 }
 
 /** Take out an inner column line, so the rooms on both sides become one. */
