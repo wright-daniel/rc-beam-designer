@@ -61,9 +61,10 @@ def build_slab_bbs(i: dict[str, Any], r: dict[str, Any], member: str = "S1") -> 
                 "Distribution bars, long way", ly, lx - ws)
         for key, edges, span, run, along in (("shortTop", long_on, lx, ly - ws, "short"), ("longTop", short_on, ly, lx - ws, "long")):
             if key in strips and edges:
-                s, piece = strips[key], 2 * SUPPORT_BAR_EXTENSION * span
+                through = r.get("topThrough") == along
+                s, piece = strips[key], 2 * (span - ws / 2 if through else SUPPORT_BAR_EXTENSION * span)
                 row(f"Top bars over {'long' if along == 'short' else 'short'} edges", "Straight", f"{piece:.0f} straight", s["dia"],
-                    edges * count(run, s["spacing"]), piece, f"@ {s['spacing']} c/c, 0.3 x span to each side")
+                    edges * count(run, s["spacing"]), piece, f"@ {s['spacing']} c/c, {'right across this narrow slab, and as far past the beam' if through else '0.3 x span to each side'}")
                 dia, n, length, sp = ties(along, piece, run + ws)
                 row("Tie bars for those top bars", "Straight", f"{length:.0f} straight", dia, edges * n, length, f"@ {sp} c/c")
         for key, edges, span, run in (("shortEdgeTop", 2 - long_on, lx, ly - ws), ("longEdgeTop", 2 - short_on, ly, lx - ws)):

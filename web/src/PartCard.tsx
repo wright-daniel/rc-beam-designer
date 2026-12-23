@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { partAdvice } from './api'
 import type { BuildingBeam, BuildingLoads, Changes, EconomyData, Member, Part, Suggestions } from './api'
-import { NEW_BALCONY, cutRange, floorName } from './grid'
+import { NEW_BALCONY, cutRange, floorName, piecesOf, roomAt, sizeOf } from './grid'
 import type { Grid, Pick } from './grid'
 import type { Edit } from './Plan'
 import { fmt } from './shared'
@@ -251,7 +251,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
   const room = inner?.id.replace('/s', '')
   const cutKey = inner ? `${inner.bay.join(',')},${level}` : ''
   const cut = inner && grid.splits[cutKey]
-  const whole = inner && cut ? (cut.dir === 'x' ? grid.ys[inner.bay[1]] : grid.xs[inner.bay[0]]) : 0
+  const whole = inner && cut ? sizeOf(grid, roomAt(grid, inner.bay[0], inner.bay[1], level))[cut.dir === 'x' ? 1 : 0] : 0
   const [low, high] = cutRange(whole, false)
   const part = parts.get(slab ? partKey('slab', slab.id) : beam ? partKey('beam', beam.id) : partKey('column', column!.id))
   const footing = column && parts.get(partKey('footing', `${column.id}/f`))
@@ -263,15 +263,14 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
     ...(level > 1 && column.storeys.length >= level ? [{ text: `Only from the ${here} floor up`, label: `Took out column ${column.id} from the ${here} floor up`, grid: { ...grid, goneColumns: { ...grid.goneColumns, [column.at.join(',')]: level } } }] : []),
   ] : frame && !frame.long ? [{
     text: `Take this beam out, over the ${here} floor`, label: `Took out beam ${frame.id}, ${here} floor`,
-    grid: { ...grid, goneBeams: { ...grid.goneBeams, [`${frame.from[1] === frame.to[1] ? 'x' : 'y'},${frame.from.join(',')},${level}`]: true as const } },
+    grid: { ...grid, goneBeams: { ...grid.goneBeams, ...piecesOf(frame.from[0], frame.from[1], frame.to[0], frame.to[1], level) } },
   }] : []
   return (
     <section className="card part">
       <h2>{slab ? `Slab ${slab.id}` : inner ? `Extra beam in room ${room}` : beam ? `Beam ${beam.id}` : `Column ${column!.id}`}</h2>
       <p className="row-note">
         {slab && `${slab.cut ? 'Larger half ' : ''}${fmt(slab.lx, 2)} × ${fmt(slab.ly, 2)} m, ${loads.slab} mm thick`}
-        {slab && slab.joined.length > 0 && `. One slab with the room beside it where the beam was taken out`}
-        {beam && `${fmt(beam.span, 2)} m long${inner ? '. It rests on the beams at its ends, not on columns.' : frame?.long ? '. It runs past the column that was taken out, and carries what that column held.' : ''}`}
+        {beam && `${fmt(beam.span, 2)} m long${inner ? '. It rests on the beams at its ends, not on columns.' : frame?.long ? '. Other beams rest on it.' : ''}`}
         {column && `${fmt(total(column.footing), 0)} kN on its footing, ${column.storeys.length} storey${column.storeys.length > 1 ? 's' : ''} high`}
       </p>
       <Result part={part} />

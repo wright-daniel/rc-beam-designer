@@ -212,9 +212,11 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
     <text className="length" x={Math.min(Math.max(x, cx - w / 2 + letter * 2.6), cx + w / 2 - letter * 2.6)} y={Math.min(Math.max(y, cy - h / 2 + letter * 1.2), cy + h / 2 - letter * 0.5)} textAnchor="middle" fontSize={letter}>{text}</text>
   )
   const whole = walls.length > 1 && [0, 1].map((k) => { const v = walls.flatMap((a) => [a[k], a[k + 2]]); return Math.round((Math.max(...v) - Math.min(...v)) * 100) / 100 })
-  // The structure on this storey: beams round every bay that carries a floor or roof, columns at their corners.
+  // The structure on this storey: only what touches a bay with a floor or roof here.
   const bays = frame?.tall.filter(([, , top]) => top >= storey) ?? []
-  const ends = new Map(frame ? bays.flatMap(([i, j]) => [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]]).map(([i, j]) => [`${i},${j}`, [frame.xs[i], frame.ys[j]]]) : [])
+  const on = (a: number, b: number) => bays.some(([i, j]) => i === a && j === b)
+  const beams = frame?.beams.filter(([d, i, j]) => on(i, j) || (d === 'x' ? on(i, j - 1) : on(i - 1, j))) ?? []
+  const columns = frame?.columns.filter(([x, y]) => bays.some(([i, j]) => [frame.xs[i], frame.xs[i + 1]].includes(x) && [frame.ys[j], frame.ys[j + 1]].includes(y))) ?? []
   return (
     <>
       <div className="tools" role="group" aria-label="Pencil">
@@ -234,9 +236,10 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
         {Array.from({ length: W + 1 }, (_, n) => <line key={`v${n}`} className={n % 5 ? 'square' : 'square five'} x1={n} x2={n} y1={0} y2={H} />)}
         {Array.from({ length: H + 1 }, (_, n) => <line key={`h${n}`} className={n % 5 ? 'square' : 'square five'} y1={n} y2={n} x1={0} x2={W} />)}
         {wallsOf(below).map(([x1, y1, x2, y2], n) => <line key={`b${n}`} className="below" x1={x1} y1={y1} x2={x2} y2={y2} />)}
-        {frame && bays.map(([i, j]) => <rect key={`${i},${j}`} className="new-beam" x={frame.xs[i]} y={frame.ys[j]} width={frame.xs[i + 1] - frame.xs[i]} height={frame.ys[j + 1] - frame.ys[j]} />)}
+        {frame && bays.map(([i, j]) => <rect key={`${i},${j}`} className="new-floor" x={frame.xs[i]} y={frame.ys[j]} width={frame.xs[i + 1] - frame.xs[i]} height={frame.ys[j + 1] - frame.ys[j]} />)}
+        {frame && beams.map(([d, i, j]) => <line key={`${d}${i},${j}`} className="new-beam" x1={frame.xs[i]} y1={frame.ys[j]} x2={frame.xs[d === 'x' ? i + 1 : i]} y2={frame.ys[d === 'y' ? j + 1 : j]} />)}
         {shown.map(([x1, y1, x2, y2], n) => <line key={n} className={`wall ${picked.includes(n) ? 'picked' : ''} ${frame ? 'faint' : ''}`} x1={x1} y1={y1} x2={x2} y2={y2} />)}
-        {[...ends].map(([key, [x, y]]) => <rect key={key} className="new-column" x={x - 0.22} y={y - 0.22} width={0.44} height={0.44} />)}
+        {columns.map(([x, y]) => <rect key={`${x},${y}`} className="new-column" x={x - 0.22} y={y - 0.22} width={0.44} height={0.44} />)}
         {now && [now[2], now[3]].map((v, k) => lines[k].some((l) => Math.abs(l - v) < 0.005) && (tool === 'room' || isDown(now) === (k === 1))
           && <line key={k} className="guide" {...(k ? { x1: 0, x2: W, y1: v, y2: v } : { x1: v, x2: v, y1: 0, y2: H })} />)}
         {now && (tool === 'room' ? <rect className="fresh" x={Math.min(now[0], now[2])} y={Math.min(now[1], now[3])} width={size![0]} height={size![1]} />

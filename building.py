@@ -28,10 +28,12 @@ are lists of what differs from a plain building, with s the storey from 1:
 - footDepth (m): ground to the underside of the footings.
 - heights [s, m]: storeys that are not storeyHeight tall.
 - goneColumns [i, j, s]: the column stops below storey s (1: no column at all).
-  Two beams in line become one long beam over the gap, and the beams that cross
-  there rest on it. goneBeams [dir, i, j, s]: no beam under the slab over
-  storey s, so one slab covers both rooms. Both are refused, with the reason,
-  where the frame could not stand it (_column_reason, _beam_reason).
+  The beams in line there run on as one, and beams that cross rest on it.
+  goneBeams [dir, i, j, s]: no beam under the slab over storey s, so one slab
+  covers the cells on both sides. Any number of cells can be joined, as long as
+  they form a rectangle. Both are refused, with the reason, where the frame
+  could not stand it (_column_reason, _beam_reason). This is also how a layout
+  that is not a regular grid is described: see layout.py.
 - wallOut, wallIn (mm): wall thicknesses, if not the usual ones. inner: how the
   inner walls are counted. They do not decide where beams go: "usual" and
   "many" spread an allowance over the floors, a number is metres of wall per m2
@@ -83,9 +85,9 @@ PARAPET = 1.0  # m
 BALCONY_LIVE, RAILING = 3.0, 1.0  # kN/m2 (IS 875-2) and kN/m along the edge
 BALCONY = (0.5, 2.5)  # m; each one may have a lower limit, see _balcony_limit
 SPLIT = (0.08, 0.92)
-LONGEST, WIDEST = 9.0, 5.0  # m: beam over a removed column, slab over a removed beam
+LONGEST, WIDEST = 9.0, 6.0  # m: beam past a grid point without a column, short side of a slab over several cells
 EARTH = 20.0  # kN/m3, footing and backfill together
-MAX_BAYS = 8
+MAX_BAYS = 16  # grid lines need not all carry columns
 USES = {  # kN/m2, IS 875-2 Table 1
     "home": ("Home", 2.0), "office": ("Office", 4.0), "shop": ("Shop", 4.0), "school": ("School", 3.0), "hospital": ("Hospital wards", 2.0)}
 WALLS = {  # name, kN/m3, usual thickness outside and inside (mm)
@@ -213,24 +215,26 @@ def _shape(b) -> dict[str, Any]:
         inside = [bay for bay in sides if has(*bay, s - 1)]
         if s >= 2 and len(inside) == 1 and closed(inside[0], s):
             balconies[((d, i, j), s - 1)] = out
-    shape = {"heights": heights, "closed": closed, "opened": opened, "balconies": balconies, "gone": {}, "merged": {}, "noBeam": set(), "back": [],
+    shape = {"heights": heights, "closed": closed, "opened": opened, "balconies": balconies, "gone": {}, "noBeam": set(), "back": [], "room": {},
              "splits": {(i, j, s): (d, at) for i, j, s, d, at in b.get("splits") or [] if has(i, j, s)},
              "partitions": {(i, j, s): m for i, j, s, m in b.get("partitions") or [] if closed((i, j), s)}}
     shape["plan"] = {k: _beams(b, {bay for bay, tall in heights.items() if tall >= k}) for k in range(1, max(heights.values(), default=0) + 1)}
+    asked: dict[int, list[tuple]] = {}
+    for d, i, j, s in b.get("goneBeams") or []:
+        if (d, i, j) in shape["plan"].get(s, {}) or s in shape["plan"]:
+            asked.setdefault(s, []).append((d, i, j))
+    out_of = {(i, j): s for i, j, s in b.get("goneColumns") or []}
+    refused: dict[tuple, str] = {}
+    for s in shape["plan"]:
+        for key, why in _join_cells(b, shape, s, asked.get(s, []), out_of).items():
+            refused.setdefault(key, why)
+    shape["back"] += [f"Beam {_name(key)} is back: {why}" for key, why in refused.items()]
     for i, j, s in b.get("goneColumns") or []:
         why, way = _column_reason(b, shape, i, j, s)
         if why:
             shape["back"].append(f"Column {node(i, j)} is back: {why}")
         else:
             shape["gone"][(i, j)] = (s, way)
-    for d, i, j, s in b.get("goneBeams") or []:
-        why = _beam_reason(b, shape, (d, i, j), s)
-        if why:
-            shape["back"].append(f"Beam {node(i, j)}-{node(*_ends((d, i, j))[1])} is back: {why}")
-        else:
-            one, two = shape["plan"][s][(d, i, j)]
-            shape["noBeam"].add(((d, i, j), s))
-            shape["merged"][(one, s)] = shape["merged"][(two, s)] = ("y" if d == "x" else "x", one, two)
     return shape
 
 
@@ -245,85 +249,208 @@ def _around(col) -> list[tuple[str, tuple, tuple]]:
     return [("x", ("x", i - 1, j), ("x", i, j)), ("y", ("y", i, j - 1), ("y", i, j))]
 
 
+def _join_cells(b, shape, s, asked, out_of) -> dict[tuple, str]:
+    """Take out beams under the slab over storey s and find the rooms this leaves,
+    as (first cell, last cell). Returns the beams that have to stay, with the reason."""
+    refused, plan = {}, shape["plan"][s]
+    cells = [bay for bay, tall in shape["heights"].items() if tall >= s]
+    wanted: list[tuple] = []
+    for key in asked:
+        why = _beam_reason(b, shape, key, s, set(asked), out_of)
+        if why:
+            refused[key] = why
+        else:
+            wanted.append(key)
+    while True:
+        group = {bay: bay for bay in cells}
+
+        def root(bay):
+            while group[bay] != bay:
+                bay = group[bay]
+            return bay
+
+        for key in wanted:
+            one, two = (root(bay) for bay in plan[key])
+            group[max(one, two)] = min(one, two)
+        members: dict[tuple, list[tuple]] = {}
+        for bay in cells:
+            members.setdefault(root(bay), []).append(bay)
+        bad = None
+        for first, on in members.items():
+            if len(on) == 1:
+                continue
+            low, high = (min(c[0] for c in on), min(c[1] for c in on)), (max(c[0] for c in on), max(c[1] for c in on))
+            short = min(sum(b["xs"][low[0]:high[0] + 1]), sum(b["ys"][low[1]:high[1] + 1]))
+            if len(on) != (high[0] - low[0] + 1) * (high[1] - low[1] + 1):
+                why = "the slab without it would not be a rectangle, so its corner would have nothing to rest on."
+            elif short > WIDEST + 1e-9:
+                why = f"the slab would have to span {short:g} m both ways. The most here is {WIDEST:g} m."
+            elif any((*bay, s) in shape["splits"] and bay != low for bay in on):
+                why = "one of the rooms beside it has an extra beam that rests on it."
+            else:
+                continue
+            bad = next(k for k in reversed(wanted) if root(plan[k][0]) == first), why
+            break
+        if not bad:
+            break
+        wanted.remove(bad[0])
+        refused[bad[0]] = bad[1]
+    for on in members.values():
+        low, high = min(on), max(on)
+        for bay in on:
+            shape["room"][(bay, s)] = (low, high)
+    # A beam with the same slab on both sides would hold up nothing.
+    shape["noBeam"] |= {(key, s) for key, on in plan.items() if len(on) == 2 and root(on[0]) == root(on[1])}
+    return refused
+
+
+def _has_beam(shape, key, level) -> bool:
+    return key in shape["plan"].get(level, {}) and (key, level) not in shape["noBeam"]
+
+
+def _walk(b, shape, col, level, d, way) -> tuple[float, tuple[int, int], list[tuple[int, int]]]:
+    """Along the beams from a grid point in direction d (way: -1 or 1) to where they end:
+    the length, the point there, and the points without a column passed on the way."""
+    length, passed = 0.0, []
+    gaps = b["xs"] if d == "x" else b["ys"]
+    while True:
+        i, j = col
+        key = (d, i, j) if way > 0 else (d, i - 1, j) if d == "x" else (d, i, j - 1)
+        if not _has_beam(shape, key, level):
+            return length, col, passed
+        length += gaps[key[1] if d == "x" else key[2]]
+        col = (i + way, j) if d == "x" else (i, j + way)
+        if not (_missing(shape, col, level) and shape["gone"][col][1] == d):
+            return length, col, passed
+        passed.append(col)
+
+
 def _column_reason(b, shape, i, j, s) -> tuple[str | None, str | None]:
-    """Why this column cannot be left out from storey s up, or the direction of the long beam that takes over."""
-    plan = shape["plan"]
-    top = max((k for k in plan if any(one in plan[k] or two in plan[k] for _, one, two in _around((i, j)))), default=0)
-    if not 1 <= s <= top:
+    """Why this column cannot be left out from storey s up, or the direction of the beam that runs on past it."""
+    plan, col = shape["plan"], (i, j)
+    levels = [k for k in plan if any(key in plan[k] for _, *two in _around(col) for key in two)]
+    if not levels or not 1 <= s <= max(levels):
         return "there is no column there.", None
-    if any(at in shape["gone"] for at in ((i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1))):
-        return "the column next to it is already out, so the beams would have nothing to rest on.", None
-    if len(shape["gone"]) + 1 > len({e for key in plan[1] for e in _ends(key)}) / 4:
-        return "at most a quarter of the columns can go. More columns out needs a different structure.", None
-    ways = [(b["xs"][i - 1] + b["xs"][i] if d == "x" else b["ys"][j - 1] + b["ys"][j], d) for d, one, two in _around((i, j))
-            if all(one in plan[k] and two in plan[k] and (one, k) not in shape["noBeam"] and (two, k) not in shape["noBeam"] for k in range(s, top + 1))]
-    if not ways:
-        return "it stands at a corner or an end, so no beam can run past it.", None
-    length, way = min(ways)
-    if length > LONGEST:
-        return f"one beam would have to span {length:g} m. The most here is {LONGEST:g} m.", None
-    return None, way
+    crosses = lambda at, k, d: any(_has_beam(shape, key, k) for way, *two in _around(at) if way != d for key in two)  # noqa: E731
+    used = [k for k in levels if k >= s and any(_has_beam(shape, key, k) for _, *two in _around(col) for key in two)]
+    if not used:  # no beam comes here
+        return None, None
+    ways, why = [], "it stands at a corner or an end, so no beam can run past it."
+    for d, one, two in _around(col):
+        if not all(_has_beam(shape, one, k) and _has_beam(shape, two, k) for k in used):
+            continue
+        longest, fine = 0.0, True
+        for k in used:
+            (before, start, left), (after, end, right) = _walk(b, shape, col, k, d, -1), _walk(b, shape, col, k, d, 1)
+            longest = max(longest, before + after)
+            # A beam that others rest on has to stand on columns itself.
+            if any(crosses(at, k, d) for at in (col, *left, *right)) and (_missing(shape, start, k) or _missing(shape, end, k)):
+                fine, why = False, "the beam that would take over does not stand on columns at both ends."
+            other = "y" if d == "x" else "x"
+            if crosses(col, k, d) and any(crosses(at, k, other) for way in (-1, 1) for at in _walk(b, shape, col, k, other, way)[2]):
+                fine, why = False, "the column next to it is already out, so the beams would have nothing to rest on."
+        if fine and longest > LONGEST + 1e-9:
+            fine, why = False, f"one beam would have to span {longest:g} m. The most here is {LONGEST:g} m."
+        if fine:
+            ways.append((longest, d))
+    return (None, min(ways)[1]) if ways else (why, None)
 
 
-def _beam_reason(b, shape, key, s) -> str | None:
+def _beam_reason(b, shape, key, s, asked, out_of) -> str | None:
     """Why there must be a beam here under the slab over storey s."""
-    d, i, j = key
+    d = key[0]
     rooms = shape["plan"].get(s, {}).get(key, [])
     if len(rooms) != 2:
         return "a beam at the edge holds up the slab and the outside wall."
-    if any((*bay, s) in shape["splits"] for bay in rooms):
-        return "one of the rooms beside it has an extra beam that rests on it."
-    if any((bay, s) in shape["merged"] for bay in rooms):
-        return "the slab beside it already covers two rooms."
-    if any(_missing(shape, end, s) for end in _ends(key)):
-        return "it carries the floor where a column was taken out."
     if sum(shape["closed"](bay, s + 1) for bay in rooms) == 1:
         return "an outside wall stands on it."
-    across = b["ys"][j - 1] + b["ys"][j] if d == "x" else b["xs"][i - 1] + b["xs"][i]
-    short = min(across, b["xs"][i] if d == "x" else b["ys"][j])
-    if short > WIDEST:
-        return f"the slab would have to span {short:g} m both ways. The most here is {WIDEST:g} m."
     if b["zone"] != "II":
         for end in _ends(key):
             _, one, two = next(w for w in _around(end) if w[0] == d)
-            if not any(k != key and k in shape["plan"][s] and (k, s) not in shape["noBeam"] for k in (one, two)):
+            if out_of.get(end, s + 1) > s and not any(k in shape["plan"][s] and k not in asked for k in (one, two)):
                 return f"it is the only beam that holds column {node(*end)} in that direction, and an earthquake pushes both ways."
     return None
 
 
-def _frame(shape, level) -> dict[tuple[str, int, int], list[tuple[tuple, list[tuple[int, int]]]]]:
+def _frame(shape, level) -> dict[tuple, list[tuple[tuple, list[tuple[int, int]]]]]:
     """The beams under slab `level`, each as the pieces between grid lines that
-    it covers. A beam over a removed column has two; its direction is upper case."""
-    plan = {key: [(key, on)] for key, on in shape["plan"][level].items() if (key, level) not in shape["noBeam"]}
-    for col, (_, d) in shape["gone"].items():
-        if _missing(shape, col, level):
-            one, two = next(w[1:] for w in _around(col) if w[0] == d)
-            if one in plan and two in plan:
-                plan[(d.upper(), *one[1:])] = plan.pop(one) + plan.pop(two)
-    return plan
+    it covers. A beam of one piece is (dir, i, j); a longer one (dir, i, j, pieces)."""
+    on = {key: bays for key, bays in shape["plan"][level].items() if (key, level) not in shape["noBeam"]}
+    passes = lambda col, d: _missing(shape, col, level) and shape["gone"][col][1] == d  # noqa: E731
+    out = {}
+    for key in on:
+        (d, i, j), pieces = key, []
+        before = (d, i - 1, j) if d == "x" else (d, i, j - 1)
+        if passes((i, j), d) and before in on:
+            continue  # part of the beam that starts further back
+        while (d, i, j) in on:
+            pieces.append(((d, i, j), on[(d, i, j)]))
+            i, j = (i + 1, j) if d == "x" else (i, j + 1)
+            if not passes((i, j), d):
+                break
+        out[key if len(pieces) == 1 else (*key, len(pieces))] = pieces
+    return out
+
+
+def _carriers(b, frame) -> dict[tuple[int, int], tuple[tuple, float]]:
+    """Each grid point that a beam runs past -> that beam and how far along it, m."""
+    out = {}
+    for key, pieces in frame.items():
+        at = 0.0
+        for piece, _ in pieces[:-1]:
+            at += _length(b, piece)
+            out[_ends(piece)[1]] = key, at
+    return out
 
 
 def _length(b, key) -> float:
-    d, i, j = key
-    gaps, at = (b["xs"], i) if d in "xX" else (b["ys"], j)
-    return gaps[at] + (gaps[at + 1] if d.isupper() else 0.0)
+    d, i, j = key[:3]
+    gaps, at = (b["xs"], i) if d == "x" else (b["ys"], j)
+    return sum(gaps[at:at + _pieces(key)])
 
 
-def _panels(b, shape, bay, level) -> list[tuple[float, float, float, float]]:
+def _pieces(key) -> int:
+    return key[3] if len(key) > 3 else 1
+
+
+def _name(key) -> str:
+    return "-".join(node(*e) for e in _ends(key))
+
+
+def _size(b, room) -> tuple[float, float]:
+    """Width and height (m) on the plan of a room given by its first and last cell."""
+    (i, j), (p, q) = room
+    return sum(b["xs"][i:p + 1]), sum(b["ys"][j:q + 1])
+
+
+def _panels(b, shape, room, level) -> list[tuple[float, float, float, float]]:
     """The slab of a room as (x, y, width, length), cut by an extra beam."""
-    x, y = b["xs"][bay[0]], b["ys"][bay[1]]
-    if (bay, level) in shape["merged"]:  # one slab over two rooms
-        _, one, two = shape["merged"][(bay, level)]
-        return [(0.0, 0.0, x if one[0] == two[0] else b["xs"][one[0]] + b["xs"][two[0]], y if one[1] == two[1] else b["ys"][one[1]] + b["ys"][two[1]])]
-    cut = shape["splits"].get((*bay, level))
+    x, y = _size(b, room)
+    cut = shape["splits"].get((*room[0], level))
     if not cut:
         return [(0.0, 0.0, x, y)]
     d, at = cut
     return [(0.0, 0.0, x, y * at), (0.0, y * at, x, y * (1 - at))] if d == "x" else [(0.0, 0.0, x * at, y), (x * at, 0.0, x * (1 - at), y)]
 
 
+def _rooms(shape, level) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    return sorted({room for (_, k), room in shape["room"].items() if k == level})
+
+
+def _even_gaps(b, frames) -> dict[str, list[float]]:
+    """The gaps between columns each way. Where columns are not on a regular grid,
+    equal gaps as long as the beams are on average."""
+    out = {"x": b["xs"], "y": b["ys"]}
+    if any(len(frame) < len(beams) for frame, beams in frames):
+        for d, gaps in list(out.items()):
+            spans = [_length(b, key) for frame, _ in frames for key in frame if key[0] == d]
+            n = max(round(sum(gaps) / (sum(spans) / len(spans))), 1)
+            out[d] = [sum(gaps) / n] * n
+    return out
+
+
 def _slab_auto(b, shape) -> int:
-    short = max(min(p[2], p[3]) for bay, tall in shape["heights"].items() for k in range(1, tall + 1) for p in _panels(b, shape, bay, k))
+    short = max(min(p[2], p[3]) for k in shape["plan"] for room in _rooms(shape, k) for p in _panels(b, shape, room, k))
     return max(_up(short * 1000 / 30, 10), 125, *b["least"].get("slab", ()))
 
 
@@ -331,11 +458,10 @@ def _balcony_depth(b, name: str, out: float) -> int:
     return max(_up(out * 1000 / 10, 10), 125, *b["least"].get(f"{name}/b", ()))
 
 
-def _balcony_limit(b, key) -> float:
+def _balcony_limit(b, shape, key, level) -> float:
     """m. The top bars run back into the room for 1.5 times the balcony, and past 2.5 m it needs beams of its own."""
-    d, i, j = key
-    gaps, at = (b["ys"], j) if d == "x" else (b["xs"], i)
-    behind = min(g for k, g in enumerate(gaps) if k in (at - 1, at))
+    inside = next(bay for bay in shape["plan"][level][key])
+    behind = _size(b, shape["room"][(inside, level)])[1 if key[0] == "x" else 0]
     return max(BALCONY[0], min(BALCONY[1], math.floor(behind / 1.5 * 20 + 1e-9) / 20))
 
 
@@ -353,8 +479,9 @@ def _area_load(b, shape, bay, level, slab, clear) -> tuple[float, float, float]:
         above = shape["splits"].get((*bay, level + 1))
         if above and above != shape["splits"].get((*bay, level)) and shape["closed"](bay, level + 1):
             length += b["xs"][bay[0]] if above[0] == "x" else b["ys"][bay[1]]
-        if (bay, level) in shape["merged"] and shape["closed"](bay, level + 1):  # half of the wall over the beam that is not there
-            length += (b["ys"][bay[1]] if shape["merged"][(bay, level)][0] == "x" else b["xs"][bay[0]]) / 2
+        if shape["closed"](bay, level + 1):  # half of each wall over a beam that is not there
+            i, j = bay
+            length += sum(_length(b, key) / 2 for key in (("x", i, j), ("x", i, j + 1), ("y", i, j), ("y", i + 1, j)) if (key, level) in shape["noBeam"])
     if length:
         wall = b["wall"][1] * clear
         # IS 875-2 asks for a third of the weight per metre at least, for walls that could stand anywhere.
@@ -412,14 +539,14 @@ def _beams(b, bays) -> dict[tuple[str, int, int], list[tuple[int, int]]]:
 
 
 def _ends(key) -> tuple[tuple[int, int], tuple[int, int]]:
-    d, i, j = key
-    n = 2 if d.isupper() else 1
-    return (i, j), (i + n, j) if d in "xX" else (i, j + n)
+    d, i, j = key[:3]
+    n = _pieces(key)
+    return (i, j), (i + n, j) if d == "x" else (i, j + n)
 
 
 def _line(key, b, shape, frame, level) -> tuple[list[float], int]:
     """Spans of the unbroken line of beams that this one belongs to, and its place in it."""
-    runs = {_ends(k): k for k in frame if k[0].lower() == key[0].lower()}
+    runs = {_ends(k): k for k in frame if k[0] == key[0]}
     line = [key]
     for end, grow in ((0, lambda k: line.insert(0, k)), (1, line.append)):
         while True:
@@ -462,30 +589,30 @@ def _peak(span, pieces, points, load) -> float:
     return best
 
 
-def _extra_beam(b, shape, bay, level, load, slab, size) -> dict[str, Any]:
+def _room_load(b, room, level, area) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Average and largest dead, live and earthquake load on a slab over one or more cells."""
+    (i, j), (p, q) = room
+    cells = [((x, y), b["xs"][x] * b["ys"][y]) for x in range(i, p + 1) for y in range(j, q + 1)]
+    whole = sum(a for _, a in cells)
+    return tuple(sum(area[(c, level)][n] * a for c, a in cells) / whole for n in range(3)), tuple(max(area[(c, level)][n] for c, _ in cells) for n in range(3))
+
+
+def _extra_beam(b, shape, room, level, area, slab, size) -> dict[str, Any]:
     """The beam inside a split room, held by the beams at its ends."""
+    bay = room[0]
     d, at = shape["splits"][(*bay, level)]
-    first, second = _panels(b, shape, bay, level)
+    load = _room_load(b, room, level, area)[0]
+    first, second = _panels(b, shape, room, level)
     one, two = _edge(load, first, "bottom" if d == "x" else "right"), _edge(load, second, "top" if d == "x" else "left")
     span = first[2] if d == "x" else first[3]
     same = b["inner"] == "beams" and shape["splits"].get((*bay, level + 1)) == (d, at) and shape["closed"](bay, level + 1)
     wall = b["wall"][1] * (b["tall"][level] - size[1] / 1000) if same else 0.0
     own = CONCRETE * size[0] / 1000 * (size[1] - slab) / 1000
-    out = {"level": level, "wall": wall, "own": own, "roof": shape["heights"][bay] == level, "points": []}
+    out = {"level": level, "wall": wall, "own": own, "roof": shape["heights"][bay] == level, "points": [], "span": span}
     for k in ("dead", "live", "count"):
         out[k] = (one[k] + two[k]) * span + ((wall + own) * span if k == "dead" else 0.0)
     out["evenDead"], out["evenLive"] = one["evenDead"] + two["evenDead"] + wall, one["evenLive"] + two["evenLive"]
     return out
-
-
-def _merged_edge(b, shape, bay, level, area, side) -> dict[str, float]:
-    """An edge of a slab over two rooms: its true average, and as an even load the peak of the triangle or trapezium."""
-    _, one, two = shape["merged"][(bay, level)]
-    panel = _panels(b, shape, bay, level)[0]
-    parts = [b["xs"][k[0]] * b["ys"][k[1]] for k in (one, two)]
-    load = tuple(sum(area[(k, level)][n] * p for k, p in zip((one, two), parts)) / sum(parts) for n in range(3))
-    peak = min(panel[2], panel[3]) / 2
-    return {**_edge(load, panel, side), "evenDead": max(area[(k, level)][0] for k in (one, two)) * peak, "evenLive": max(area[(k, level)][1] for k in (one, two)) * peak}
 
 
 def _beam_loads(b, parts, level, shape, area, extra, slab, size, held) -> dict[str, Any]:
@@ -497,24 +624,35 @@ def _beam_loads(b, parts, level, shape, area, extra, slab, size, held) -> dict[s
     own = CONCRETE * size[0] / 1000 * (size[1] - slab) / 1000
     span = walls = 0.0
     on = [bay for _, bays in parts for bay in bays]
+    d = parts[0][0][0]
+    whole_span = sum(_length(b, key) for key, _ in parts)
     for key, bays in parts:
-        (d, i0, j0), begin, long = key, span, _length(b, key)
+        begin, long = span, _length(b, key)
+        i0, j0 = key[1:]
         span += long
         for bay in bays:
             before = (bay[1] < j0) if d == "x" else (bay[0] < i0)  # the room lies above or left of this beam
             side = ("bottom" if before else "top") if d == "x" else ("right" if before else "left")
-            if (bay, level) in shape["merged"]:
-                pieces.append((begin, begin + long, _merged_edge(b, shape, bay, level, area, side)))
-                continue
-            whole = b["ys"][bay[1]] if d == "x" else b["xs"][bay[0]]
-            for p in _panels(b, shape, bay, level):
-                start, length, near, far = (p[0], p[2], p[1], p[1] + p[3]) if d == "x" else (p[1], p[3], p[0], p[0] + p[2])
-                if abs((far - whole) if before else near) < 1e-9:
-                    pieces.append((begin + start, begin + start + length, _edge(area[(bay, level)], p, side)))
-            cut = shape["splits"].get((*bay, level))
-            if cut and cut[0] != d:
-                e = extra[(bay, level)]
-                points.append((begin + long * cut[1], {k: e[k] / 2 for k in ("dead", "live", "count")}))
+            room = shape["room"][(bay, level)]
+            width, height = _size(b, room)
+            edge, deep = (width, height) if d == "x" else (height, width)
+            # Where this piece starts along the edge of the room.
+            start = sum(b["xs"][room[0][0]:i0]) if d == "x" else sum(b["ys"][room[0][1]:j0])
+            whole = begin - start >= -1e-9 and begin - start + edge <= whole_span + 1e-9
+            usual, most = _room_load(b, room, level, area)
+            for p in _panels(b, shape, room, level):
+                first, length, near, far = (p[0], p[2], p[1], p[1] + p[3]) if d == "x" else (p[1], p[3], p[0], p[0] + p[2])
+                a, z = max(first, start), min(first + length, start + long)
+                if z - a < 1e-9 or abs((far - deep) if before else near) > 1e-9:
+                    continue
+                e = _edge(usual, p, side)
+                if not whole:  # part of a triangle or trapezium: its peak
+                    e.update(evenDead=most[0] * min(p[2], p[3]) / 2, evenLive=most[1] * min(p[2], p[3]) / 2)
+                pieces.append((begin + a - start, begin + z - start, e))
+            cut = shape["splits"].get((*room[0], level))
+            if cut and cut[0] != d and start <= (at := edge * cut[1]) < start + long:
+                e = extra[(room[0], level)]
+                points.append((begin + at - start, {k: e[k] / 2 for k in ("dead", "live", "count")}))
         # What stands on this beam: the walls of the storey above, or a parapet at the edge of a roof.
         above = sum(shape["closed"](bay, level + 1) for bay in bays)
         clear = b["tall"][level] - size[1] / 1000 if above else 0.0
@@ -524,7 +662,7 @@ def _beam_loads(b, parts, level, shape, area, extra, slab, size, held) -> dict[s
         pieces.append((begin, span, {"dead": wall + own, "live": 0.0, "count": 0.0, "evenDead": wall, "evenLive": 0.0}))
         out_by = shape["balconies"].get((key, level))
         if out_by:
-            g = (CONCRETE * _balcony_depth(b, "-".join(node(*e) for e in _ends(key)), out_by) / 1000 + FINISH) * out_by + RAILING
+            g = (CONCRETE * _balcony_depth(b, _name(key), out_by) / 1000 + FINISH) * out_by + RAILING
             q = BALCONY_LIVE * out_by
             pieces.append((begin, span, {"dead": g, "live": q, "count": q, "evenDead": g, "evenLive": q}))
     wall = walls / span
@@ -553,10 +691,10 @@ def _storey(b) -> float:
     return max(sum(b["tall"]) / len(b["tall"]), *b["tall"][:2])
 
 
-def _quake(b, weight, lx, ly) -> dict[str, Any]:
+def _quake(b, gaps, weight, lx, ly) -> dict[str, Any]:
     n = int(b["floors"])
     out: dict[str, Any] = {"weight": weight, "zone": b["zone"]}
-    for axis, along, across, bays in (("x", lx, ly, len(b["xs"])), ("y", ly, lx, len(b["ys"]))):
+    for axis, along, across, bays in (("x", lx, ly, len(gaps["x"])), ("y", ly, lx, len(gaps["y"]))):
         eq = {"zone": b["zone"], "soil": b["soil"], "importance": importance(b), "storeys": n, "storeyHeight": _storey(b), "bays": bays,
               "frameSpacing": across, "floorWeight": weight / (n * along * across)}
         est = quake.estimate(eq, along / bays)
@@ -568,10 +706,10 @@ def importance(b) -> float:
     return 1.5 if b["use"] in ("school", "hospital") else 1.0  # IS 1893 Table 8
 
 
-def _frame_moments(b, per_floor) -> dict[str, float]:
+def _frame_moments(b, even, per_floor) -> dict[str, float]:
     """Earthquake end moment (kN.m) in the beams of the busiest inner frame each way."""
     out = {}
-    for axis, gaps, cross in (("x", b["xs"], b["ys"]), ("y", b["ys"], b["xs"])):
+    for axis, gaps, cross in (("x", even["x"], even["y"]), ("y", even["y"], even["x"])):
         eq = {"zone": b["zone"], "soil": b["soil"], "importance": importance(b), "storeys": b["floors"], "storeyHeight": _storey(b),
               "bays": len(gaps), "frameSpacing": max(_spacing(cross), 2.0), "floorWeight": per_floor}
         out[axis] = quake.estimate(eq, sum(gaps) / len(gaps))["me"]
@@ -589,43 +727,47 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
     frames = {k: _frame(shape, k) for k in range(1, top + 1)}
     ductile = b["zone"] != "II"
     area = sum(b["xs"][i] * b["ys"][j] * tall for (i, j), tall in heights.items())
-    keys = sorted({key for frame in frames.values() for key in frame}, key=lambda key: (key[0].isupper(), key))
-    names = {key: "-".join(node(*e) for e in _ends(key)) for key in keys}
+    keys = sorted({key for frame in frames.values() for key in frame}, key=lambda key: (len(key), key))
+    names = {key: _name(key) for key in keys}
     lines = {(key, k): _line(key, b, shape, frame, k) for k, frame in frames.items() for key in frame}
-    rooms = {bay: f"{node(*bay)}-{node(bay[0] + 1, bay[1] + 1)}" for bay in heights}
+    over = {k: _carriers(b, frame) for k, frame in frames.items()}
+    even = _even_gaps(b, [(frame, shape["plan"][k]) for k, frame in frames.items()])
+    # Beams that others rest on come last on each level, when it is known what they hold.
+    holds = {k: {over[k][col][0] for key in frame for col in _ends(key) if col in over[k]} for k, frame in frames.items()}
+    order = {k: sorted(frame, key=lambda key: key in holds[k]) for k, frame in frames.items()}
     split = sorted({(i, j) for i, j, _ in shape["splits"]})
-    names.update({bay: rooms[bay] + "/s" for bay in split})
+    room_name = lambda room: f"{node(*room[0])}-{node(room[1][0] + 1, room[1][1] + 1)}"  # noqa: E731
+    cut_rooms = {bay: [(k, shape["room"][(bay, k)]) for i, j, k in sorted(shape["splits"]) if (i, j) == bay] for bay in split}
+    names.update({bay: room_name(cut_rooms[bay][0][1]) + "/s" for bay in split})
     spans = {key: _length(b, key) for key in keys}
     auto = {key: BEAMS[0] for key in names}
     sides: dict[tuple[int, int], int] = {}
     per_floor = 12.0
     # Sizes depend on the loads, and the loads on the weight of the sizes.
     for _ in range(4):
-        me = _frame_moments(b, per_floor)
+        me = _frame_moments(b, even, per_floor)
         size = {key: tuple(mine[name]) if (name := names[key]) in mine else auto[key] for key in names}
         per_m2 = {(bay, k): _area_load(b, shape, bay, k, slab, b["tall"][k] - slab / 1000 if k < top else 0.0) for bay, tall in heights.items() for k in range(1, tall + 1)}
-        extra = {((i, j), k): _extra_beam(b, shape, (i, j), k, per_m2[((i, j), k)], slab, size[(i, j)]) for i, j, k in shape["splits"]}
-        rows: dict[Any, list[dict[str, Any]]] = {}
-        held: dict[Any, list] = {}
-        for key in keys:  # the long beams come last, when it is known what rests on them
-            rows[key] = [_beam_loads(b, frame[key], k, shape, per_m2, extra, slab, size[key], held.get((key, k), ())) for k, frame in frames.items() if key in frame]
-            for r in rows[key]:
-                r["up"] = _raise_load(*lines[(key, r["level"])])
+        extra = {((i, j), k): _extra_beam(b, shape, shape["room"][((i, j), k)], k, per_m2, slab, size[(i, j)]) for i, j, k in shape["splits"]}
+        rows: dict[Any, list[dict[str, Any]]] = {key: [] for key in keys}
+        for k, frame in frames.items():
+            held: dict[Any, list] = {}
+            for key in order[k]:
+                r = _beam_loads(b, frame[key], k, shape, per_m2, extra, slab, size[key], held.get(key, ()))
+                r["up"] = _raise_load(*lines[(key, k)])
+                rows[key].append(r)
                 for end, col in enumerate(_ends(key)):
-                    if _missing(shape, col, r["level"]):
-                        d = shape["gone"][col][1]
-                        i, j = col
-                        on = (d.upper(), i - 1, j) if d == "x" else (d.upper(), i, j - 1)
-                        held.setdefault((on, r["level"]), []).append((_length(b, (d, *on[1:])), {k: r[k + "Ends"][end] for k in ("dead", "live", "count")}))
-        columns = _columns(b, rows, shape, size, spans, me, mine, ductile, sides)
+                    if _missing(shape, col, k):
+                        on, at = over[k][col]
+                        held.setdefault(on, []).append((at, {n: r[n + "Ends"][end] for n in ("dead", "live", "count")}))
+        columns = _columns(b, rows, shape, frames, over, size, spans, me, mine, ductile, sides)
         weight = sum(c["storeys"][0]["dead"] + c["counted"] for c in columns)
         per_floor = max(5.0, min(weight / area, 30.0))
         inside = {bay: [{**e, "up": 1.25} for (at, _), e in extra.items() if at == bay] for bay in split}  # a simple span: wL²/8, not wL²/10
         for bay in split:
-            d = next(shape["splits"][k] for k in shape["splits"] if k[:2] == bay)[0]
-            spans[bay] = b["xs"][bay[0]] if d == "x" else b["ys"][bay[1]]
+            spans[bay] = max(e["span"] for e in inside[bay])
         worst = {key: max(r, key=lambda x: (x["evenDead"] + x["evenLive"]) * x["up"]) for key, r in {**rows, **inside}.items()}
-        need = {key: (spans[key], w["evenDead"] + w["evenLive"], 0.0 if key in inside else me[key[0].lower()], w["up"]) for key, w in worst.items()}
+        need = {key: (spans[key], w["evenDead"] + w["evenLive"], 0.0 if key in inside else me[key[0]], w["up"]) for key, w in worst.items()}
         auto = {key: _beam_size(b, names[key], *need[key]) for key in names}
     beam_out = []
     for key, name in names.items():
@@ -633,31 +775,46 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
         fields = {"id": name, "span": spans[key], "b": size[key][0], "D": size[key][1], "auto": auto[key], "mine": name in mine, "up": 1.0 if within else worst[key]["up"],
                   "small": name in mine and not _beam_ok(b, size[key], *need[key]), "levels": inside[key] if within else rows[key]}
         if within:
-            cuts = {k: v for k, v in shape["splits"].items() if k[:2] == key}
-            beam_out.append({**fields, "bay": key, "cuts": [{"level": k[2], "dir": v[0], "share": v[1]} for k, v in sorted(cuts.items())],
+            beam_out.append({**fields, "bay": key, "cuts": [{"level": k, "dir": shape["splits"][(*key, k)][0], "share": shape["splits"][(*key, k)][1], "room": room} for k, room in cut_rooms[key]],
                              "send": _simple_beam(b, size[key], spans[key], worst[key])})
         else:
-            beam_out.append({**fields, "from": _ends(key)[0], "to": _ends(key)[1], "long": key[0].isupper(),
-                             "send": _send_beam(b, key, lines[(key, worst[key]["level"])], size[key], worst[key], ductile, per_floor),
+            beam_out.append({**fields, "from": _ends(key)[0], "to": _ends(key)[1], "long": any(key in on for on in holds.values()),
+                             "send": _send_beam(b, even, key, lines[(key, worst[key]["level"])], size[key], worst[key], ductile, per_floor),
                              # The same with the loads as they are, to go with moments from the frame analysis.
-                             "sendTrue": _send_beam(b, key, lines[(key, worst[key]["level"])], size[key],
+                             "sendTrue": _send_beam(b, even, key, lines[(key, worst[key]["level"])], size[key],
                                                     {**max(rows[key], key=lambda x: x["evenDead"] + x["evenLive"]), "up": 1.0}, False, per_floor)})
     for c in columns:
-        c["send"] = _send_column(b, c, ductile, per_floor)
+        c["send"] = _send_column(b, even, c, ductile, per_floor)
         c["footing"]["send"] = _send_footing(b, c)
-    slabs = [_slab(b, shape, bay, slab, per_m2) for bay in sorted(heights)]
-    balconies = [_balcony(b, key, level, out, "-".join(node(*e) for e in _ends(key))) for (key, level), out in sorted(shape["balconies"].items())]
+    first = sorted({room[0] for room in shape["room"].values()})
+    slabs = [_slab(b, shape, bay, slab, per_m2) for bay in first]
+    balconies = [_balcony(b, shape, key, level, out, _name(key)) for (key, level), out in sorted(shape["balconies"].items())]
     total = {"dead": sum(c["footing"]["dead"] for c in columns), "live": sum(c["footing"]["live"] for c in columns)}
     concrete = area * slab / 1000 + sum(m["span"] * m["b"] / 1000 * (m["D"] - slab) / 1000 * len(m["levels"]) for m in beam_out) \
         + sum((c["size"] / 1000) ** 2 * (c["run"] + b["footDepth"]) for c in columns) + sum(x["out"] * x["length"] * x["D"] / 1000 for x in balconies)
     return {"slab": slab, "slabAuto": slab_auto, "slabMine": "slab" in mine, "slabs": slabs, "beams": beam_out, "columns": columns, "balconies": balconies,
-            "earthquake": _quake(b, weight, sum(b["xs"]), sum(b["ys"])), "ground": b["ground"], "back": shape["back"],
+            "earthquake": _quake(b, even, weight, sum(b["xs"]), sum(b["ys"])), "ground": b["ground"], "back": shape["back"],
             "tall": b["tall"], "footDepth": b["footDepth"], "importance": importance(b),
             "total": {**total, "area": area, "perArea": (total["dead"] + total["live"]) / area, "concrete": concrete},
             "warnings": _warnings(b, shape, columns, slab, beam_out, balconies), "assumptions": _assumptions(b, slab)}
 
 
-def _columns(b, rows, shape, size, spans, me, mine, ductile, sides) -> list[dict[str, Any]]:
+def _to_columns(b, shape, over, col) -> dict[tuple[int, int], float]:
+    """The columns that end up with a load at this grid point on the ground, and their shares."""
+    if not _missing(shape, col, 1):
+        return {col: 1.0}
+    if col not in over[1]:  # no beam comes here: the nearest column
+        at = lambda c: (sum(b["xs"][:c[0]]), sum(b["ys"][:c[1]]))  # noqa: E731
+        return {min((e for key in shape["plan"][1] for e in _ends(key) if not _missing(shape, e, 1)), key=lambda e: (math.dist(at(e), at(col)), e)): 1.0}
+    key, along = over[1][col]
+    far, out = along / _length(b, key), {}
+    for end, share in zip(_ends(key), (1 - far, far)):
+        for c, part in _to_columns(b, shape, over, end).items():
+            out[c] = out.get(c, 0.0) + share * part
+    return out
+
+
+def _columns(b, rows, shape, frames, over, size, spans, me, mine, ductile, sides) -> list[dict[str, Any]]:
     """Loads added up from the top. `sides` keeps the automatic sizes between passes."""
     least = _least_column(ductile)
     part = 0.25 if USES[b["use"]][1] <= 3 else 0.5  # of the live load moves with an earthquake, IS 1893 Table 10
@@ -665,17 +822,14 @@ def _columns(b, rows, shape, size, spans, me, mine, ductile, sides) -> list[dict
     earth: dict[tuple[int, int], float] = {}
     deep: dict[tuple[int, int], int] = {}
     outer, inner = b["wall"]
+    whole = {piece: key for key, pieces in frames[1].items() for piece, _ in pieces}
     for key, bays in shape["plan"][1].items():  # ground floor walls and the tie beams under them
-        depth = next((size[k][1] for k in (key, (key[0].upper(), *key[1:])) if k in size), BEAMS[0][1])
+        depth = size[whole[key]][1] if key in whole else BEAMS[0][1]
         wall = {0: 0.0, 1: outer, 2: inner if b["inner"] == "beams" else 0.0}[sum(shape["closed"](bay, 1) for bay in bays)]
-        base = (wall * (b["tall"][0] - depth / 1000) + TIE_BEAM) * _length(b, key)
-        for col in _ends(key):
-            to = [col]
-            if _missing(shape, col, 1):  # the tie beam runs on to the columns on both sides
-                i, j = col
-                to = [(i - 1, j), (i + 1, j)] if shape["gone"][col][1] == "x" else [(i, j - 1), (i, j + 1)]
-            for c in to:
-                earth[c] = earth.get(c, 0.0) + base / 2 / len(to)
+        base = (wall * (b["tall"][0] - depth / 1000) + (TIE_BEAM if key in whole else 0.0)) * _length(b, key)
+        for col in _ends(key) if base else ():
+            for c, share in _to_columns(b, shape, over, col).items():
+                earth[c] = earth.get(c, 0.0) + base / 2 * share
     for key, levels in rows.items():
         span, depth = spans[key], size[key][1]
         for end, (col, sign) in enumerate(zip(_ends(key), (1, -1))):
@@ -686,7 +840,7 @@ def _columns(b, rows, shape, size, spans, me, mine, ductile, sides) -> list[dict
                 to = at.setdefault(col, {}).setdefault(r["level"], {"dead": 0.0, "live": 0.0, "count": 0.0, "x": [], "y": []})
                 for k in ("dead", "live", "count"):
                     to[k] += r[k + "Ends"][end]
-                to[key[0].lower()].append((sign * (r["evenDead"] + r["own"]) * span ** 2 / 12, r["evenLive"] * span ** 2 / 12))
+                to[key[0]].append((sign * (r["evenDead"] + r["own"]) * span ** 2 / 12, r["evenLive"] * span ** 2 / 12))
     out = []
     for col in sorted(at):
         name, top = node(*col), max(at[col])
@@ -696,13 +850,13 @@ def _columns(b, rows, shape, size, spans, me, mine, ductile, sides) -> list[dict
         storeys = []
         dead = live = counted = 0.0
         for level in range(top, 0, -1):  # from the top down
-            part_of = at[col][level]
+            part_of = at[col].get(level) or {"dead": 0.0, "live": 0.0, "count": 0.0}
             dead += part_of["dead"] + weigh * (b["tall"][level - 1] - deep[col] / 1000)
             live += part_of["live"]
             counted += part * part_of["count"]
             storeys.insert(0, {"level": level, "dead": dead, "live": live, "counted": counted})
         # The column above, where there is one, takes half of each joint moment.
-        joints = [_moments(at[col][k], 0.5) for k in range(1, top)] or [_moments(at[col][1], 1.0)]
+        joints = [_moments(at[col][k], 0.5) for k in range(1, top) if k in at[col]] or [_moments(at[col][top], 1.0)]
         moments = {k: max(m[k] for m in joints) for k in joints[0]}
         bend = max(moments["xDead"] + moments["xLive"], moments["yDead"] + moments["yLive"])
         sway = max(me.values())
@@ -710,7 +864,7 @@ def _columns(b, rows, shape, size, spans, me, mine, ductile, sides) -> list[dict
         auto = next((s for s in range(start, 1201, 50) if _column_ok(b, s, dead, live, bend, sway)), 1200)
         sides[col] = auto
         # The column goes on down to its footing.
-        foot = {"dead": dead + earth[col] + CONCRETE * (side / 1000) ** 2 * b["footDepth"], "live": live}
+        foot = {"dead": dead + earth.get(col, 0.0) + CONCRETE * (side / 1000) ** 2 * b["footDepth"], "live": live}
         net = max(b["sbc"] - EARTH * b["footDepth"], 0.2 * b["sbc"])  # the footing and the earth on it press on the soil too
         need = math.sqrt((foot["dead"] + live) / net) * 1000
         foot["side"] = max(_up(need, 50), 900)
@@ -736,38 +890,39 @@ def _r(v: float) -> float:
 
 
 def _slab(b, shape, bay, depth, per_m2) -> dict[str, Any]:
-    (i, j), tall = bay, shape["heights"][bay]
+    """The slab whose first cell is `bay`, on every floor where one starts there."""
+    levels = [k for k in shape["plan"] if shape["room"].get((bay, k), (None,))[0] == bay]
+    tall = shape["heights"][bay]
     # Hand over the piece with the longest short side; of equal ones, the one with the most load.
-    level, p = max(((k, p) for k in range(1, tall + 1) for p in _panels(b, shape, bay, k)),
+    level, p = max(((k, p) for k in levels for p in _panels(b, shape, shape["room"][(bay, k)], k)),
                    key=lambda kp: (round(min(kp[1][2], kp[1][3]), 6), sum(per_m2[(bay, kp[0])][:2]), kp[0]))
+    room = shape["room"][(bay, level)]
+    (i, j), (i2, j2) = room
+    width, height = _size(b, room)
     x, y = p[2], p[3]
-    whole = shape["merged"].get((bay, level))
-    held = lambda k: shape["heights"].get(k, 0) >= level  # noqa: E731
-    # The slab carries on over an edge if another room, or the other half of this one, is behind it.
-    left, right = p[0] > 0 or held((i - 1, j)), p[0] + x < b["xs"][i] - 1e-9 or held((i + 1, j))
-    up, down = p[1] > 0 or held((i, j - 1)), p[1] + y < b["ys"][j] - 1e-9 or held((i, j + 1))
-    if whole:
-        (i1, j1), (i2, j2) = whole[1:]
-        left, right = (held((i1 - 1, j1)) and held((i1 - 1, j2))), (held((i2 + 1, j1)) and held((i2 + 1, j2)))
-        up, down = (held((i1, j1 - 1)) and held((i2, j1 - 1))), (held((i1, j2 + 1)) and held((i2, j2 + 1)))
+    held = lambda *cells: all(shape["heights"].get(c, 0) >= level for c in cells)  # noqa: E731
+    # The slab carries on over an edge if other rooms, or the other half of this one, are behind all of it.
+    left = p[0] > 0 or held(*((i - 1, n) for n in range(j, j2 + 1)))
+    right = p[0] + x < width - 1e-9 or held(*((i2 + 1, n) for n in range(j, j2 + 1)))
+    up = p[1] > 0 or held(*((n, j - 1) for n in range(i, i2 + 1)))
+    down = p[1] + y < height - 1e-9 or held(*((n, j2 + 1) for n in range(i, i2 + 1)))
     # Neighbours across x share the edges that run along y.
     long_edges, short_edges = (left + right, up + down) if y >= x else (up + down, left + right)
-    g, q = (max(per_m2[(k, level)][n] for k in (whole[1:] if whole else (bay,))) for n in (0, 1))
-    kinds = {k: per_m2[(bay, k)] for k in range(1, tall + 1)}
-    floor = max((kinds[k] for k in range(1, tall)), key=lambda v: v[0] + v[1], default=None)
-    return {"id": f"{node(i, j)}-{node(i + 1, j + 1)}", "bay": bay, "storeys": tall, "lx": min(x, y), "ly": max(x, y), "cut": len(_panels(b, shape, bay, level)) > 1,
-            "joined": sorted(k for one, k in shape["merged"] if one == bay),
-            "floor": floor and {"dead": floor[0], "live": floor[1]}, "roof": {"dead": kinds[tall][0], "live": kinds[tall][1]},
+    g, q = _room_load(b, room, level, per_m2)[1][:2]
+    kinds = {k: _room_load(b, shape["room"][(bay, k)], k, per_m2)[1] for k in levels}
+    floor = max((v for k, v in kinds.items() if k < tall), key=lambda v: v[0] + v[1], default=None)
+    return {"id": f"{node(i, j)}-{node(i2 + 1, j2 + 1)}", "bay": bay, "areas": [{"level": k, "room": shape["room"][(bay, k)]} for k in levels], "lx": min(x, y), "ly": max(x, y), "cut": len(_panels(b, shape, room, level)) > 1,
+            "floor": floor and {"dead": floor[0], "live": floor[1]}, "roof": {"dead": kinds[max(levels)][0], "live": kinds[max(levels)][1]},
             "send": {"type": "panel", "lx": _r(min(x, y)), "ly": _r(max(x, y)), "D": depth, "floorFinish": _r(g - CONCRETE * depth / 1000), "liveLoad": q,
                      "longEdges": str(int(long_edges)), "shortEdges": str(int(short_edges)), "cornersFree": "", "supportWidth": BEAMS[0][0], "fck": b["fck"], "fy": b["fy"]}}
 
 
-def _balcony(b, key, level, out, name) -> dict[str, Any]:
+def _balcony(b, shape, key, level, out, name) -> dict[str, Any]:
     depth = _balcony_depth(b, name, out)
     length = b["xs"][key[1]] if key[0] == "x" else b["ys"][key[2]]
     # The slab page has no line load at the tip, so the railing is spread with the same moment: w L²/2 = P L.
     finish = FINISH + 2 * RAILING / out
-    return {"id": f"{name}/b", "from": _ends(key)[0], "to": _ends(key)[1], "storey": level + 1, "out": out, "length": length, "D": depth, "limit": _balcony_limit(b, key),
+    return {"id": f"{name}/b", "from": _ends(key)[0], "to": _ends(key)[1], "storey": level + 1, "out": out, "length": length, "D": depth, "limit": _balcony_limit(b, shape, key, level),
             "dead": CONCRETE * depth / 1000 + FINISH + RAILING / out, "live": BALCONY_LIVE,
             "send": {"type": "cantilever", "lx": _r(out), "ly": _r(length), "D": depth, "floorFinish": _r(finish), "liveLoad": BALCONY_LIVE,
                      "supportWidth": BEAMS[0][0], "fck": b["fck"], "fy": b["fy"]}}
@@ -779,12 +934,12 @@ def _simple_beam(b, size, span, load) -> dict[str, Any]:
             "supportWidth": BEAMS[0][0], "fck": b["fck"], "fy": b["fy"]}
 
 
-def _send_beam(b, key, line, size, load, ductile, per_floor) -> dict[str, Any]:
+def _send_beam(b, even, key, line, size, load, ductile, per_floor) -> dict[str, Any]:
     spans, at = line
     up, own = load["up"], CONCRETE * size[0] * size[1] / 1e6
     points = load["points"] if len(load["points"]) <= 4 else []  # the beam page takes four
     dead, live = (load["plainDead"], load["plainLive"]) if points else (load["evenDead"], load["evenLive"])
-    d = key[0].lower()
+    d = key[0]
     out = {"from": "loads", "span": _r(spans[at]), "b": size[0], "D": size[1], "sectionType": "rectangular", "dead": _r(up * dead + (up - 1) * own),
            "live": _r(up * live), "selfWeight": "yes", "torsion": "", "points": str(len(points)), "moments": "tables", "supportType": "continuous",
            "spanPosition": "interior" if up == 1 and 0 < at < len(spans) - 1 else "end", "ductile": "yes" if ductile else "",
@@ -792,7 +947,7 @@ def _send_beam(b, key, line, size, load, ductile, per_floor) -> dict[str, Any]:
     for k, p in enumerate(points, 1):
         out.update({f"p{k}Dead": _r(up * p["dead"]), f"p{k}Live": _r(up * p["live"]), f"p{k}At": _r(p["at"])})
     if ductile:
-        out.update(_eq_fields(b, len(spans), _spacing(b["ys"] if d == "x" else b["xs"]), per_floor))
+        out.update(_eq_fields(b, len(spans), _spacing(even["y" if d == "x" else "x"]), per_floor))
     return out
 
 
@@ -806,11 +961,11 @@ def _eq_fields(b, bays, spacing, floor_weight) -> dict[str, Any]:
             "eqStoreyHeight": _r(_storey(b)), "eqBays": bays, "eqFrameSpacing": _r(max(spacing, 2.0)), "eqFloorWeight": _r(floor_weight)}
 
 
-def _send_column(b, c, ductile, per_floor) -> dict[str, Any]:
+def _send_column(b, even, c, ductile, per_floor) -> dict[str, Any]:
     i, j = c["at"]
     low, m = c["storeys"][0], c["moments"]
     # Whichever direction has fewer columns to share the earthquake decides.
-    gaps, cross, at = (b["xs"], b["ys"], i) if len(b["xs"]) <= len(b["ys"]) else (b["ys"], b["xs"], j)
+    gaps, cross = (even["x"], even["y"]) if len(even["x"]) <= len(even["y"]) else (even["y"], even["x"])
     text = lambda v: _r(v) if v > 0.005 else ""  # noqa: E731
     return {"shape": "rect", "b": c["size"], "D": c["size"], "height": _r(c["height"]), "ends": "fixed",
             "pDead": _r(low["dead"] - c["own"]), "pLive": _r(low["live"]), "mxDead": text(m["xDead"]), "mxLive": text(m["xLive"]),
@@ -848,13 +1003,14 @@ def _warnings(b, shape, columns, slab, beams, balconies) -> list[str]:
     for x in balconies:
         if x["out"] > x["limit"] + 1e-9:
             out.append(f"The balcony at {x['id'].replace('/b', '')} sticks out {x['out']:g} m. The room behind can hold at most {x['limit']:g} m.")
-    if shape["gone"]:
-        out.append(f"Without column{'s' if len(shape['gone']) > 1 else ''} {', '.join(node(*c) for c in sorted(shape['gone']))}, one long beam carries what the column held. "
-                   "If that beam fails, everything on it falls, so an engineer must check this frame before it is built.")
+    carry = [m for m in beams if m.get("long") and m["span"] > 6]
+    if carry:
+        out.append(f"Beam{'s' if len(carry) > 1 else ''} {', '.join(m['id'] for m in carry)} {'run' if len(carry) > 1 else 'runs'} more than 6 m between columns and "
+                   f"{'hold' if len(carry) > 1 else 'holds'} up other beams. If such a beam fails, everything on it falls, so an engineer must check this frame before it is built.")
     if any(low > 1.25 * high for low, high in zip(b["tall"], b["tall"][1:])) and b["zone"] != "II":
         out.append("A tall floor under a lower one bends more in an earthquake (a soft storey). Its columns should be thicker, and an engineer must check them.")
-    if max(max(b["xs"]), max(b["ys"])) > 6:
-        out.append("A gap over 6 m needs deep beams and thick slabs. Another line of columns is usually cheaper.")
+    if max(m["span"] for m in beams) > 6:
+        out.append("A gap over 6 m between columns needs deep beams. Another column is usually cheaper.")
     where = {tuple(c["at"]): c for c in columns}
     gap = min((g - (where[(i, j)]["footing"]["side"] + where[e]["footing"]["side"]) / 2000
                for (i, j) in where for g, e in (((b["xs"] + [0])[i], (i + 1, j)), ((b["ys"] + [0])[j], (i, j + 1))) if e in where), default=1.0)
@@ -909,21 +1065,22 @@ def ideas(b: dict[str, Any]) -> list[dict[str, Any]]:
     sizes = b.get("sizes") or {}
     out = []
     # An extra beam across the biggest rooms, so the whole slab can be thinner.
-    short = {bay: max(min(p[2], p[3]) for k in range(1, tall + 1) for p in _panels(b, shape, bay, k)) for bay, tall in shape["heights"].items()}
+    rooms = [(k, room) for k in shape["plan"] for room in _rooms(shape, k)]
+    short = {(k, room): max(min(p[2], p[3]) for p in _panels(b, shape, room, k)) for k, room in rooms}
     best = None
     for part in (0.95, 0.8, 0.65):
-        cuts = [[i, j, s, "x" if b["ys"][j] >= b["xs"][i] else "y", 0.5] for (i, j), v in short.items() if v > part * max(short.values()) and v >= 3
-                for s in range(1, shape["heights"][(i, j)] + 1) if (i, j, s) not in shape["splits"]]
+        cuts = [[*room[0], k, "x" if _size(b, room)[1] >= _size(b, room)[0] else "y", 0.5] for (k, room), v in short.items()
+                if v > part * max(short.values()) and v >= 3 and (*room[0], k) not in shape["splits"]]
         if not cuts:
             continue
         tried = {"splits": [*(b.get("splits") or []), *cuts]}
         r = loads({**b, **tried})
         saved = top - r["total"]["concrete"]
         if r["slab"] < now["slab"] and saved > 0.02 * top and (best is None or saved > best[0]):
-            best = (saved, tried, r, sorted({(c[0], c[1]) for c in cuts}))
+            best = (saved, tried, r, sorted({shape["room"][((c[0], c[1]), c[2])] for c in cuts}))
     if best:
         saved, tried, r, where = best
-        rooms = ", ".join(f"{node(*bay)}-{node(bay[0] + 1, bay[1] + 1)}" for bay in where)
+        rooms = ", ".join(f"{node(*low)}-{node(high[0] + 1, high[1] + 1)}" for low, high in where)
         out.append({"title": f"Put an extra beam across {'room' if len(where) == 1 else 'rooms'} {rooms}", "set": tried,
                     "why": f"One slab thickness is used everywhere, and the widest room sets it. With a beam across it the slab goes from {now['slab']} to {r['slab']} mm. "
                            f"That saves about {saved:.0f} m³ of concrete ({100 * saved / top:.0f}%), and the building gets lighter, so the earthquake push is smaller too. "
@@ -938,19 +1095,19 @@ def ideas(b: dict[str, Any]) -> list[dict[str, Any]]:
                         "why": f"The size chosen by hand is much bigger than the load needs. The automatic size saves about {saved:.1f} m³ of concrete."})
     limits = {}
     for (key, level), out_by in shape["balconies"].items():
-        if out_by > min(_balcony_limit(b, key), 1.5):
-            limits[(*key, level + 1)] = min(_balcony_limit(b, key), 1.5)
+        if out_by > min(_balcony_limit(b, shape, key, level), 1.5):
+            limits[(*key, level + 1)] = min(_balcony_limit(b, shape, key, level), 1.5)
     if limits:
         out.append({"title": f"Make the balconies {min(limits.values()):g} m deep at most" if len(set(limits.values())) == 1 else "Make the deepest balconies smaller",
                     "set": {"balconies": [[*o[:4], limits.get(tuple(o[:4]), o[4])] for o in b["balconies"]]},
                     "why": "A balcony is held on one side only, so its bending grows with the square of its depth: 2 m bends almost twice as much as 1.5 m."})
-    thin = [o for o in b.get("splits") or [] if (o[0], o[1], o[2]) in shape["splits"] and min(o[4], 1 - o[4]) * (b["ys"][o[1]] if o[3] == "x" else b["xs"][o[0]]) < 1.2]
+    whole = lambda o: _size(b, shape["room"][((o[0], o[1]), o[2])])[1 if o[3] == "x" else 0]  # noqa: E731
+    thin = [o for o in b.get("splits") or [] if (o[0], o[1], o[2]) in shape["splits"] and min(o[4], 1 - o[4]) * whole(o) < 1.2 - 1e-9]
     if thin:
         def moved(o):
-            whole = b["ys"][o[1]] if o[3] == "x" else b["xs"][o[0]]
-            near = min(1.2 / whole, 0.5)
+            near = min(1.2 / whole(o), 0.5)
             return [*o[:4], round(min(max(o[4], near), 1 - near), 3)]
-        names = ", ".join(sorted({f"{node(o[0], o[1])}-{node(o[0] + 1, o[1] + 1)}" for o in thin}))
+        names = ", ".join(sorted({f"{node(*low)}-{node(high[0] + 1, high[1] + 1)}" for low, high in (shape["room"][((o[0], o[1]), o[2])] for o in thin)}))
         out.append({"title": f"Move the extra beam in {names} further from the wall", "set": {"splits": [moved(o) if o in thin else o for o in b["splits"]]},
                     "why": "A strip of slab under 1.2 m wide hardly helps: the wide part still sets the thickness, and two beams side by side are hard to build."})
     if (b.get("footDepth") or 1.5) < 1:

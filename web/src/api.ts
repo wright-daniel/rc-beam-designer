@@ -348,14 +348,14 @@ interface BeamFacts {
 }
 /** Between two columns, or inside a room and held by other beams. */
 export type FrameBeam = BeamFacts & { from: Spot; to: Spot; long: boolean }
-export type RoomBeam = BeamFacts & { bay: Spot; cuts: { level: number; dir: 'x' | 'y'; share: number }[] }
+export type RoomBeam = BeamFacts & { bay: Spot; cuts: { level: number; dir: 'x' | 'y'; share: number; room: [Spot, Spot] }[] }
 export type BuildingBeam = FrameBeam | RoomBeam
 
 /** A change worth making, with the engine's own fields to set. */
 export interface Idea { title: string; why: string; set: Partial<BuildingInput> }
 
-/** Column lines in m on the paper. tall: [i, j, storeys] for each bay with a frame. */
-export interface Frame { xs: number[]; ys: number[]; tall: [number, number, number][]; open: [number, number, number][]; columns: number }
+/** Grid lines in m on the paper. tall: [i, j, storeys] for each bay with a frame. beams: pieces between grid lines, columns: [x, y] in m. */
+export interface Frame { xs: number[]; ys: number[]; tall: [number, number, number][]; open: [number, number, number][]; columns: Spot[]; beams: ['x' | 'y', number, number][] }
 export interface Sketched { changes: Partial<BuildingInput>; origin: [number, number]; why: string[]; marks: { storey: number; at: number[] }[]; frame: Frame }
 export type Spacing = 'usual' | 'fewer' | 'closer'
 
@@ -385,7 +385,7 @@ export interface BuildingLoads {
   ground: Ground
   /** Parts that were taken out but have to stay, with the reason. */
   back: string[]
-  slabs: { id: string; bay: Spot; storeys: number; cut: boolean; joined: number[]; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes }[]
+  slabs: { id: string; bay: Spot; areas: { level: number; room: [Spot, Spot] }[]; cut: boolean; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes }[]
   beams: BuildingBeam[]
   balconies: (Load & { id: string; from: Spot; to: Spot; storey: number; out: number; length: number; D: number; limit: number; send: Changes })[]
   columns: { id: string; at: Spot; size: number; auto: number; mine: boolean; small: boolean; storeys: (Load & { level: number })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]

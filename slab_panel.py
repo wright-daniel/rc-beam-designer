@@ -390,8 +390,11 @@ def _checks(i, r, governing, shear_strip) -> dict[str, dict[str, Any]]:
             span = i["lx"] * 1000 if s["direction"] == "short" else i["ly"] * 1000
             ext = SUPPORT_BAR_EXTENSION * span - ws / 2
             ldt = get_development_length(fck, fy, s["dia"])
+            if ext < ldt:  # a narrow slab: the top bars run on to the beam at the other side
+                ext = span - ws
+                r["topThrough"] = s["direction"]
             checks["anchorageTop"] = _check("Top bars past the support face \u2265 Ld (Cl. 26.2.1)", "Top anchorage", ldt, ext,
-                                            ext >= ldt, "mm", "\u2265", None, "Use smaller top bars.", fail="DETAILING REQUIRED")
+                                            ext >= ldt, "mm", "\u2265", "This slab is narrow, so carry its top bars right across to the other side." if r.get("topThrough") else None, "Use smaller top bars.", fail="DETAILING REQUIRED")
 
     # Durability
     grade = MIN_RC_GRADE

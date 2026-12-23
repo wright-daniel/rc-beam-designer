@@ -97,11 +97,11 @@ def test_floors_drawn_differently_share_column_lines():
 
 def test_columns_can_be_further_apart():
     counts = [structure([box(0, 0, 18, 12)], s)["frame"]["columns"] for s in ("fewer", "usual", "closer")]
-    assert counts[0] < counts[1] < counts[2]
+    assert len(counts[0]) < len(counts[1]) < len(counts[2])
 
 
-def test_large_plans_stay_within_eight_rows():
-    assert len(structure([box(0, 0, 40, 30)])["changes"]["xs"]) <= 8
+def test_large_plans_stay_within_the_grid():
+    assert len(structure([box(0, 0, 40, 30)])["changes"]["xs"]) <= building.MAX_BAYS
 
 
 def test_rough_drawings_always_give_a_structure_or_a_reason():

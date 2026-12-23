@@ -1,12 +1,11 @@
 import { useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import type { BuildingBeam, BuildingLoads } from './api'
-import { HIGH, LOW, NEW_BALCONY, addRoom, beside, canAdd, canHang, cutRange, floorName, isRoom, joinAt, nodeName, removeRoom, splitOne, splitRoom, storeys, toggleBalcony, usualDir } from './grid'
-import type { Dir, Grid, Pick } from './grid'
+import { HIGH, LOW, NEW_BALCONY, SMALLEST, addRooms, beside, canHang, cutRange, floorName, isRoom, joinAt, nodeName, removeRooms, roomName, roomAt, roomSpots, roomsOn, sizeOf, splitOne, splitRoom, storeys, toggleBalcony, usualDir } from './grid'
+import type { Dir, Grid, Pick, Room } from './grid'
 import { footingSide, lookOf, partKey } from './status'
 import type { Parts } from './status'
 
-const PAD = 34
 const FOOT = 40 // room for the size boxes below the plan and to its right
 const SIDE = 62
 const SNAP = 0.1
@@ -20,19 +19,28 @@ export type Edit = (g: Grid, label: string, key?: string) => void
 
 let drags = 0
 
+const cm = (v: number) => Math.round(v * 100) / 100
+/** Lines closer than the usual least gap may stay that close. */
+const least = (gap: number) => Math.min(LOW, cm(gap))
 const lineName = (axis: Axis, n: number) => (axis === 'xs' ? String.fromCharCode(65 + n) : String(n + 1))
 const area = (g: Grid) => g.xs.reduce((sum, gx, i) => sum + g.ys.reduce((s, gy, j) => s + gx * gy * storeys(g, i, j), 0), 0)
 
 /** One gap between column lines, typed in place. */
-function Gap({ value, label, style, onChange }: { value: number; label: string; style: { left: string; top: string }; onChange: (v: number) => void }) {
+function Gap({ value, low, label, style, onChange }: { value: number; low: number; label: string; style: { left: string; top: string }; onChange: (v: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null)
-  const ok = (v: number) => v >= LOW && v <= HIGH
+  const ok = (v: number) => v >= low && v <= HIGH
   return (
-    <input className="gap" type="number" inputMode="decimal" step={SNAP} min={LOW} max={HIGH} aria-label={label} style={style} value={draft ?? String(value)}
-      aria-invalid={draft !== null && !ok(Number(draft))} title={`${LOW} to ${HIGH} m`} onFocus={(e) => e.target.select()} onBlur={() => setDraft(null)}
+    <input className="gap" type="number" inputMode="decimal" step={SNAP} min={low} max={HIGH} aria-label={label} style={style} value={draft ?? String(value)}
+      aria-invalid={draft !== null && !ok(Number(draft))} title={`${low} to ${HIGH} m`} onFocus={(e) => e.target.select()} onBlur={() => setDraft(null)}
       onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
       onChange={(e) => { setDraft(e.target.value); if (ok(Number(e.target.value))) onChange(Math.round(Number(e.target.value) * 100) / 100) }} />
   )
+}
+
+/** The lines with a column on them, and the outer ones. All lines until the engine has answered. */
+function linesWith(loads: BuildingLoads | null, axis: 0 | 1, count: number): number[] {
+  const on = new Set(loads?.columns.map((c) => c.at[axis]))
+  return Array.from({ length: count }, (_, n) => n).filter((n) => !loads || n === 0 || n === count - 1 || on.has(n))
 }
 
 /** The plan of one floor: type or drag its sizes, tap a part to see its loads, or change rooms and balconies. */
@@ -58,14 +66,29 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
   const hung = Object.entries(grid.balconies).filter(([key]) => key.endsWith(`,${level}`)).map(([, out]) => out)
   const ring = tool === 'rooms' || tool === 'balcony' ? RING : hung.length ? Math.max(...hung) + 0.2 : 0
   const k = Math.min(440 / (W + 2 * ring), 440 / (H + 2 * ring))
+  // Only lines with a column on them get a circle and a size box. The others end a wall somewhere, and move with their neighbours.
+  const shown = { xs: linesWith(loads, 0, X.length), ys: linesWith(loads, 1, Y.length) }
+  /** Circles that would overlap go in a second row. */
+  const second = (at: number[], on: number[]) => {
+    const out = new Set<number>()
+    on.forEach((n, m) => { if (m && !out.has(on[m - 1]) && (at[n] - at[on[m - 1]]) * k < 23) out.add(n) })
+    return out
+  }
+  const low = { xs: second(X, shown.xs), ys: second(Y, shown.ys) }
+  const PAD = low.xs.size || low.ys.size ? 58 : 34
   const x = (v: number) => PAD + (v + ring) * k, y = (v: number) => PAD + (v + ring) * k
   const width = x(W + ring) + SIDE, height = y(H + ring) + FOOT
   const floor = `${floorName(level).toLowerCase()} floor`
   const cutting = tool === 'split' && wholeLine
   const is = (kind: Pick['kind'], id: string) => picked?.kind === kind && picked.id === id
 
-  function setGap(axis: Axis, i: number, v: number) {
-    onGrid({ ...grid, [axis]: grid[axis].map((g, n) => (n === i ? v : g)) }, `${lineName(axis, i)} to ${lineName(axis, i + 1)}: ${v} m`, `gap-${axis}-${i}`)
+  /** Set the distance between two lines; lines between them keep their share. */
+  function setGap(axis: Axis, i: number, to: number, v: number) {
+    const at = axis === 'xs' ? X : Y
+    const was = at[to] - at[i]
+    const gaps = grid[axis].map((g, n) => (n >= i && n < to ? Math.max(Math.round((g * v / was) * 100) / 100, SMALLEST) : g))
+    gaps[to - 1] = Math.max(Math.round((v - gaps.slice(i, to - 1).reduce((a, b) => a + b, 0)) * 100) / 100, SMALLEST)
+    onGrid({ ...grid, [axis]: gaps }, `${lineName(axis, i)} to ${lineName(axis, to)}: ${v} m`, `gap-${axis}-${i}`)
   }
 
   /** Move one line; an inner line keeps the building's size, the last one changes it. */
@@ -74,10 +97,11 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
     const before = at(gaps)[line - 1]
     const last = line === gaps.length
     const both = gaps[line - 1] + (gaps[line] ?? 0)
-    let gap = Math.min(Math.max(Math.round((to - before) / SNAP) * SNAP, LOW), HIGH)
-    if (!last) gap = Math.min(Math.max(gap, both - HIGH), both - LOW)
+    const least = Math.min(LOW, gaps[line - 1], gaps[line] ?? LOW) // lines that are close already may stay close
+    let gap = Math.min(Math.max(Math.round((to - before) / SNAP) * SNAP, least), HIGH)
+    if (!last) gap = Math.min(Math.max(gap, both - HIGH), both - least)
     gap = Math.round(gap * 100) / 100
-    if (gap === gaps[line - 1] || gap < LOW) return
+    if (gap === gaps[line - 1] || gap < least) return
     gaps[line - 1] = gap
     if (!last) gaps[line] = Math.round((both - gap) * 100) / 100
     onGrid({ ...grid, [axis]: gaps }, `Moved line ${lineName(axis, line)}`, key)
@@ -89,22 +113,24 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
     move(drag.axis, drag.line, ((drag.axis === 'xs' ? p.x : p.y) - PAD) / k - ring, drag.key)
   }
 
-  function split(i: number, j: number, id: string) {
-    const dir = want.dir || (wholeLine && want.first === null ? undefined : wholeLine ? (grid.xs[i] >= grid.ys[j] ? 'y' : 'x') : usualDir(grid, i, j))
+  function split(r: Room, id: string) {
+    const { i, j } = r
+    const [across, down] = sizeOf(grid, r)
+    const dir = want.dir || (wholeLine && want.first === null ? undefined : wholeLine ? (across >= down ? 'y' : 'x') : usualDir(grid, r))
     const first = want.first ?? undefined
     if (first !== undefined && dir && (wholeLine || !grid.splits[`${i},${j},${level}`])) {
-      const [low, high] = cutRange(dir === 'x' ? grid.ys[j] : grid.xs[i], wholeLine)
+      const [low, high] = cutRange(dir === 'x' ? down : across, wholeLine)
       if (first < low || first > high) {
         return say(high < low ? `This room is too small to split that way.` : `In this room the first part can be ${low} to ${high} m, not ${first} m.`)
       }
     }
     if (wholeLine) {
-      const next = splitRoom(grid, i, j, dir, first)
+      const next = splitRoom(grid, r, dir, first)
       if (!next) return say(`A room must be at least ${2 * LOW} m long to split.`)
       onGrid(next, `New column line through ${id}`)
       return say('Split in two. The new line of columns runs through the whole building.')
     }
-    const next = splitOne(grid, i, j, level, wide, dir, first)
+    const next = splitOne(grid, r, level, wide, dir, first)
     if (!next) return say('This room is too small to split.')
     const joined = !!grid.splits[`${i},${j},${level}`]
     onGrid(next, `${joined ? 'Joined' : 'Split'} room ${id}, ${wide ? 'every floor' : floor}`)
@@ -112,16 +138,17 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
       : 'Only this room is split. The new beam rests on the beams at its ends, so it needs no columns. Under Parts, tap it to move or turn it.')
   }
 
-  function room(i: number, j: number, id: string) {
+  function room(r: Room, id: string) {
+    const { i, j } = r
     const had = storeys(grid, i, j)
     if (isRoom(grid, i, j, level)) {
-      const next = removeRoom(grid, i, j, level, wide)
+      const next = removeRooms(grid, r, level, wide)
       if (!next) return say('A building needs at least one room.')
       onGrid(next, `Removed room ${id}, ${floor}${wide && had > level ? ' and above' : ''}`)
       return say(had === level ? 'Room removed.' : wide ? 'Removed here and on the floors above.'
         : 'Room removed on this floor only. Its columns and beams stay, because they hold up the floors above.')
     }
-    onGrid(addRoom(grid, i, j, level, wide), `Added a room, ${floor}${wide && had < level - 1 ? ' and below' : ''}`)
+    onGrid(addRooms(grid, r, level, wide), `Added a room, ${floor}${wide && had < level - 1 ? ' and below' : ''}`)
     say(had >= level - 1 ? 'Room added on this floor.' : wide ? 'Room added here and on the floors below.'
       : 'Room added on this floor only. The space below stays open, with columns down to the ground to hold it. For a small overhang with no columns, use Balcony.')
   }
@@ -145,7 +172,8 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
 
   const bubble = (axis: Axis, line: number) => {
     const v = axis === 'xs' ? X[line] : Y[line]
-    const [cx, cy] = axis === 'xs' ? [x(v), 13] : [13, y(v)]
+    const row = low[axis].has(line) ? 37 : 13
+    const [cx, cy] = axis === 'xs' ? [x(v), row] : [row, y(v)]
     const name = lineName(axis, line)
     const inner = line > 0 && line < grid[axis].length
     const keys = (e: KeyboardEvent) => {
@@ -167,37 +195,36 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
     )
   }
 
-  const cells = []
-  const rim = tool === 'rooms' ? 1 : 0
-  for (let i = -rim; i < grid.xs.length + rim; i++) {
-    for (let j = -rim; j < grid.ys.length + rim; j++) {
-      const here = isRoom(grid, i, j, level)
-      const open = !here && storeys(grid, i, j) >= level // columns only
-      const add = tool === 'rooms' && !here && (open || canAdd(grid, i, j))
-      const outside = i < 0 || j < 0 || i === grid.xs.length || j === grid.ys.length
-      if (outside && !add) continue
-      const id = `${nodeName(i, j)}-${nodeName(i + 1, j + 1)}`
-      const cut = !!grid.splits[`${i},${j},${level}`]
-      const [x1, x2] = [i < 0 ? -ring : X[i], i < 0 ? 0 : X[i + 1] ?? W + ring]
-      const [y1, y2] = [j < 0 ? -ring : Y[j], j < 0 ? 0 : Y[j + 1] ?? H + ring]
-      const gapped = outside ? 3 : 0
-      const act = {
-        loads: here || open ? { name: `Slab ${id}`, sign: open ? 'open' : cut ? '' : `${grid.xs[i]} × ${grid.ys[j]}`, go: () => onPick({ kind: 'slab', id }) } : null,
-        rooms: here ? { name: `Remove room ${id}`, sign: '×', go: () => room(i, j, id) }
-          : add ? { name: `Add room ${outside ? `outside, ${i},${j}` : id}`, sign: '+', go: () => room(i, j, id) } : null,
-        split: here || open ? { name: `${cut && !wholeLine ? 'Join' : 'Split'} room ${id}`, sign: cut && !wholeLine ? '×' : '÷', go: () => split(i, j, id) } : null,
-        balcony: null,
-      }[tool]
-      const small = tool === 'loads'
-      cells.push(
-        <g key={`${i},${j}`} {...(act ? { ...press(act.go), 'aria-label': act.name } : {})}>
-          <rect className={`room ${here && tool === 'loads' ? lookOf(parts.get(partKey('slab', id))) : ''} ${here ? '' : open ? 'open' : 'gone'} ${add ? 'add' : ''} ${is('slab', id) ? 'picked' : ''}`} x={x(x1) + gapped} y={y(y1) + gapped}
-            width={(x2 - x1) * k - 2 * gapped} height={(y2 - y1) * k - 2 * gapped} rx={gapped} />
-          {act?.sign && <text className={small ? 'soft-text' : 'sign'} x={x((x1 + x2) / 2)} y={y((y1 + y2) / 2) + (small ? 4 : cut && tool === 'split' ? 26 : 8)} textAnchor="middle">{act.sign}</text>}
-        </g>,
-      )
-    }
-  }
+  /** The engine's name for the slab of a room: one slab can have other sizes on other floors. */
+  const slabId = (r: Room) => loads?.slabs.find((s) => s.bay[0] === r.i && s.bay[1] === r.j)?.id ?? roomName(r)
+  const spots = tool === 'rooms' ? roomSpots(grid, level) : []
+  const isSpot = (r: Room) => spots.some((s) => s.i === r.i && s.j === r.j && s.p === r.p && s.q === r.q)
+  const cells = [...roomsOn(grid, level).filter((r) => !isSpot(r)), ...spots].map((r) => {
+    const { i, j } = r
+    const here = isRoom(grid, i, j, level)
+    const open = !here && storeys(grid, i, j) >= level // columns only
+    const outside = i < 0 || j < 0 || r.p === grid.xs.length || r.q === grid.ys.length
+    const id = outside ? '' : here || open ? slabId(r) : roomName(r)
+    const cut = !!grid.splits[`${i},${j},${level}`]
+    const [x1, x2] = [i < 0 ? -ring : X[i], i < 0 ? 0 : X[r.p + 1] ?? W + ring]
+    const [y1, y2] = [j < 0 ? -ring : Y[j], j < 0 ? 0 : Y[r.q + 1] ?? H + ring]
+    const gapped = outside ? 3 : 0
+    const [across, down] = [(x2 - x1) * k, (y2 - y1) * k]
+    const act = {
+      loads: here || open ? { name: `Slab ${id}`, sign: open ? 'open' : cut || across < 56 ? '' : sizeOf(grid, r).join(' × '), go: () => onPick({ kind: 'slab', id }) } : null,
+      rooms: here ? { name: `Remove room ${id}`, sign: '×', go: () => room(r, id) } : { name: `Add room ${outside ? `outside, ${i},${j}` : id}`, sign: '+', go: () => room(r, id) },
+      split: here || open ? { name: `${cut && !wholeLine ? 'Join' : 'Split'} room ${id}`, sign: cut && !wholeLine ? '×' : '÷', go: () => split(r, id) } : null,
+      balcony: null,
+    }[tool]
+    const small = tool === 'loads'
+    return (
+      <g key={`${i},${j}`} {...(act ? { ...press(act.go), 'aria-label': act.name } : {})}>
+        <rect className={`room ${here && small ? lookOf(parts.get(partKey('slab', id))) : ''} ${here ? '' : open ? 'open' : 'gone'} ${tool === 'rooms' && !here ? 'add' : ''} ${is('slab', id) ? 'picked' : ''}`} x={x(x1) + gapped} y={y(y1) + gapped}
+          width={across - 2 * gapped} height={down - 2 * gapped} rx={gapped} />
+        {act?.sign && <text className={small ? 'soft-text' : 'sign'} x={x((x1 + x2) / 2)} y={y((y1 + y2) / 2) + (small ? 4 : cut && tool === 'split' ? 26 : 8)} textAnchor="middle">{act.sign}</text>}
+      </g>
+    )
+  })
 
   // Shown for the newest grid only: names move when a line is added.
   const known = (s: [number, number]) => s[0] < X.length && s[1] < Y.length
@@ -209,8 +236,10 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
     const [i, j] = b.bay
     const cut = grid.splits[`${i},${j},${level}`] // from the grid, so it follows at once
     if (!cut || i >= grid.xs.length || j >= grid.ys.length) return []
-    const [cx, cy] = [x(X[i] + grid.xs[i] * cut.at), y(Y[j] + grid.ys[j] * cut.at)]
-    return [cut.dir === 'x' ? { b, x1: x(X[i]), y1: cy, x2: x(X[i + 1]), y2: cy } : { b, x1: cx, y1: y(Y[j]), x2: cx, y2: y(Y[j + 1]) }]
+    const r = roomAt(grid, i, j, level)
+    const [wide, long] = sizeOf(grid, r)
+    const [cx, cy] = [x(X[i] + wide * cut.at), y(Y[j] + long * cut.at)]
+    return [cut.dir === 'x' ? { b, x1: x(X[i]), y1: cy, x2: x(X[r.p + 1]), y2: cy } : { b, x1: cx, y1: y(Y[j]), x2: cx, y2: y(Y[r.q + 1]) }]
   })
   const columns = loads?.columns.filter((c) => known(c.at) && c.storeys.length >= level) ?? []
   // Outer edges where a balcony hangs or could hang.
@@ -237,10 +266,14 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
     )
   }
 
-  // Where a column or beam was taken out: tap to put it back.
+  // Where a column or beam was taken out: tap to put it back. Lines that only end a wall somewhere are left out:
+  // a column can go where beams meet, a beam between two columns.
   const there = new Set(columns.map((c) => c.at.join(',')))
+  const beamAt = (d: Dir, i: number, j: number) => beside(d, i, j).some(([a, b]) => storeys(grid, a, b) >= level) && !grid.goneBeams[`${d},${i},${j},${level}`]
   const goneColumns = Object.entries(grid.goneColumns).filter(([at, from]) => from <= level && !there.has(at)).map(([at]) => at.split(',').map(Number))
+    .filter(([i, j]) => (beamAt('x', i - 1, j) || beamAt('x', i, j)) && (beamAt('y', i, j - 1) || beamAt('y', i, j)))
   const goneBeams = Object.keys(grid.goneBeams).filter((k2) => k2.endsWith(`,${level}`)).map((k2) => k2.split(',')).filter(([d, i, j]) =>
+    there.has(`${i},${j}`) && there.has(d === 'x' ? `${Number(i) + 1},${j}` : `${i},${Number(j) + 1}`) &&
     !loads?.beams.some((b) => 'from' in b && b.from.join() === `${i},${j}` && (b.from[1] === b.to[1]) === (d === 'x') && b.levels.some((l) => l.level === level)))
   function restore(name: string, next: Grid) {
     onGrid(next, `Put back ${name}`)
@@ -255,8 +288,8 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
     <div className="plan-box" style={{ aspectRatio: `${width} / ${height}`, maxWidth: Math.min(620, (560 * width) / height) }}>
       <svg ref={svg} className="plan" viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Floor plan"
         onPointerMove={onMove} onPointerUp={() => setDrag(null)} onPointerCancel={() => setDrag(null)}>
-        {X.map((v, i) => <line key={`x${i}`} className="grid-line" x1={x(v)} x2={x(v)} y1={24} y2={y(H)} />)}
-        {Y.map((v, j) => <line key={`y${j}`} className="grid-line" x1={24} x2={x(W)} y1={y(v)} y2={y(v)} />)}
+        {shown.xs.map((i) => <line key={`x${i}`} className="grid-line" x1={x(X[i])} x2={x(X[i])} y1={24} y2={y(H)} />)}
+        {shown.ys.map((j) => <line key={`y${j}`} className="grid-line" x1={24} x2={x(W)} y1={y(Y[j])} y2={y(Y[j])} />)}
         {cells}
         {edges.map(balcony)}
         {beams.map(({ b, ...line }) => {
@@ -292,13 +325,13 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
             </g>
           ) : <g key={c.id} className="still">{box}</g>
         })}
-        {X.map((_, i) => bubble('xs', i))}
-        {Y.map((_, j) => bubble('ys', j))}
+        {shown.xs.map((i) => bubble('xs', i))}
+        {shown.ys.map((j) => bubble('ys', j))}
       </svg>
-      {grid.xs.map((g, i) => <Gap key={`x${i}`} value={g} label={`Width between ${lineName('xs', i)} and ${lineName('xs', i + 1)}, m`}
-        style={{ left: pc(x(X[i] + g / 2), width), top: pc(y(H + ring) + FOOT / 2 + 2, height) }} onChange={(v) => setGap('xs', i, v)} />)}
-      {grid.ys.map((g, j) => <Gap key={`y${j}`} value={g} label={`Length between ${j + 1} and ${j + 2}, m`}
-        style={{ left: pc(x(W + ring) + SIDE / 2 + 2, width), top: pc(y(Y[j] + g / 2), height) }} onChange={(v) => setGap('ys', j, v)} />)}
+      {shown.xs.slice(1).map((to, n) => [shown.xs[n], to]).filter(([i, to]) => (X[to] - X[i]) * k >= 30).map(([i, to]) => <Gap key={`x${i}`} value={cm(X[to] - X[i])} low={least(X[to] - X[i])}
+        label={`Width between ${lineName('xs', i)} and ${lineName('xs', to)}, m`} style={{ left: pc(x((X[i] + X[to]) / 2), width), top: pc(y(H + ring) + FOOT / 2 + 2, height) }} onChange={(v) => setGap('xs', i, to, v)} />)}
+      {shown.ys.slice(1).map((to, n) => [shown.ys[n], to]).filter(([j, to]) => (Y[to] - Y[j]) * k >= 22).map(([j, to]) => <Gap key={`y${j}`} value={cm(Y[to] - Y[j])} low={least(Y[to] - Y[j])}
+        label={`Length between ${j + 1} and ${to + 1}, m`} style={{ left: pc(x(W + ring) + SIDE / 2 + 2, width), top: pc(y((Y[j] + Y[to]) / 2), height) }} onChange={(v) => setGap('ys', j, to, v)} />)}
     </div>
   )
 }

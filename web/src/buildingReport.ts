@@ -54,7 +54,8 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
     else {
       const cut = b.cuts.find((c) => c.level === storey)
       if (!cut) continue
-      const [x, y, dx, dy] = [at(input.xs, b.bay[0]), at(input.ys, b.bay[1]), input.xs[b.bay[0]], input.ys[b.bay[1]]]
+      const [x, y] = [at(input.xs, b.bay[0]), at(input.ys, b.bay[1])]
+      const [dx, dy] = [at(input.xs, cut.room[1][0] + 1) - x, at(input.ys, cut.room[1][1] + 1) - y]
       ends = cut.dir === 'x' ? [x, y + cut.share * dy, x + dx, y + cut.share * dy] : [x + cut.share * dx, y, x + cut.share * dx, y + dy]
     }
     doc.line(X(ends[0]), Y(ends[1]), X(ends[2]), Y(ends[3]))
@@ -72,8 +73,17 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
     doc.text(c.id, x + s / 2 + 0.6, y + s / 2 + 2.2)
   }
   doc.setFontSize(6.5).setTextColor(90)
-  input.xs.forEach((gap, k) => label(`${num(gap)} m`, X(at(input.xs, k) + gap / 2), top + 4))
-  input.ys.forEach((gap, k) => doc.text(`${num(gap)} m`, left + 4, Y(at(input.ys, k) + gap / 2) + 3, { angle: 90 }))
+  // Sizes between the lines that carry columns; the narrowest are left out, as their numbers would overlap.
+  for (const axis of [0, 1] as const) {
+    const gaps = axis ? input.ys : input.xs
+    const on = [...new Set([0, gaps.length, ...columns.map((c) => c.at[axis])])].sort((a, b) => a - b)
+    on.slice(1).forEach((to, n) => {
+      const [a, z] = [at(gaps, on[n]), at(gaps, to)]
+      if ((z - a) * scale < 7) return
+      if (axis) doc.text(`${num(z - a)} m`, left + 4, Y((a + z) / 2) + 3, { angle: 90 })
+      else label(`${num(z - a)} m`, X((a + z) / 2), top + 4)
+    })
+  }
   return 14 + deep * scale
 }
 

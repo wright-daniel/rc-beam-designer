@@ -193,15 +193,20 @@ def _point_load_forces(inputs, out, wd, wl, points):
                    method="Simply supported, statics")
 
 
-def support_bar_extension(inputs: dict[str, Any], forces: dict[str, Any] | None) -> float:
+def support_bar_extension(inputs: dict[str, Any], forces: dict[str, Any] | None, dia: float = 0) -> float:
     """mm that the top bars at a support run past its face: 0.3 x clear span,
-    or with point loads as far as the hogging reaches plus max(D, 300)."""
+    or with point loads as far as the hogging reaches plus max(D, 300). On a
+    beam too short for bars of this diameter to grip in that, they run right
+    through to the other support."""
+    from database import get_development_length
+
     span, ws = inputs["span"] * 1000, inputs.get("supportWidth") or 230
     ext = SUPPORT_BAR_EXTENSION * (span - ws)
     reach = (forces or {}).get("hogReach")
     if reach:
         ext = max(ext, reach * 1000 - ws / 2 + max(inputs["D"], 300))
-    return min(ext, (span - ws) / 2)
+    ext = min(ext, (span - ws) / 2)
+    return span - ws if dia and ext < get_development_length(inputs["fck"], inputs["fy"], dia) else ext
 
 
 def _area(sel: dict[str, Any] | None) -> float:
@@ -344,7 +349,7 @@ def _support_anchorage(inputs, sup, forces):
     top = sup.get("tensionBars")
     if not (top and top.get("fits")):
         return
-    ext = support_bar_extension(inputs, forces)
+    ext = support_bar_extension(inputs, forces, top["diameter"])
     ld = get_development_length(inputs["fck"], inputs["fy"], top["diameter"])
     sup["checks"]["developmentLengthTension"] = {
         "name": "Development Length - Top Bars at Support", "shortName": "Dev Length (Top)",

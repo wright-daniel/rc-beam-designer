@@ -47,7 +47,7 @@ def test_smaller_upper_floor():
     cols = {c["id"]: c for c in r["columns"]}
     assert len(cols["A1"]["storeys"]) == 1 and len(cols["B1"]["storeys"]) == 3
     slab = next(s for s in r["slabs"] if s["id"] == "A1-B2")
-    assert slab["floor"] is None and slab["storeys"] == 1
+    assert slab["floor"] is None and [a["level"] for a in slab["areas"]] == [1]
     step = next(m for m in r["beams"] if m["id"] == "B1-B2")
     low = step["levels"][0]
     assert low["wall"] == pytest.approx(5.2 * (3 - step["D"] / 1000))  # outer wall at the step, not an inner one
@@ -96,7 +96,7 @@ def test_removed_corner_room_has_no_corner_column():
     assert any("twists" in w for w in r["warnings"])
 
 
-@pytest.mark.parametrize("bad,field", [({"xs": []}, "xs"), ({"xs": [0.5]}, "gap"), ({"floors": 2.5}, "floors"), ({"floors": 11}, "floors"),
+@pytest.mark.parametrize("bad,field", [({"xs": []}, "xs"), ({"xs": [0.2]}, "gap"), ({"floors": 2.5}, "floors"), ({"floors": 11}, "floors"),
                                        ({"use": "castle"}, "use"), ({"sbc": -5}, "sbc"), ({"footDepth": 9}, "footDepth"), ({"balconies": [["x", 0, 0, 2, 4]]}, "balconies"), ({"sizes": {"A1-B1": [230, -5]}}, "sizes"), ({"sizes": {"A1": [50]}}, "sizes"), ({"off": [[i, j] for i in range(3) for j in range(2)]}, "off")])
 def test_bad_input_is_refused(bad, field):
     assert field in [e["field"] for e in B.validate({**BASE, **bad})]
@@ -224,7 +224,8 @@ def test_nothing_gets_lost_when_a_part_is_taken_out(change):
     c, plain = make(**{**grid, "zone": "III", **change, "goneColumns": [], "goneBeams": []})
     assert r["back"] == [] and r["total"]["live"] == pytest.approx(plain["total"]["live"])
     slabs = lambda q: 25 * q["slab"] / 1000 * q["total"]["area"]  # noqa: E731
-    assert r["total"]["dead"] - frame_weight(r, b) - slabs(r) == pytest.approx(plain["total"]["dead"] - frame_weight(plain, c) - slabs(plain))
+    ties = sum(B.TIE_BEAM * 3.5 for d, i, j, s in change.get("goneBeams", []) if s == 1)  # where no beam runs over it, there is no tie beam either
+    assert r["total"]["dead"] - frame_weight(r, b) - slabs(r) == pytest.approx(plain["total"]["dead"] - frame_weight(plain, c) - slabs(plain) - ties)
 
 
 def test_long_beam_by_hand():
@@ -245,9 +246,15 @@ def test_columns_that_must_stay(out, why):
     assert why in r["back"][0] and any(why in w for w in r["warnings"])
 
 
-def test_two_columns_side_by_side_cannot_both_go():
-    r = make(xs=[4, 4, 4], ys=[3, 3, 3], goneColumns=[[1, 1, 1], [2, 1, 1]])[1]
-    assert len(r["back"]) == 1 and "next to it" in r["back"][0]
+def test_two_columns_in_line_can_go_if_one_beam_can_span_it():
+    gone = [[1, 1, 1], [2, 1, 1]]
+    b, r = make(xs=[2, 2, 2], ys=[3, 3], walls="none", floors=1, zone="II", goneColumns=gone)
+    assert r["back"] == [] and beam(r, "A2-D2")["span"] == 6 and [p["at"] for p in beam(r, "A2-D2")["levels"][0]["points"]] == [2, 2, 4, 4]
+    assert sum(c["footing"]["live"] for c in r["columns"]) == pytest.approx(6 * 6 * 1.5)
+    back = make(xs=[4, 4, 4], ys=[3, 3, 3], goneColumns=gone)[1]["back"]
+    assert len(back) == 0  # each on its own 6 m beam the other way
+    back = make(xs=[4, 4, 4], ys=[3.5, 3.5, 3.5], goneColumns=[[1, 1, 1], [1, 2, 1], [2, 1, 1]])[1]["back"]
+    assert back  # somewhere a beam would rest on nothing
 
 
 @pytest.mark.parametrize("out,why", [(["x", 0, 0, 1], "edge"), (["y", 1, 0, 1], "only beam"), (["y", 1, 1, 1], "the only beam")])
@@ -257,8 +264,8 @@ def test_beams_that_must_stay(out, why):
 
 def test_one_slab_over_two_rooms():
     b, r = make(xs=[3, 2, 4], ys=[3, 4, 3], goneBeams=[["y", 1, 1, 1]], floors=1)
-    slab = next(s for s in r["slabs"] if s["id"] == "A2-B3")
-    assert (slab["lx"], slab["ly"]) == (4, 5) and slab["joined"] == [1]
+    slab = next(s for s in r["slabs"] if s["id"] == "A2-C3")
+    assert (slab["lx"], slab["ly"]) == (4, 5) and slab["areas"] == [{"level": 1, "room": ((0, 1), (1, 1))}]
     assert "B2-B3" not in {m["id"] for m in r["beams"]}
 
 
