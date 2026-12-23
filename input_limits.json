@@ -1,4 +1,7 @@
 {
+  "building": {
+    "gap": [2, 10, "m"], "floors": [1, 10, "floors"], "storeyHeight": [2.4, 6, "m"], "sbc": [50, 1000, "kN/m²"]
+  },
   "beam": {
     "b": [150, 1000, "mm"], "D": [200, 2000, "mm"], "cover": [15, 75, "mm"], "Df": [75, 500, "mm"], "bf": [200, 5000, "mm"],
     "span": [0.5, 20, "m"], "supportWidth": [100, 1500, "mm"], "dPrime": [25, 150, "mm"],

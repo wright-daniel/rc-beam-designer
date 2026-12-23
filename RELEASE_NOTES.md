@@ -2,6 +2,18 @@
 
 ---
 
+## Unreleased: Phase 1 step 14 (Building page)
+
+- New Building page: describe a building in a sentence, or drag the column lines
+  and tap rooms on the plan. The loads of every slab, beam, column and footing
+  are worked out again on every change (`building.py`), and shown in 3D (three.js).
+- Any part opens in its own design page with sizes and loads filled in.
+- The description is read by fixed rules in the engine. No AI service is called.
+- First estimates only: regular grid, same plan on every floor, each beam gives
+  half its load to each column. No frame analysis, stairs, tanks, lifts or wind.
+- Live loads from IS 875 (Part 2):1987 Table 1, city zones from IS 1893
+  (Part 1):2016 Annex E; both to be confirmed against the printed codes.
+
 ## Unreleased: Phase 1 step 13 (connected loads, saved designs, two-way earthquakes)
 
 - **Loads follow the building** (`load_path.py`): a finished slab fills in the beam

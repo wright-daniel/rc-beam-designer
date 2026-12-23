@@ -27,7 +27,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from service import beam_service, column_footing_service, slab_service
+from service import beam_service, building_service, column_footing_service, slab_service
 from service.beam_service import DESIGN_CODE, ENGINE_VERSION, InputError
 
 API_VERSION = "0.1.0"
@@ -320,6 +320,35 @@ def footing_design(payload: FootingInput) -> dict[str, Any]:
 @app.post("/api/footing/bbs.xlsx")
 def footing_bbs(req: FootingExportRequest) -> Response:
     return _schedule(column_footing_service.footing_xlsx, req.footing.model_dump(exclude_none=True), req.meta)
+
+
+class BuildingInput(BaseModel):
+    """A regular building on a column grid (building.py). Gaps in m."""
+
+    xs: list[float]
+    ys: list[float]
+    off: list[tuple[int, int]] = Field(default_factory=list, description="Bays without a slab")
+    floors: int
+    storeyHeight: float
+    use: str = "home"
+    walls: str = "brick"
+    zone: str = "III"
+    soil: str = "medium"
+    sbc: float
+
+
+class BuildingText(BaseModel):
+    text: str = Field(..., max_length=500)
+
+
+@app.post("/api/building/loads")
+def building_loads(payload: BuildingInput) -> dict[str, Any]:
+    return _call(building_service.building_response, payload.model_dump())
+
+
+@app.post("/api/building/describe")
+def building_describe(payload: BuildingText) -> dict[str, Any]:
+    return building_service.describe_response(payload.model_dump())
 
 
 # Serve the built React app (web/dist) when it exists, so one process can

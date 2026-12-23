@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import type { ReportMeta } from './api'
-import { FILE_KIND, MEMBERS, readItems, title } from './saved'
+import { FILE_KIND, PAGE_NAMES, readItems, title } from './saved'
 import type { Item } from './saved'
 
 /** The name of this design and the button that keeps it. */
@@ -64,7 +64,7 @@ export function ProjectBar({ items, message, onOpen, onRemove, onLoad, say }: {
         </div>
       </div>
       {items.length === 0 && <p className="row-note">Give a design a name and press Save. It stays in this browser, on this device.</p>}
-      {MEMBERS.filter((m) => items.some((i) => i.member === m)).map((m) => (
+      {PAGE_NAMES.filter((m) => items.some((i) => i.member === m)).map((m) => (
         <div key={m} className="saved-line">
           <span className="saved-kind">{title(m)}s</span>
           {items.filter((i) => i.member === m).map((i) => (

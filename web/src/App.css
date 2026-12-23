@@ -180,3 +180,50 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 .ways { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .pass-on .meta-grid { margin-top: 10px; }
 .pass-on .export-buttons { margin-top: 12px; }
+
+/* Building page */
+.members { max-width: 620px; }
+.describe { margin-bottom: 16px; }
+.describe label { font-weight: 600; }
+.describe-row { display: flex; gap: 10px; margin-top: 8px; }
+.describe-row input, .gaps input { min-width: 0; padding: 9px 10px; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
+.describe-row input { flex: 1; }
+.describe-row button { width: auto; padding: 9px 18px; }
+main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+@media (max-width: 860px) { main.building { grid-template-columns: minmax(0, 1fr); } .describe-row input { font-size: 16px; }
+  /* One column: the chosen part sits between the plan and the 3D view, next to where it was tapped. */
+  main.building > .output { display: contents; }
+  main.building .plan-card { order: 1; }
+  main.building .part { order: 2; }
+  main.building .view-card { order: 3; }
+  main.building .form { order: 4; }
+  main.building .whole { order: 5; }
+}
+.view-switch.small { margin: 0; }
+.view-switch.small button { padding: 6px 12px; font-size: 0.82rem; }
+.gaps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.gaps input { width: 68px; padding: 7px 8px; }
+.gaps button { width: 38px; padding: 6px 0; }
+.scene { height: 380px; border-radius: 8px; background: var(--muted-bg); overflow: hidden; }
+.scene canvas { display: block; }
+.scene.waiting { display: grid; place-items: center; color: var(--muted); }
+.plan { display: block; width: 100%; max-height: 480px; margin-top: 10px; user-select: none; -webkit-user-select: none; }
+.plan text { font-size: 12px; fill: var(--text); pointer-events: none; }
+.plan .soft-text { fill: var(--muted); }
+.plan [role] { outline: none; cursor: pointer; }
+.plan .grid-line { stroke: var(--line); stroke-dasharray: 4 4; }
+.plan .room { fill: var(--muted-bg); stroke: var(--line); }
+.plan .room.gone { fill: transparent; stroke-dasharray: 4 4; }
+.plan .room.picked { fill: color-mix(in srgb, var(--accent) 30%, transparent); }
+.plan .beam { stroke: var(--muted); stroke-width: 5; }
+.plan .beam.picked { stroke: var(--accent); stroke-width: 7; }
+.plan line.hit { stroke: transparent; stroke-width: 18; }
+.plan circle.hit { fill: transparent; stroke: none; }
+.plan .column { fill: var(--text); }
+.plan .column.picked { fill: var(--accent); }
+.plan .bubble circle:not(.hit) { fill: var(--card); stroke: var(--muted); }
+.plan .bubble.moves { cursor: grab; touch-action: none; }
+.plan .bubble.moves circle:not(.hit) { stroke: var(--accent); stroke-width: 2; }
+.plan [role]:focus-visible .room, .plan [role]:focus-visible .beam, .plan [role]:focus-visible .column, .plan [role]:focus-visible circle:not(.hit) { stroke: var(--accent); stroke-width: 3; }
+.part .export-buttons { margin-top: 12px; }
+.warn-notes { color: var(--warn); }

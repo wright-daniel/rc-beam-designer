@@ -6,7 +6,7 @@ export type Form = Record<string, string>
 
 /** [lowest, highest, unit] for each number typed in; the engine uses the same file. */
 export type Limits = Record<string, (string | number)[]>
-export const LIMITS: Record<Member, Limits> = limits
+export const LIMITS: Record<Member | 'building', Limits> = limits
 
 /** Common IS 1786 bar sizes, mm. */
 export const BARS = [8, 10, 12, 16, 20, 25, 32]
