@@ -21,7 +21,7 @@ from reports.beam_bbs import bbs_to_xlsx, build_beam_bbs
 from reports.beam_calc_steps import build_beam_calc_steps
 from ui.notes import build_beam_notes
 from load_path import from_beam
-from suggestions import suggest_beam
+from suggestions import economy_beam, suggest_beam
 from ui.recommendations import build_recommendations
 from validation import validate_beam_input
 
@@ -149,6 +149,7 @@ def design_response(beam: dict[str, Any]) -> dict[str, Any]:
         "notes": [{"category": c, "text": t} for c, t in build_beam_notes(result)],
         "recommendations": build_recommendations(result),
         "suggestions": suggest_beam(beam, inputs, result, run_design),
+        "economy": economy_beam(beam, inputs, result, run_design),
         "passOn": from_beam(inputs, result),
         "svg": svg,
     })

@@ -33,6 +33,30 @@ export function NumberField(props: {
   )
 }
 
+/** A number that takes effect as soon as it is inside its limits; until then it says what they are. */
+export function NumberBox({ label, value, low, high, unit = 'm', placeholder, onChange }: {
+  label: string; value: number | null; low: number; high: number; unit?: string; placeholder?: string; onChange: (v: number | null) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const bad = draft !== null && draft !== '' && !(Number(draft) >= low && Number(draft) <= high)
+  const blank = placeholder !== undefined
+  return (
+    <label className={`number-box ${bad ? 'has-error' : ''}`}>{label}
+      <span className="field-input">
+        <input type="number" inputMode="decimal" step="any" min={low} max={high} value={draft ?? value ?? ''} placeholder={placeholder} aria-invalid={bad}
+          onBlur={() => { if (!bad) setDraft(null) }} onKeyDown={(e) => { if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault() }}
+          onChange={(e) => {
+            const v = e.target.value.replace('-', '')
+            setDraft(v)
+            if (v === '') { if (blank) onChange(null) } else if (Number(v) >= low && Number(v) <= high) onChange(Math.round(Number(v) * 100) / 100)
+          }} />
+        <span className="unit">{unit}</span>
+      </span>
+      {bad && <span className="error-text" role="alert">{Number(draft) > high ? 'At most' : 'At least'} {Number(draft) > high ? high : low} {unit} here</span>}
+    </label>
+  )
+}
+
 export function SelectField(props: {
   name: string; label: string; options: (number | string)[]; form: Form; set: (k: string, v: string) => void
   render?: (o: number | string) => string; unit?: string; allowBlank?: string; error?: string; limits?: Limits

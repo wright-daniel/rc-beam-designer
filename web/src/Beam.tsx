@@ -6,7 +6,7 @@ import { Learn } from './Learn'
 import { LoadDiagram } from './LoadDiagram'
 import { PassOnCard } from './PassOn'
 import { SaveRow } from './Project'
-import { Suggestions } from './Suggestions'
+import { Economy, Suggestions } from './Suggestions'
 import { BARS, CONCRETE, EXPOSURE, LIMITS, STEEL, fmt, readErrors } from './shared'
 import type { Form, PageProps } from './shared'
 import { Badge, BbsTable, ChecksTable, Exports, Notes, NumberField, SelectField, Verdict, ViewSwitch } from './ui'
@@ -125,6 +125,7 @@ function Results({ data, meta, setMeta, onUse, onSend, busy }: {
     <div className="results">
       <Verdict r={r} />
       <Suggestions data={data.suggestions} onUse={onUse} busy={busy} />
+      <Economy data={data.economy} onUse={onUse} busy={busy} />
 
       <section className="card">
         <h2>Design summary</h2>
