@@ -42,6 +42,10 @@ export interface PageProps {
   saved?: { form?: Form; meta?: ReportMeta }
   onChange: (s: { form: Form; meta: ReportMeta }) => void
   loadingEngine: boolean
+  /** Where the loads in the form came from. */
+  note?: string
+  onSave: () => void
+  onSend: (to: Member, change: (form: Form) => Form, note: string, fresh: boolean) => void
 }
 
 /** Sort a failed design into messages beside fields and one general message. */

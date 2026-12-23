@@ -29,8 +29,9 @@ Method
   reduction k of Cl. 39.7.1.1.
 - Two-way bending by Cl. 39.6. A round column uses the resultant moment.
 - The larger end moment is taken over the full height (single curvature).
-- Earthquake along the two axes separately (no 30% rule), and gravity
-  combinations as in earthquake.py.
+- Earthquake combinations as in earthquake.py. Unless earthquake["both"] is
+  False, the full force along one axis comes with 30% of the other (IS 1893
+  Cl. 6.3.2.2). The push and pull then also grows by 30%, as on a corner.
 """
 
 from __future__ import annotations
@@ -102,8 +103,9 @@ def validate(i: dict[str, Any]) -> list[dict[str, str]]:
 
 def earthquake_forces(eq: dict[str, Any]) -> dict[str, Any]:
     """Unfactored axial load and end moments of a ground floor column."""
+    both = eq.get("both", True)
     if eq["mode"] == "given":
-        return {"source": "given", "axial": eq.get("axial") or 0.0, "mx": eq.get("mx") or 0.0, "my": eq.get("my") or 0.0}
+        return {"source": "given", "both": both, "axial": eq.get("axial") or 0.0, "mx": eq.get("mx") or 0.0, "my": eq.get("my") or 0.0}
     est = quake.estimate(eq, eq["beamSpan"])
     n, h, bays = est["storeys"], est["storeyHeight"], est["bays"]
     outer = eq.get("position") == "outer"
@@ -114,7 +116,7 @@ def earthquake_forces(eq: dict[str, Any]) -> dict[str, Any]:
     overturning = sum(est["vb"] * s / sum(squares) * (j - 0.5) * h for j, s in enumerate(squares, 1))
     axial = overturning / est["base"] if outer else 0.0
     m = shear * h / 2
-    return {**est, "source": "estimate", "position": "outer" if outer else "inner", "columnShear": shear, "overturning": overturning,
+    return {**est, "source": "estimate", "both": both, "position": "outer" if outer else "inner", "columnShear": shear, "overturning": overturning,
             "axial": axial, "mx": m, "my": m}
 
 
@@ -123,15 +125,17 @@ def _cases(i, own, eq) -> list[dict[str, Any]]:
     m = lambda axis, fd, fl: fd * (i.get(f"m{axis}Dead") or 0.0) + fl * (i.get(f"m{axis}Live") or 0.0)  # noqa: E731
     out = [{"name": "1.5 (DL + LL)", "pu": 1.5 * (pd + pl), "mx0": m("x", 1.5, 1.5), "my0": m("y", 1.5, 1.5), "quake": False}]
     if eq:
+        other = quake.OTHER_WAY if eq["both"] and eq["mx"] and eq["my"] else 0.0
+        push = eq["axial"] * (1 + other)
         for name, fd, fl, fe in quake.COMBINATIONS:
             for axis in ("x", "y"):
                 if not eq["m" + axis] and not eq["axial"]:
                     continue
                 for sign in ((1, -1) if eq["axial"] else (1,)):
-                    out.append({"name": f"{name.replace('±', '+' if sign > 0 else '-') if eq['axial'] else name}, {axis}",
-                                "pu": fd * pd + fl * pl + sign * fe * eq["axial"],
-                                "mx0": m("x", fd, fl) + (fe * eq["mx"] if axis == "x" else 0.0),
-                                "my0": m("y", fd, fl) + (fe * eq["my"] if axis == "y" else 0.0), "quake": True})
+                    out.append({"name": f"{name.replace('±', '+' if sign > 0 else '-') if eq['axial'] else name}, {quake.direction(axis, other)}",
+                                "pu": fd * pd + fl * pl + sign * fe * push,
+                                "mx0": m("x", fd, fl) + fe * eq["mx"] * (1 if axis == "x" else other),
+                                "my0": m("y", fd, fl) + fe * eq["my"] * (1 if axis == "y" else other), "quake": True})
     return out
 
 

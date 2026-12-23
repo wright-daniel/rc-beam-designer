@@ -4,6 +4,8 @@ import { designBeam } from './api'
 import type { BeamInput, BeamResponse, Changes, ReportMeta } from './api'
 import { Learn } from './Learn'
 import { LoadDiagram } from './LoadDiagram'
+import { PassOnCard } from './PassOn'
+import { SaveRow } from './Project'
 import { Suggestions } from './Suggestions'
 import { BARS, CONCRETE, EXPOSURE, LIMITS, STEEL, fmt, readErrors } from './shared'
 import type { Form, PageProps } from './shared'
@@ -110,8 +112,8 @@ function PointLoads({ form, set, error }: { form: Form; set: (k: string, v: stri
   )
 }
 
-function Results({ data, meta, setMeta, onUse, busy }: {
-  data: BeamResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void; onUse: (c: Changes) => void; busy: boolean
+function Results({ data, meta, setMeta, onUse, onSend, busy }: {
+  data: BeamResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void; onUse: (c: Changes) => void; busy: boolean; onSend: PageProps['onSend']
 }) {
   const r = data.result
   const ps = r.providedSection
@@ -202,6 +204,7 @@ function Results({ data, meta, setMeta, onUse, busy }: {
         </section>
       )}
 
+      <PassOnCard key={data.passOn?.ways[0].label} data={data.passOn} from={meta.member || 'the beam'} onSend={onSend} />
       <Exports member="beam" data={data} meta={meta} setMeta={setMeta} />
 
       {data.svg && (
@@ -238,7 +241,7 @@ function Results({ data, meta, setMeta, onUse, busy }: {
   )
 }
 
-export function BeamPage({ saved, onChange, loadingEngine }: PageProps) {
+export function BeamPage({ saved, onChange, loadingEngine, note, onSave, onSend }: PageProps) {
   const [form, setForm] = useState<Form>(() => ({ ...DEFAULTS, ...saved?.form }))
   const [data, setData] = useState<BeamResponse | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -289,6 +292,7 @@ export function BeamPage({ saved, onChange, loadingEngine }: PageProps) {
   return (
     <main>
         <form className="card form" onSubmit={onSubmit}>
+        <SaveRow meta={meta} setMeta={setMeta} onSave={onSave} note={note} />
           <fieldset>
             <legend>Section</legend>
             <SelectField
@@ -420,7 +424,7 @@ export function BeamPage({ saved, onChange, loadingEngine }: PageProps) {
 
         <div className="output">
           <ViewSwitch view={view} setView={setView} />
-          {data ? (view === 'learn' ? <Learn key={runs} data={data} /> : <Results data={data} meta={meta} setMeta={setMeta} onUse={useSuggestion} busy={busy} />) : view === 'learn' ? (
+          {data ? (view === 'learn' ? <Learn key={runs} data={data} /> : <Results data={data} meta={meta} setMeta={setMeta} onUse={useSuggestion} onSend={onSend} busy={busy} />) : view === 'learn' ? (
             <div className="card empty">
               <h2>Enter a beam and press Design</h2>
               <p>Learn mode then walks through the whole design of your beam: what each step is for, the formula, your numbers in it, and the code clause. You can also hide the answers and work them out yourself.</p>

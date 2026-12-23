@@ -15,6 +15,7 @@ from reports.slab_bbs import build_slab_bbs
 from reports.slab_calc_steps import build_slab_calc_steps
 from crack_width import advice
 from service.beam_service import DESIGN_CODE, ENGINE_VERSION, InputError, _first_per_field, _strip_none, clean
+from load_path import from_slab
 from limits import range_errors
 from slab_panel import design_slab_panel, validate
 from suggestions import suggest_slab
@@ -63,6 +64,7 @@ def design_response(slab: dict[str, Any]) -> dict[str, Any]:
         "notes": _notes(inputs, result),
         "recommendations": [],
         "suggestions": suggest_slab(slab, inputs, result, run_design),
+        "passOn": from_slab(inputs, result),
         "svg": render_slab_section(inputs, result),
     })
 

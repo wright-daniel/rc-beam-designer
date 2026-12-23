@@ -2,6 +2,20 @@
 
 ---
 
+## Unreleased: Phase 1 step 13 (connected loads, saved designs, two-way earthquakes)
+
+- **Loads follow the building** (`load_path.py`): a finished slab fills in the beam
+  that carries it (IS 456 Cl. 24.5), a beam its column, a column its footing. Loads
+  of a second slab or beam can be added to what is there. Column moments from beams
+  are fixed-end moments, on the safe side of a frame analysis.
+- **Saved designs**: each design is kept by name in the browser, survives a reload,
+  and all of them can be saved to a file and opened elsewhere.
+- **Earthquakes from both sides**: columns and footings take the full force one way
+  with 30% of the other (IS 1893 Cl. 6.3.2.2), or one way at a time if chosen. The
+  clause number and wording still need a check against the printed code.
+
+---
+
 ## Unreleased: Phase 1 step 12 (columns, footings, layout suggestions)
 
 - **Columns** (`column_section.py`, `column_design_rc.py`): rectangular and round,

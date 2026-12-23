@@ -13,13 +13,31 @@ interface Hot {
 }
 const hot = (window as unknown as { claude?: { hot?: Hot } }).claude?.hot
 
+// Elsewhere the forms and saved designs stay in this browser.
+const STORE = 'rc-design-suite'
+
+function stored(): Saved {
+  try {
+    return JSON.parse(localStorage.getItem(STORE) ?? '{}') ?? {}
+  } catch {
+    return {} // storage is off, or holds something unreadable
+  }
+}
+
+function store(s: Saved) {
+  if (hot) return hot.snapshot?.(() => s)
+  try {
+    localStorage.setItem(STORE, JSON.stringify(s))
+  } catch { /* storage is off or full; saving to a file still works */ }
+}
+
 function start(saved: Saved) {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <App saved={saved} onChange={(s) => hot?.snapshot?.(() => s)} />
+      <App saved={saved} onChange={store} />
     </StrictMode>,
   )
 }
 
 if (hot?.ready) hot.ready(start)
-else start(hot?.data ?? {})
+else start(hot?.data ?? stored())

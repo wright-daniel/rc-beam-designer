@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IN_BROWSER } from './api'
 import type { Member } from './api'
 import { BeamPage } from './Beam'
 import { ColumnPage } from './Column'
 import { FootingPage } from './Footing'
+import { ProjectBar } from './Project'
 import { SlabPage } from './Slab'
+import { MEMBERS, readItems, sameItem, title } from './saved'
+import type { Item } from './saved'
 import type { PageProps } from './shared'
 import './App.css'
 
@@ -36,27 +39,85 @@ function useEngineStatus(): { state: EngineState; detail?: string } | null {
 
 type PageState = NonNullable<PageProps['saved']>
 
-/** What the page keeps across a reload inside Claude: the forms and the report details. */
+/** What the page keeps across a reload: the forms, the report details and the saved designs. */
 export interface Saved extends PageState {
   slab?: PageState
   column?: PageState
   footing?: PageState
   member?: Member
+  items?: Item[]
+}
+
+const PAGES = { beam: BeamPage, slab: SlabPage, column: ColumnPage, footing: FootingPage }
+
+/** A page is started afresh (new key) when its form is filled in from outside. */
+interface Start { key: number; saved?: PageState; note?: string }
+
+/** The next free name: B1 becomes B2. */
+function freeMark(items: Item[], member: Member, mark = '') {
+  let next = mark
+  while (items.some((i) => sameItem(i, member, next))) {
+    const [, head, n] = /^(.*?)(\d*)$/.exec(next)!
+    next = `${head}${Number(n || 1) + 1}`
+  }
+  return next
 }
 
 export default function App(props: { saved?: Saved; onChange?: (s: Saved) => void } = {}) {
   const { saved, onChange } = props
   const [member, setMember] = useState<Member>(saved?.member ?? 'beam')
+  const [items, setItems] = useState<Item[]>(() => readItems(saved?.items))
+  const [message, setMessage] = useState('')
+  const [starts, setStarts] = useState<Record<Member, Start>>(() => ({
+    beam: { key: 0, saved }, slab: { key: 0, saved: saved?.slab }, column: { key: 0, saved: saved?.column }, footing: { key: 0, saved: saved?.footing },
+  }))
   const engine = useEngineStatus()
   const kept = useRef<Saved>({ ...saved })
   const keep = useCallback((part: Saved) => {
     kept.current = { ...kept.current, ...part }
     onChange?.(kept.current)
   }, [onChange])
-  const keepBeam = useCallback((s: PageState) => keep(s), [keep])
-  const keepSlab = useCallback((slab: PageState) => keep({ slab }), [keep])
-  const keepColumn = useCallback((column: PageState) => keep({ column }), [keep])
-  const keepFooting = useCallback((footing: PageState) => keep({ footing }), [keep])
+  // The beam's form sits at the top level, where it was before the other pages existed.
+  const keepers = useMemo(() => Object.fromEntries(
+    MEMBERS.map((m) => [m, (s: PageState) => keep(m === 'beam' ? s : { [m]: s })])) as Record<Member, (s: PageState) => void>, [keep])
+  const pageOf = (m: Member): PageState => (m === 'beam' ? { form: kept.current.form, meta: kept.current.meta } : kept.current[m]) ?? {}
+
+  function go(m: Member) {
+    setMember(m)
+    keep({ member: m })
+  }
+
+  function changeItems(next: Item[], text: string) {
+    setItems(next)
+    keep({ items: next })
+    setMessage(text)
+  }
+
+  function start(m: Member, page: PageState, note?: string) {
+    setStarts((s) => ({ ...s, [m]: { key: s[m].key + 1, saved: page, note } }))
+    go(m)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function save(m: Member) {
+    const { form, meta } = pageOf(m)
+    const mark = meta?.member?.trim()
+    if (!form || !mark) return
+    const item = { member: m, form, meta: { ...meta, member: mark } }
+    const at = items.findIndex((i) => sameItem(i, m, mark))
+    changeItems(at < 0 ? [...items, item] : items.map((i, k) => (k === at ? item : i)), `${mark} ${at < 0 ? 'saved' : 'updated'}. Change the name to start another one.`)
+  }
+
+  const send: PageProps['onSend'] = (to, change, note, fresh) => {
+    const { form, meta } = pageOf(to)
+    start(to, { form: change(form ?? {}), meta: { ...meta, member: fresh ? freeMark(items, to, meta?.member) : meta?.member } }, note)
+  }
+
+  function load(found: Item[]) {
+    const rest = items.filter((i) => !found.some((f) => sameItem(i, f.member, f.meta.member)))
+    changeItems([...rest, ...found], `Opened ${found.length} ${found.length === 1 ? 'design' : 'designs'}. Press a name to see it.`)
+  }
+
   const loadingEngine = engine?.state === 'loading'
 
   return (
@@ -74,19 +135,26 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
         )}
       </header>
 
+      <ProjectBar items={items} message={message} say={setMessage} onLoad={load}
+        onOpen={(i) => start(i.member, { form: i.form, meta: i.meta }, `${i.meta.member} opened. Press Design to see its results.`)}
+        onRemove={(gone) => changeItems(items.filter((i) => i !== gone), `${gone.meta.member} removed.`)} />
+
       <nav className="view-switch members" aria-label="What to design">
-        {(['beam', 'slab', 'column', 'footing'] as const).map((m) => (
-          <button key={m} type="button" aria-pressed={member === m} onClick={() => { setMember(m); keep({ member: m }) }}>
-            {m[0].toUpperCase() + m.slice(1)}
-          </button>
+        {MEMBERS.map((m) => (
+          <button key={m} type="button" aria-pressed={member === m} onClick={() => go(m)}>{title(m)}</button>
         ))}
       </nav>
 
       {/* All stay mounted, so switching does not lose a design. */}
-      <div hidden={member !== 'beam'}><BeamPage saved={saved} onChange={keepBeam} loadingEngine={loadingEngine} /></div>
-      <div hidden={member !== 'slab'}><SlabPage saved={saved?.slab} onChange={keepSlab} loadingEngine={loadingEngine} /></div>
-      <div hidden={member !== 'column'}><ColumnPage saved={saved?.column} onChange={keepColumn} loadingEngine={loadingEngine} /></div>
-      <div hidden={member !== 'footing'}><FootingPage saved={saved?.footing} onChange={keepFooting} loadingEngine={loadingEngine} /></div>
+      {MEMBERS.map((m) => {
+        const Page = PAGES[m]
+        return (
+          <div key={m} hidden={member !== m}>
+            <Page key={starts[m].key} saved={starts[m].saved} note={starts[m].note} onChange={keepers[m]} loadingEngine={loadingEngine}
+              onSave={() => save(m)} onSend={send} />
+          </div>
+        )
+      })}
 
       <footer>
         Preliminary design aid. Results must be checked and signed by a qualified structural engineer.

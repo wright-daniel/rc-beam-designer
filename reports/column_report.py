@@ -49,6 +49,11 @@ def build_column_calc_steps(i: dict[str, Any], r: dict[str, Any]) -> list[dict[s
         ] + ([_why(_step("Push and pull on an outer column", "overturning moment / frame length", f"{_n(eq['overturning'], 0)} / {_n(eq['base'], 1)}",
                          eq["axial"], "kN", "Portal method"), "The building tries to tip, so one side is pressed down and the other is lifted.")]
              if eq["axial"] else [])))
+    if eq and eq["both"] and eq["mx"] and eq["my"]:
+        out.append(_section("Earthquake from both sides", "The ground does not shake neatly along one wall, so both sides bend at once.", [
+            _why(_step("Moment along the width with the full moment along the depth", "0.3 x earthquake moment", f"0.3 x {_n(eq['my'], 1)}", 0.3 * eq["my"],
+                       "kN.m", "IS 1893 Cl. 6.3.2.2", "Then the other way round, and the worse one decides."),
+                 "Full force one way with 30% the other way covers shaking from any angle.")]))
     if not g or "mux1" not in g:
         return out
 

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import type { Changes, DesignResponse, Member, ReportMeta, Status } from './api'
 import { Learn } from './Learn'
+import { PassOnCard } from './PassOn'
+import { SaveRow } from './Project'
 import { Suggestions } from './Suggestions'
 import { readErrors } from './shared'
 import type { Form, PageProps } from './shared'
@@ -64,6 +66,7 @@ export function MemberPage<T extends Response>(props: PageProps & {
   return (
     <main>
       <form className="card form" onSubmit={onSubmit}>
+        <SaveRow meta={meta} setMeta={setMeta} onSave={props.onSave} note={props.note} />
         {props.fields({ form, set, errors })}
         {general && <div className="form-error">{general}</div>}
         <button type="submit" disabled={busy}>{busy ? (loadingEngine ? 'Loading engine…' : 'Designing…') : `Design ${name}`}</button>
@@ -85,6 +88,7 @@ export function MemberPage<T extends Response>(props: PageProps & {
             <Verdict r={data.result} />
             <Suggestions data={data.suggestions} onUse={onUse} busy={busy} />
             {props.summary(data)}
+            <PassOnCard data={data.passOn} from={meta.member || name} onSend={props.onSend} />
             <Exports member={member} data={data} meta={meta} setMeta={setMeta} />
             {data.svg && (
               <section className="card">
