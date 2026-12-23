@@ -349,17 +349,21 @@ const ENGINE_LABEL: Record<EngineState, string> = {
 }
 
 /** In the in-browser build, start loading the engine at once and report its state. */
-function useEngineStatus(): EngineState | null {
-  const [state, setState] = useState<EngineState | null>(IN_BROWSER ? 'loading' : null)
+function useEngineStatus(): { state: EngineState; detail?: string } | null {
+  const [status, setStatus] = useState<{ state: EngineState; detail?: string } | null>(
+    IN_BROWSER ? { state: 'loading' } : null)
   useEffect(() => {
     if (!IN_BROWSER) return
     let live = true
     import('./engine')
       .then((m) => m.loadEngine())
-      .then(() => live && setState('ready'), () => live && setState('failed'))
+      .then(
+        () => live && setStatus({ state: 'ready' }),
+        (err) => live && setStatus({ state: 'failed', detail: err instanceof Error ? err.message : String(err) }),
+      )
     return () => { live = false }
   }, [])
-  return state
+  return status
 }
 
 /** What the page keeps across a reload inside Claude: the form and the report details. */
@@ -418,7 +422,12 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
           <h1>RC Design Suite</h1>
           <p className="subtitle">Beam design (rectangular, T and L) · IS 456:2000 · IS 13920:2016</p>
         </div>
-        {engine && <p className={`engine-status ${engine}`} role="status">{ENGINE_LABEL[engine]}</p>}
+        {engine && (
+          <div className={`engine-status ${engine.state}`} role="status">
+            <p>{ENGINE_LABEL[engine.state]}</p>
+            {engine.detail && <p className="engine-detail">Details: {engine.detail}</p>}
+          </div>
+        )}
       </header>
 
       <main>
@@ -511,7 +520,7 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
           </fieldset>
 
           {general && <div className="form-error">{general}</div>}
-          <button type="submit" disabled={busy}>{busy ? (engine === 'loading' ? 'Loading engine…' : 'Designing…') : 'Design beam'}</button>
+          <button type="submit" disabled={busy}>{busy ? (engine?.state === 'loading' ? 'Loading engine…' : 'Designing…') : 'Design beam'}</button>
         </form>
 
         <div className="output">

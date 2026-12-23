@@ -24,19 +24,58 @@ function asset(path: string): string {
   return new URL(path, document.baseURI).href
 }
 
+function describe(err: unknown): string {
+  if (err instanceof Error) return `${err.name}: ${err.message}`
+  if (err && typeof err === 'object' && 'type' in err) return `${String((err as Event).type)} event`
+  return String(err)
+}
+
+/** Fails a step that hangs, so the page can say which step stopped. */
+function withTimeout<T>(p: Promise<T>, ms: number, step: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${step} took longer than ${ms / 1000} s`)), ms)
+    p.then((v) => { clearTimeout(t); resolve(v) }, (e) => { clearTimeout(t); reject(e) })
+  })
+}
+
+type LoadPyodide = (options: { indexURL: string }) => Promise<Pyodide>
+
+/** The classic script build, for pages where a module import is refused. */
+function classicScript(src: string): Promise<LoadPyodide> {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script')
+    s.src = src
+    s.onload = () => {
+      const fn = (globalThis as { loadPyodide?: LoadPyodide }).loadPyodide
+      if (fn) resolve(fn)
+      else reject(new Error('loadPyodide missing after script load'))
+    }
+    s.onerror = () => reject(new Error(`script ${src} failed to load`))
+    document.head.appendChild(s)
+  })
+}
+
 async function loadRuntime(): Promise<Pyodide> {
-  let last: unknown
+  const failures: string[] = []
+  const attempts: { label: string; indexURL: string; get: () => Promise<LoadPyodide> }[] = []
   for (const indexURL of RUNTIMES) {
+    const host = new URL(indexURL).pathname.split('/')[1]
+    attempts.push({
+      label: `${host} module`, indexURL,
+      get: async () => ((await import(/* @vite-ignore */ `${indexURL}pyodide.mjs`)) as { loadPyodide: LoadPyodide }).loadPyodide,
+    })
+  }
+  attempts.push({ label: 'pyodide script', indexURL: RUNTIMES[0], get: () => classicScript(`${RUNTIMES[0]}pyodide.js`) })
+  for (const a of attempts) {
     try {
-      const mod = (await import(/* @vite-ignore */ `${indexURL}pyodide.mjs`)) as {
-        loadPyodide(options: { indexURL: string }): Promise<Pyodide>
-      }
-      return await mod.loadPyodide({ indexURL })
+      const load = await withTimeout(a.get(), 20000, 'Loading the runtime script')
+      return await withTimeout(load({ indexURL: a.indexURL }), 45000, 'Starting the runtime')
     } catch (err) {
-      last = err
+      failures.push(`${a.label}: ${describe(err)}`)
+      console.error('Python runtime failed:', a.label, err)
     }
   }
-  throw last
+  throw new Error(`Python runtime: ${failures.join(' | ')}`)
 }
 
 async function fetchText(path: string): Promise<string> {
@@ -49,19 +88,23 @@ async function boot(): Promise<Pyodide> {
   const files = fetchText('engine/files.json').then(async (list) => {
     const names = JSON.parse(list) as string[]
     return Promise.all(names.map(async (name) => [name, await fetchText(`engine/${name}`)] as const))
-  })
-  const [py, sources] = await Promise.all([loadRuntime(), files])
+  }).catch((err) => { throw new Error(`Engine files: ${describe(err)}`) })
+  const [py, sources] = await Promise.all([loadRuntime(), withTimeout(files, 30000, 'Engine files')])
   for (const [name, text] of sources) {
     const dir = name.split('/').slice(0, -1).join('/')
     py.FS.mkdirTree(`/engine/${dir}`)
     py.FS.writeFile(`/engine/${name}`, text)
   }
-  py.runPython(`
+  try {
+    py.runPython(`
 import sys
 sys.path.insert(0, '/engine')
 from service import browser as _rc_browser
 def rc_design(beam): return _rc_browser.design(beam)
 `)
+  } catch (err) {
+    throw new Error(`Starting the engine: ${describe(err).slice(0, 400)}`)
+  }
   return py
 }
 

@@ -74,6 +74,8 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: 0.85rem; cursor: pointer; }
 .check input { margin-top: 3px; }
 .check .hint { display: block; }
-.engine-status { margin: 0; font-size: 0.8rem; color: var(--muted); }
+.engine-status { font-size: 0.8rem; color: var(--muted); max-width: 520px; text-align: right; }
+.engine-status p { margin: 0; }
+.engine-detail { margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; user-select: all; }
 .engine-status.ready { color: var(--ok); }
 .engine-status.failed { color: var(--bad); }
