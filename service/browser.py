@@ -13,12 +13,20 @@ from __future__ import annotations
 import json
 import traceback
 
-from service import beam_service
+from service import beam_service, slab_service
 
 
 def design(beam_json: str) -> str:
+    return _reply(beam_service.design_response, beam_json)
+
+
+def design_slab(slab_json: str) -> str:
+    return _reply(slab_service.design_response, slab_json)
+
+
+def _reply(run, request: str) -> str:
     try:
-        data = beam_service.design_response(json.loads(beam_json))
+        data = run(json.loads(request))
         return json.dumps({"ok": True, "data": data})
     except beam_service.InputError as exc:
         return json.dumps({"ok": False, "errors": exc.errors})

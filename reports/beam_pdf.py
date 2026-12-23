@@ -210,6 +210,9 @@ def generate_beam_calc_pdf(inputs: dict[str, Any], result: dict[str, Any],
             f"DL {result['loads']['deadLoad']:g} + self-weight {result['loads']['selfWeight']:.2f}, "
             f"LL {result['loads']['liveLoad']:g} kN/m"],
            ["Factored load wu", f"{result['loads']['wu']:.2f} kN/m"]] if result.get("loads") else []),
+        *([["Point loads", "; ".join(f"DL {p['dead']:g} + LL {p['live']:g} kN at {p['at']:g} m"
+                                     for p in result["loads"]["points"])]]
+          if (result.get("loads") or {}).get("points") else []),
         ["Factored moment Mu" + (f" ({result['designSection']})" if result.get("designSection") else ""),
          f"{inputs['mu']:.2f} kN.m"],
         *([["Factored twisting moment Tu", f"{result['torsion']['tu']:.2f} kN.m"]] if result.get("torsion") else []),
@@ -299,9 +302,7 @@ def generate_beam_calc_pdf(inputs: dict[str, Any], result: dict[str, Any],
     story.append(Spacer(1, 6))
     story.append(Paragraph(
         "Preliminary design aid. Simplified IS 456:2000 procedures; results must be checked and signed by a "
-        "qualified structural engineer before construction. Not checked here: torsion, flanged action, "
-        + ("IS 13920 joint-face steel and capacity-design shear, " if result.get("ductile") else "IS 13920 ductile detailing, ")
-        + "crack width, side-face reinforcement.", sSmall))
+        "qualified structural engineer before construction. The notes above list what is not checked here.", sSmall))
 
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=M, rightMargin=M, topMargin=M, bottomMargin=16 * mm,

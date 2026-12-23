@@ -133,3 +133,13 @@ def test_loads_need_span_and_forces_need_mu():
     assert r.status_code == 422 and any(e["field"] == "span" for e in r.json()["detail"])
     r = client.post("/api/beam/design", json={k: v for k, v in BEAM.items() if k != "mu"})
     assert r.status_code == 422 and any(e["field"] == "mu" for e in r.json()["detail"])
+
+
+def test_slab_design_and_schedule():
+    slab = {"lx": 4, "ly": 5, "D": 150, "cover": 20, "barDia": 10, "distBarDia": 8, "fck": 25, "fy": 500, "floorFinish": 1.5,
+            "liveLoad": 3, "longEdges": 1}
+    r = client.post("/api/slab/design", json=slab)
+    assert r.status_code == 200 and r.json()["result"]["kind"] == "two-way"
+    x = client.post("/api/slab/bbs.xlsx", json={"slab": slab})
+    assert x.status_code == 200 and x.content[:2] == b"PK"
+    assert client.post("/api/slab/design", json={**slab, "ly": 2}).status_code == 422

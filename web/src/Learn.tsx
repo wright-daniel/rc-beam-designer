@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { BeamResponse, CalcStep } from './api'
+import type { DesignResponse, CalcStep } from './api'
 
 /** Engine text is plain ASCII; show it with the symbols used on paper. */
 function pretty(text: string) {
@@ -67,7 +67,7 @@ function Step({ step, n, tryIt }: { step: CalcStep; n: number; tryIt: boolean })
   )
 }
 
-export function Learn({ data }: { data: BeamResponse }) {
+export function Learn({ data }: { data: DesignResponse }) {
   const [at, setAt] = useState(0)
   const [tryIt, setTryIt] = useState(false)
   const top = useRef<HTMLElement>(null)

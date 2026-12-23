@@ -1,0 +1,199 @@
+import { useState } from 'react'
+import { ApiError, IN_BROWSER, downloadExport } from './api'
+import type { Bbs, Check, DesignResponse, Member, ReportMeta, Status } from './api'
+import { STATUS_LABEL, fmt, statusClass } from './shared'
+import type { Form } from './shared'
+
+export function NumberField(props: {
+  name: string; label: string; unit: string; form: Form; set: (k: string, v: string) => void
+  error?: string; optional?: boolean; hint?: string
+}) {
+  const { name, label, unit, form, set, error, optional, hint } = props
+  return (
+    <label className={`field ${error ? 'has-error' : ''}`}>
+      <span className="field-label">
+        {label} {optional && <em>optional</em>}
+      </span>
+      <span className="field-input">
+        <input
+          type="number" inputMode="decimal" step="any" name={name} value={form[name]}
+          onChange={(e) => set(name, e.target.value)} required={!optional}
+        />
+        <span className="unit">{unit}</span>
+      </span>
+      {hint && !error && <span className="hint">{hint}</span>}
+      {error && <span className="error-text">{error}</span>}
+    </label>
+  )
+}
+
+export function SelectField(props: {
+  name: string; label: string; options: (number | string)[]; form: Form; set: (k: string, v: string) => void
+  render?: (o: number | string) => string; unit?: string; allowBlank?: string; error?: string
+}) {
+  const { name, label, options, form, set, render, unit, allowBlank, error } = props
+  return (
+    <label className={`field ${error ? 'has-error' : ''}`}>
+      <span className="field-label">{label}</span>
+      <span className="field-input">
+        <select name={name} value={form[name]} onChange={(e) => set(name, e.target.value)}>
+          {allowBlank !== undefined && <option value="">{allowBlank}</option>}
+          {options.map((o) => (
+            <option key={o} value={String(o)}>{render ? render(o) : String(o)}</option>
+          ))}
+        </select>
+        {unit && <span className="unit">{unit}</span>}
+      </span>
+      {error && <span className="error-text">{error}</span>}
+    </label>
+  )
+}
+
+export function Badge({ status }: { status: Status }) {
+  return <span className={`badge ${statusClass(status)}`}>{STATUS_LABEL[status] ?? status}</span>
+}
+
+export function ChecksTable({ checks }: { checks: Record<string, Check> }) {
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Check</th><th className="num">Required</th><th className="num">Provided</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          {Object.entries(checks).map(([key, c]) => (
+            <tr key={key}>
+              <td>
+                <div>{c.name}</div>
+                {(c.note || c.message || c.recommendation) && (
+                  <div className="row-note">{c.recommendation ?? c.message ?? c.note}</div>
+                )}
+              </td>
+              <td className="num">{fmt(c.required, 2)} <span className="unit">{c.unit}</span></td>
+              <td className="num">{fmt(c.provided, 2)} <span className="unit">{c.unit}</span></td>
+              <td><Badge status={c.status} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+export function BbsTable({ bbs }: { bbs: Bbs }) {
+  return (
+    <>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Mark</th><th>Description</th><th className="num">Dia</th><th className="num">No.</th>
+              <th className="num">Cut length</th><th className="num">Weight</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bbs.rows.map((r) => (
+              <tr key={r.mark}>
+                <td>{r.mark}</td>
+                <td><div>{r.description}</div><div className="row-note">{r.shapeDims}</div></td>
+                <td className="num">{r.dia} <span className="unit">mm</span></td>
+                <td className="num">{r.count}</td>
+                <td className="num">{fmt(r.cuttingLength, 0)} <span className="unit">mm</span></td>
+                <td className="num">{fmt(r.weight, 2)} <span className="unit">kg</span></td>
+              </tr>
+            ))}
+            <tr className="total-row">
+              <td></td><td>Total steel</td><td></td><td></td><td></td>
+              <td className="num">{fmt(bbs.totalWeight, 2)} <span className="unit">kg</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="row-note">{bbs.assumptions.join(' ')}</p>
+    </>
+  )
+}
+
+export function Exports(props: { member: Member; data: DesignResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void }) {
+  const { member, data, meta, setMeta } = props
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  async function go(kind: 'report.pdf' | 'bbs.xlsx') {
+    setBusy(kind)
+    setError(null)
+    try {
+      await downloadExport(member, kind, meta, data)
+    } catch (err) {
+      if (err instanceof ApiError || IN_BROWSER) setError(err instanceof Error ? err.message : 'Download failed.')
+      else setError('Download failed. Is the API running?')
+    } finally {
+      setBusy(null)
+    }
+  }
+  const field = (k: keyof ReportMeta, label: string, placeholder: string) => (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      <span className="field-input">
+        <input value={meta[k] ?? ''} placeholder={placeholder} maxLength={k === 'member' ? 40 : 120}
+          onChange={(e) => setMeta({ ...meta, [k]: e.target.value })} />
+      </span>
+    </label>
+  )
+  return (
+    <section className="card">
+      <h2>Download</h2>
+      <div className="meta-grid">
+        {field('project', 'Project', 'e.g. G+2 Residence, Pune')}
+        {field('member', member === 'slab' ? 'Slab mark' : 'Beam mark', member === 'slab' ? 'e.g. S3' : 'e.g. B12')}
+        {field('preparedBy', 'Prepared by', 'Your name')}
+      </div>
+      <div className="export-buttons">
+        <button type="button" onClick={() => go('report.pdf')} disabled={busy !== null}>
+          {busy === 'report.pdf' ? 'Preparing…' : 'Calculation report (PDF)'}
+        </button>
+        <button type="button" className="secondary" onClick={() => go('bbs.xlsx')} disabled={busy !== null || !data.bbs}
+          title={data.bbs ? '' : 'Enter the span to get a bar bending schedule'}>
+          {busy === 'bbs.xlsx' ? 'Preparing…' : 'Bar bending schedule (Excel)'}
+        </button>
+      </div>
+      {!data.bbs && <p className="row-note">Enter the effective span to get a bar bending schedule.</p>}
+      {error && <div className="form-error">{error}</div>}
+    </section>
+  )
+}
+
+export function Verdict({ r }: { r: { verdict: Status; verdictReason: string; verdictBreakdown: { label: string; status: Status }[] } }) {
+  return (
+    <section className={`verdict ${statusClass(r.verdict)}`}>
+      <div className="verdict-title">{STATUS_LABEL[r.verdict]}</div>
+      <div>{r.verdictReason}</div>
+      <div className="chips">
+        {r.verdictBreakdown.map((v) => (
+          <span key={v.label} className={`chip ${statusClass(v.status)}`}>{v.label}</span>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/** The engineering notes, shown the same way for every member. */
+export function Notes({ data }: { data: DesignResponse }) {
+  if (data.notes.length === 0) return null
+  return (
+    <section className="card">
+      <h2>Engineering notes</h2>
+      <ul className="notes">
+        {data.notes.map((n, i) => <li key={i}><strong>{n.category}:</strong> {n.text}</li>)}
+      </ul>
+    </section>
+  )
+}
+
+export function ViewSwitch({ view, setView }: { view: 'design' | 'learn'; setView: (v: 'design' | 'learn') => void }) {
+  return (
+    <div className="view-switch" role="group" aria-label="View">
+      <button type="button" aria-pressed={view === 'design'} onClick={() => setView('design')}>Design results</button>
+      <button type="button" aria-pressed={view === 'learn'} onClick={() => setView('learn')}>Learn step by step</button>
+    </div>
+  )
+}

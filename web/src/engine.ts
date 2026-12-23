@@ -4,6 +4,8 @@
 // one version; the engine's own .py files are served next to the page under
 // engine/, listed in engine/files.json.
 
+import type { EngineCall } from './api'
+
 const PYODIDE_VERSION = '314.0.8'
 const RUNTIMES = [
   `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`,
@@ -101,6 +103,7 @@ import sys
 sys.path.insert(0, '/engine')
 from service import browser as _rc_browser
 def rc_design(beam): return _rc_browser.design(beam)
+def rc_design_slab(slab): return _rc_browser.design_slab(slab)
 `)
   } catch (err) {
     throw new Error(`Starting the engine: ${describe(err).slice(0, 400)}`)
@@ -117,7 +120,7 @@ export function loadEngine(): Promise<Pyodide> {
   return ready
 }
 
-export async function callEngine<T>(fn: 'rc_design', ...args: string[]): Promise<Reply<T>> {
+export async function callEngine<T>(fn: EngineCall, ...args: string[]): Promise<Reply<T>> {
   const py = await loadEngine()
   return JSON.parse(py.globals.get(fn)(...args)) as Reply<T>
 }

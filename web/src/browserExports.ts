@@ -5,7 +5,7 @@
 //
 // The libraries load on first use from jsDelivr, pinned to exact versions.
 
-import type { BeamResponse, ReportMeta, Status } from './api'
+import type { BeamResponse, DesignResponse, Member, ReportMeta, SlabResponse, Status } from './api'
 
 const LIBS = {
   jspdf: 'https://cdn.jsdelivr.net/npm/jspdf@3.0.4/dist/jspdf.umd.min.js',
@@ -46,7 +46,7 @@ function today(): string {
 }
 
 function memberName(meta: ReportMeta): string {
-  return (meta.member || 'beam').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40) || 'beam'
+  return (meta.member || 'design').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40) || 'design'
 }
 
 const STATUS_TEXT: Record<Status, string> = {
@@ -110,7 +110,45 @@ function pdfText(s: string | null | undefined): string {
     .replace(/[^\x20-\xff\n]/g, '')
 }
 
-export async function buildReportPdf(data: BeamResponse, meta: ReportMeta): Promise<{ filename: string; bytes: Uint8Array<ArrayBuffer> }> {
+type Row = [string, string]
+
+const bars = (sel?: { notation: string | null }) => pdfText(sel?.notation) || '-'
+
+function beamSummary(data: BeamResponse): Row[] {
+  const r = data.result
+  const inp = data.input
+  const summary: Row[] = [
+    ['Section', `${pdfText(r.flange ? `${r.flange.type}-beam, bw ${num(r.flange.bw, 0)}, bf ${num(r.flange.bf, 0)}, Df ${num(r.flange.Df, 0)}` : `${num(inp.b, 0)} x ${num(inp.D, 0)}`)} mm`],
+    ['Materials', `M${inp.fck}, Fe${inp.fy}`],
+    ['Design moment Mu', `${num(inp.mu, 1)} kN.m`],
+    ['Design shear Vu', `${num(inp.vu, 1)} kN`],
+    ...(r.torsion ? [['Twisting moment Tu', `${num(r.torsion.tu, 1)} kN.m`] as Row] : []),
+    ['Effective depth d', `${num(r.d, 0)} mm`],
+    ['Mu,lim', `${num(r.muLim, 1)} kN.m`],
+    ['Tension steel', `${bars(r.tensionBars)} (${num(r.tensionBars?.totalArea, 0)} mm2)`],
+  ]
+  if (r.isDoubly) summary.push(['Compression steel', `${bars(r.compressionBars)} (${num(r.compressionBars?.totalArea, 0)} mm2)`])
+  if (r.shear?.notation) summary.push(['Stirrups', pdfText(r.shear.notation)])
+  if (r.ductile) summary.push(['Ductile stirrups', pdfText(r.ductile.notation)])
+  if (r.supportSection) summary.push(['Top steel at support', `${bars(r.supportSection.topBars)} for ${num(r.supportSection.mu, 1)} kN.m`])
+  return summary
+}
+
+function slabSummary(data: SlabResponse): Row[] {
+  const { input: i, result: r } = data
+  return [
+    ['Slab', `${num(i.D, 0)} mm thick, ${r.kind}`],
+    ['Spans', r.kind === 'cantilever' ? `projects ${num(i.lx)} m` : `${num(i.lx)} x ${num(i.ly)} m`],
+    ['Materials', `M${i.fck}, Fe${i.fy}, cover ${num(i.cover, 0)} mm`],
+    ['Loads', `dead ${num(r.loads.dead)} (with self-weight), live ${num(r.loads.live)} kN/m2`],
+    ['Factored load', `${num(r.loads.wu)} kN/m2`],
+    ...r.strips.map((s): Row => [pdfText(s.label), pdfText(s.notation)]),
+    ...(r.cornerSteel?.both ? [['Corner mesh, both edges end', pdfText(r.cornerSteel.both.notation)] as Row] : []),
+    ...(r.cornerSteel?.one ? [['Corner mesh, one edge ends', pdfText(r.cornerSteel.one.notation)] as Row] : []),
+  ]
+}
+
+export async function buildReportPdf(member: Member, data: DesignResponse, meta: ReportMeta): Promise<{ filename: string; bytes: Uint8Array<ArrayBuffer> }> {
   await loadScript(LIBS.jspdf)
   await loadScript(LIBS.autotable)
   const { jsPDF } = g.jspdf
@@ -123,9 +161,9 @@ export async function buildReportPdf(data: BeamResponse, meta: ReportMeta): Prom
   let y = M
 
   doc.setFont('helvetica', 'bold').setFontSize(16).setTextColor(...navy)
-  doc.text('Beam design calculation', M, y + 4)
+  doc.text(member === 'slab' ? 'Slab design calculation' : 'Beam design calculation', M, y + 4)
   doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90)
-  doc.text(pdfText(`${data.meta.code} · IS 13920:2016 where ductile detailing applies · RC Design Suite ${data.meta.engine}`), M, y + 10)
+  doc.text(pdfText(`${data.meta.code}${member === 'beam' ? ' · IS 13920:2016 where ductile detailing applies' : ''} · RC Design Suite ${data.meta.engine}`), M, y + 10)
   y += 15
 
   autoTable(doc, {
@@ -150,24 +188,9 @@ export async function buildReportPdf(data: BeamResponse, meta: ReportMeta): Prom
   doc.text(doc.splitTextToSize(pdfText(r.verdictReason), W - 2 * M - 6)[0] ?? '', M + 3, y + 9.5)
   y += 16
 
-  // Key results beside the section drawing
-  const inp = data.input
-  const bars = (sel?: { notation: string | null }) => pdfText(sel?.notation) || '-'
-  const summary: [string, string][] = [
-    ['Section', `${pdfText(r.flange ? `${r.flange.type}-beam, bw ${num(r.flange.bw, 0)}, bf ${num(r.flange.bf, 0)}, Df ${num(r.flange.Df, 0)}` : `${num(inp.b, 0)} x ${num(inp.D, 0)}`)} mm`],
-    ['Materials', `M${inp.fck}, Fe${inp.fy}`],
-    ['Design moment Mu', `${num(inp.mu, 1)} kN.m`],
-    ['Design shear Vu', `${num(inp.vu, 1)} kN`],
-    ...(r.torsion ? [['Twisting moment Tu', `${num(r.torsion.tu, 1)} kN.m`] as [string, string]] : []),
-    ['Effective depth d', `${num(r.d, 0)} mm`],
-    ['Mu,lim', `${num(r.muLim, 1)} kN.m`],
-    ['Tension steel', `${bars(r.tensionBars)} (${num(r.tensionBars?.totalArea, 0)} mm2)`],
-  ]
-  if (r.isDoubly) summary.push(['Compression steel', `${bars(r.compressionBars)} (${num(r.compressionBars?.totalArea, 0)} mm2)`])
-  if (r.shear?.notation) summary.push(['Stirrups', pdfText(r.shear.notation)])
-  if (r.ductile) summary.push(['Ductile stirrups', pdfText(r.ductile.notation)])
-  if (r.supportSection) summary.push(['Top steel at support', `${bars(r.supportSection.topBars)} for ${num(r.supportSection.mu, 1)} kN.m`])
+  const summary = member === 'slab' ? slabSummary(data as SlabResponse) : beamSummary(data as BeamResponse)
 
+  // Key results beside the section drawing
   const drawing = data.svg ? await svgToPng(data.svg) : null
   const imgW = 62
   const imgH = drawing ? Math.min(85, (drawing.h / drawing.w) * imgW) : 0
@@ -255,7 +278,7 @@ export async function buildReportPdf(data: BeamResponse, meta: ReportMeta): Prom
   return { filename: `${memberName(meta)}-calculation.pdf`, bytes: new Uint8Array(doc.output('arraybuffer')) }
 }
 
-export async function buildBbsXlsx(data: BeamResponse, meta: ReportMeta): Promise<{ filename: string; bytes: Uint8Array<ArrayBuffer> }> {
+export async function buildBbsXlsx(data: DesignResponse, meta: ReportMeta): Promise<{ filename: string; bytes: Uint8Array<ArrayBuffer> }> {
   const bbs = data.bbs
   if (!bbs) throw new Error('Enter the span to generate a bar bending schedule.')
   await loadScript(LIBS.xlsx)

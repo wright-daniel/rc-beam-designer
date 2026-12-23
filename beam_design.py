@@ -25,6 +25,7 @@ from code_limits import (
     CODE_LIMIT_DETAILING_KEYS, DURABILITY_CHECK_KEYS, add_code_limit_checks, compression_link_limit,
     long_span_factor, max_clear_gap,
 )
+from crack_width import add_beam_crack_check
 from torsion import TORSION_FLEXURE_KEYS, add_opposite_steel, equivalent_forces, stirrup_requirements
 from flanged_beam import (
     flange_geometry, flanged_note, limiting, solve_for_moment, solve_for_force, deflection_factor,
@@ -199,6 +200,10 @@ def _design_beam_once(input_dict):
             input_dict = {**input_dict, "minTopSteel": max(input_dict.get("minTopSteel") or 0, opposite["totalArea"])}
         result = apply_is13920_beam(input_dict, result)
         result["verdict"], result["verdictReason"] = _compute_verdict(result["checks"])
+
+    # Step 5e: crack width under service loads (Cl. 35.3.2, Annex F)
+    add_beam_crack_check(input_dict, result, input_dict["mu"])
+    result["verdict"], result["verdictReason"] = _compute_verdict(result["checks"])
 
     # Step 6: Consolidated Detailing Summary -- pulls bar notations, shear
     # notation (if computed), and section geometry into a single block, the
@@ -882,7 +887,7 @@ def _tension_anchorage(input_dict, result, tension_bars):
         breakdown.update(method="continuous", embedment=embed)
         if not pi_ok:
             return {**base, "required": ld, "provided": pi_limit, "status": "DETAILING REQUIRED",
-                    "breakdown": breakdown, "message": pi_message}
+                    "breakdown": breakdown, "message": pi_message, "deficit": None}
         return {**base, "required": ld / 3, "provided": embed, "status": "SAFE" if embed >= ld / 3 else
                 "DETAILING REQUIRED", "breakdown": breakdown,
                 "note": "Interior span: the bottom bars run through the supports into the adjoining spans "
@@ -900,11 +905,15 @@ def _tension_anchorage(input_dict, result, tension_bars):
                           f"(Cl. 26.2.3.3(c)), and bars must enter the support at least Ld/3 = {ld / 3:.0f} mm "
                           f"(available {embed:.0f} mm with the 90\u00b0 bend).")}
         if not ok_c:
+            check["deficit"] = None  # a wider support is not the cure
             check["message"] = ("Use smaller bars (Ld falls with bar size), or add more bottom steel at "
                                 "the support so that M1 rises.")
         elif not ok_b:
-            check["message"] = "Widen the support or add a bend so the bars enter it by Ld/3."
+            check["message"] = (f"The bars must enter the support by Ld/3 = {ld / 3:.0f} mm; there is room for {embed:.0f} mm "
+                                "with a bend. Widen the support or use smaller bars.")
+            check["deficit"] = ld / 3 - embed
         elif not pi_ok:
+            check["deficit"] = None
             check["message"] = pi_message
         return check
 

@@ -7,6 +7,9 @@ No tkinter dependency.
 """
 
 
+from crack_width import advice
+
+
 def build_beam_notes(result):
     """Sprint 2A item 4 / Sprint 2B item 4: plain observations, distinct
     from Recommendations. Recommendations only ever appear for UNSAFE/
@@ -63,6 +66,10 @@ def build_beam_notes(result):
                 f"minimum requirement ({excess_pct:.0f}% above minimum).",
             ))
 
+    crack = result.get("crack")
+    if crack and crack["advised"] < crack["width"] <= crack["limit"]:
+        notes.append(("Cracks", advice(crack)))
+
     if result.get("torsion"):
         notes.append((
             "Twisting",
@@ -77,8 +84,8 @@ def build_beam_notes(result):
         ))
     notes.append((
         "Not covered",
-        "This design does not check point loads, openings through the web, or calculated crack widths. Check these "
-        "separately where they apply.",
+        "This design does not check openings through the web, or twisting from point loads that sit off the beam's "
+        "centre line. Check these separately where they apply.",
     ))
     if result.get("ductile"):
         notes.append((

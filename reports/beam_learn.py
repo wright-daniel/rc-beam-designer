@@ -15,6 +15,8 @@ SECTION_INTRO = {
                                "giving the beam enough strength for these two numbers.",
     "Twisting (torsion)": "A load to one side of a beam, such as a balcony, twists it. The code turns the twist into extra "
                           "shear and extra bending, so the usual steps can be used.",
+    "Crack width": "Reinforced concrete always cracks a little when it bends. The cracks must stay thin, so water cannot "
+                   "reach the steel and rust it.",
     "T-beam flange": "A slab cast with the beam helps it carry compression, so the beam behaves like a letter T. The code "
                      "limits how much of the slab may be counted.",
     "L-beam flange": "A slab on one side of the beam helps it carry compression. The code limits how much of the slab may "
@@ -49,6 +51,17 @@ STEP_WHY = {
     "Span moment": "Continuous beams share load with their neighbours, so the code gives ready-made coefficients.",
     "Support moment": "Over the support the beam bends the other way, stretching the top face.",
     "Shear at support": "Shear is largest at the support, where the load passes into the column or wall.",
+    "Point load": "A load at one spot, such as another beam or a column resting on this one, with the same 1.5 for safety.",
+    "Reaction at left support": "The supports share the load. The nearer a load is to a support, the more that support takes.",
+    "Reaction at right support": "Whatever the left support does not carry, the right one must.",
+    "Largest span moment": "With point loads the worst bending is where the shear changes sign, often under a load.",
+    "Moment under everyday loads": "Cracks are checked for the loads the beam really sees, without the safety factor.",
+    "Modular ratio for cracking": "Steel is much stiffer than concrete. This turns steel into the same amount of concrete.",
+    "Neutral axis, cracked section": "Below this depth the concrete has cracked and only the steel pulls.",
+    "Steel stress under everyday loads": "The harder the steel is stretched, the wider the cracks open.",
+    "Average strain at the face": "How much the face stretches on average. Concrete between the cracks helps a little.",
+    "Distance to the nearest bar": "Cracks are widest far from a bar, so close bars keep them thin.",
+    "Crack width": "The expected width of a crack at the face, compared with what the code allows for the surroundings.",
     "Twisting moment at support": "The twist adds up along the beam and is largest where the support holds it.",
     "Equivalent shear": "Twisting puts shear on the sides of the beam. This counts it as extra shear force.",
     "Equivalent shear stress": "Shear and twisting together, spread over the web.",

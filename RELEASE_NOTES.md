@@ -2,6 +2,29 @@
 
 ---
 
+## Unreleased: Phase 1 step 10 (point loads, crack width, slabs)
+
+- **Point loads on beams** (`beam_analysis.py`): statics for simple spans and
+  cantilevers. Tables 12 and 13 do not cover point loads, so continuous beams
+  are analysed as five equal spans with the live load placed for the worst
+  effect (Cl. 22.4.1). Top bars at supports run as far as the hogging needs.
+- **Crack width** (`crack_width.py`, Annex F) for beams and slabs. The general
+  0.3 mm limit decides the verdict; the tighter values Cl. 35.3.2 suggests for
+  damp or severe surroundings give a warning, because Cl. 43.1 accepts the
+  bar-gap rules as crack control in ordinary members.
+- **Slab page** with a new engine (`slab_panel.py`): one-way, two-way
+  (Tables 26 and 27) and cantilever slabs, with corner mesh, edge steel,
+  shear, deflection, anchorage, schedule, section drawing and Learn mode. The
+  older `slab_design.py` is used only by the desktop app. It has known gaps:
+  its two-way span/depth limit ignores the steel grade, and its continuous
+  slabs have no separate support moment.
+- Anchorage advice now gives the real shortfall in support width.
+
+To confirm against a printed IS 456: Table 26, case 6 (two long edges
+discontinuous). The other cases were matched to published values.
+
+---
+
 ## Unreleased: Phase 1 step 9 (torsion)
 
 - **Torsion, IS 456 Cl. 41** (`torsion.py`): equivalent shear and moments,
