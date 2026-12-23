@@ -4,6 +4,8 @@ import { designSlab } from './api'
 import type { Changes, ReportMeta, SlabInput, SlabResponse } from './api'
 import { Learn } from './Learn'
 import { LoadDiagram } from './LoadDiagram'
+import { PassOnCard } from './PassOn'
+import { SaveRow } from './Project'
 import { Suggestions } from './Suggestions'
 import { CONCRETE, EXPOSURE, LIMITS, STEEL, fmt, readErrors } from './shared'
 import type { Form, PageProps } from './shared'
@@ -48,8 +50,8 @@ function diagram(f: Form) {
   }
 }
 
-function Results({ data, meta, setMeta, onUse, busy }: {
-  data: SlabResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void; onUse: (c: Changes) => void; busy: boolean
+function Results({ data, meta, setMeta, onUse, onSend, busy }: {
+  data: SlabResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void; onUse: (c: Changes) => void; busy: boolean; onSend: PageProps['onSend']
 }) {
   const r = data.result
   const cs = r.cornerSteel
@@ -92,6 +94,7 @@ function Results({ data, meta, setMeta, onUse, busy }: {
           </p>
         )}
       </section>
+      <PassOnCard key={data.passOn?.ways[0].label} data={data.passOn} from={meta.member || 'the slab'} onSend={onSend} />
       <Exports member="slab" data={data} meta={meta} setMeta={setMeta} />
       {data.svg && (
         <section className="card">
@@ -115,7 +118,7 @@ function Results({ data, meta, setMeta, onUse, busy }: {
   )
 }
 
-export function SlabPage({ saved, onChange, loadingEngine }: PageProps) {
+export function SlabPage({ saved, onChange, loadingEngine, note, onSave, onSend }: PageProps) {
   const [form, setForm] = useState<Form>(() => ({ ...DEFAULTS, ...saved?.form }))
   const [data, setData] = useState<SlabResponse | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -162,6 +165,7 @@ export function SlabPage({ saved, onChange, loadingEngine }: PageProps) {
   return (
     <main>
       <form className="card form" onSubmit={onSubmit}>
+        <SaveRow meta={meta} setMeta={setMeta} onSave={onSave} note={note} />
         <fieldset>
           <legend>Slab</legend>
           <div className="wide">
@@ -215,7 +219,7 @@ export function SlabPage({ saved, onChange, loadingEngine }: PageProps) {
 
       <div className="output">
         <ViewSwitch view={view} setView={setView} />
-        {data ? (view === 'learn' ? <Learn key={runs} data={data} /> : <Results data={data} meta={meta} setMeta={setMeta} onUse={useSuggestion} busy={busy} />) : (
+        {data ? (view === 'learn' ? <Learn key={runs} data={data} /> : <Results data={data} meta={meta} setMeta={setMeta} onUse={useSuggestion} onSend={onSend} busy={busy} />) : (
           <div className="card empty">
             <h2>Enter the slab and press Design</h2>
             <p>{view === 'learn'

@@ -160,3 +160,23 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 .option-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
 .option button { width: auto; margin-top: 10px; padding: 8px 14px; }
 .notes li + li { margin-top: 6px; }
+
+/* Saved designs, and handing loads to the next member */
+.project { margin-bottom: 16px; padding: 12px 16px; }
+.project h2 { margin: 0; }
+.project-head, .project-buttons, .saved-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.project-head { justify-content: space-between; }
+.project-buttons button { width: auto; padding: 7px 12px; font-size: 0.85rem; }
+.project .row-note:empty { display: none; }
+.saved-line { margin-top: 10px; }
+.saved-kind { min-width: 64px; color: var(--muted); font-size: 0.85rem; }
+.saved { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.saved button { width: auto; padding: 6px 12px; border-radius: 0; background: var(--field); color: var(--text); }
+.saved button + button { padding: 6px 10px; color: var(--muted); border-left: 1px solid var(--line); }
+.save-row { display: flex; gap: 10px; align-items: flex-end; margin-bottom: 14px; }
+.save-row .field { flex: 1; }
+.save-row button { width: auto; padding: 7px 16px; }
+.from-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--ok-bg); border: 1px solid var(--ok-line); color: var(--ok); font-size: 0.85rem; }
+.ways { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.pass-on .meta-grid { margin-top: 10px; }
+.pass-on .export-buttons { margin-top: 12px; }

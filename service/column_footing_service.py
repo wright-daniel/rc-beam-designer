@@ -12,6 +12,7 @@ from typing import Any
 from column_design_rc import design_column, validate as validate_column
 from drawing.column_footing import render_column, render_footing
 from footing_pad import design_footing, validate as validate_footing
+from load_path import from_column
 from limits import range_errors
 from reports.beam_bbs import bbs_to_xlsx
 from reports.column_report import build_column_bbs, build_column_calc_steps
@@ -45,9 +46,9 @@ def run_footing(request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
     return inputs, design_footing(inputs)
 
 
-def _response(inputs, result, steps, bbs, notes, suggestions, svg) -> dict[str, Any]:
+def _response(inputs, result, steps, bbs, notes, suggestions, svg, pass_on=None) -> dict[str, Any]:
     return clean({"meta": {"engine": ENGINE_VERSION, "code": DESIGN_CODE}, "input": inputs, "result": result, "steps": steps, "bbs": bbs,
-                  "notes": [{"category": a, "text": t} for a, t in notes], "recommendations": [], "suggestions": suggestions, "svg": svg})
+                  "notes": [{"category": a, "text": t} for a, t in notes], "recommendations": [], "suggestions": suggestions, "svg": svg, "passOn": pass_on})
 
 
 def column_response(request: dict[str, Any]) -> dict[str, Any]:
@@ -58,15 +59,17 @@ def column_response(request: dict[str, Any]) -> dict[str, Any]:
         notes.append(("Earthquake", "The forces are an estimate for the ground floor of a regular building, taken the same in both directions. An engineer must "
                                     "confirm them with a frame analysis."))
     if eq:
-        notes.append(("Earthquake", "The earthquake acts along one direction at a time. Buildings that twist in plan also need 30% of the other direction."))
+        notes.append(("Earthquake", ("The full earthquake along one side comes together with 30% along the other (IS 1893 Cl. 6.3.2.2)." if eq["both"] else
+                                    "The earthquake acts along one side at a time. That is only for regular buildings with frames square to each other.")))
     if i["ends"] == "sway":
         notes.append(("Assumption", "1.2 is for a frame that can move sideways with stiff beams. With weak beams the effective height is larger."))
     if i.get("ductile") and not i.get("beamStrength"):
         notes.append(("Earthquake", "Shear is based on the column's own bending strength, the most it can ever feel. Enter the beam strengths for a lighter design."))
     if i.get("ductile"):
         notes.append(("Detailing", "Carry the closer ties through the beam joint and at least 300 mm into the footing. Lap bars only in the middle half of the height."))
-    notes.append(("Not covered", "Corner loads from beams on one side only (enter their moment), walls joined to the column, fire rating, and the beam-column joint itself."))
-    return _response(i, r, build_column_calc_steps(i, r), build_column_bbs(i, r), notes, suggest_column(request, i, r, run_column), render_column(i, r))
+    notes.append(("Not covered", "Walls joined to the column, fire rating, and the beam-column joint itself."))
+    return _response(i, r, build_column_calc_steps(i, r), build_column_bbs(i, r), notes, suggest_column(request, i, r, run_column), render_column(i, r),
+                     from_column(i, r))
 
 
 def footing_response(request: dict[str, Any]) -> dict[str, Any]:

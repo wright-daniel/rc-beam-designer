@@ -37,6 +37,14 @@ MIN_PERCENT = {"II": 0.7, "III": 1.1, "IV": 1.6, "V": 2.4}          # Table 7
 SOIL = {"hard": (0.40, 1.0), "medium": (0.55, 1.36), "soft": (0.67, 1.67)}  # Cl. 6.4.2
 IMPORTANCE = (1.0, 1.2, 1.5)
 RESPONSE_REDUCTION = 5.0  # special moment-resisting frame, Table 9
+OTHER_WAY = 0.3  # share of the other direction, IS 1893 Cl. 6.3.2.2
+
+
+def direction(axis: str, other: float) -> str:
+    """How a load case names the way the ground shakes."""
+    return f"{axis} + 30% {'y' if axis == 'x' else 'x'}" if other else axis
+
+
 COMBINATIONS = [("1.2 (DL + LL ± EL)", 1.2, 1.2, 1.2), ("1.5 (DL ± EL)", 1.5, 0.0, 1.5), ("0.9 DL ± 1.5 EL", 0.9, 0.0, 1.5)]
 
 

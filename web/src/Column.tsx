@@ -10,7 +10,7 @@ import { NumberField, SelectField } from './ui'
 const DEFAULTS: Form = {
   shape: 'rect', b: '300', D: '450', height: '3', ends: 'fixed', cover: '40', exposure: 'moderate', fck: '25', fy: '500',
   pDead: '600', pLive: '250', mxDead: '20', mxLive: '10', myDead: '', myLive: '',
-  ductile: '', beamStrength: '', beamBarDia: '16', eqMode: 'estimate', eqAxial: '', eqMx: '', eqMy: '', eqZone: 'III', eqSoil: 'medium',
+  ductile: '', beamStrength: '', beamBarDia: '16', eqMode: 'estimate', eqBoth: 'yes', eqAxial: '', eqMx: '', eqMy: '', eqZone: 'III', eqSoil: 'medium',
   eqImportance: '1', eqStoreys: '3', eqStoreyHeight: '3', eqBays: '3', eqBeamSpan: '4', eqFrameSpacing: '4', eqFloorWeight: '12', eqPosition: 'inner',
 }
 
@@ -35,10 +35,11 @@ function toInput(f: Form): ColumnInput {
     input.ductile = true
     input.beamStrength = num('beamStrength')
     input.beamBarDia = num('beamBarDia')
-    if (f.eqMode === 'given') input.earthquake = { mode: 'given', axial: num('eqAxial'), mx: num('eqMx'), my: num('eqMy') }
+    const both = f.eqBoth === 'yes'
+    if (f.eqMode === 'given') input.earthquake = { both, mode: 'given', axial: num('eqAxial'), mx: num('eqMx'), my: num('eqMy') }
     if (f.eqMode === 'estimate') {
       input.earthquake = {
-        mode: 'estimate', zone: f.eqZone, soil: f.eqSoil, importance: num('eqImportance'), storeys: num('eqStoreys'), storeyHeight: num('eqStoreyHeight'),
+        both, mode: 'estimate', zone: f.eqZone, soil: f.eqSoil, importance: num('eqImportance'), storeys: num('eqStoreys'), storeyHeight: num('eqStoreyHeight'),
         bays: num('eqBays'), beamSpan: num('eqBeamSpan'), frameSpacing: num('eqFrameSpacing'), floorWeight: num('eqFloorWeight'), position: f.eqPosition,
       }
     }
@@ -98,6 +99,10 @@ function Fields({ form, set, errors }: FieldsProps) {
               <SelectField name="eqMode" label="Earthquake forces" options={['estimate', 'given', 'none']}
                 render={(o) => ({ estimate: 'Estimate from the building', given: 'From my frame analysis', none: 'Leave out' })[o as string] ?? ''} {...p} />
             </div>
+            {form.eqMode !== 'none' && (<div className="wide">
+              <SelectField name="eqBoth" label="Direction of shaking" options={['yes', '']}
+                render={(o) => (o ? 'Both sides at once (100% + 30%)' : 'One side at a time (regular buildings only)')} {...p} />
+            </div>)}
             {form.eqMode === 'given' && (
               <>
                 <NumberField name="eqAxial" label="Push or pull" unit="kN" optional hint="Before load factors" error={errors.eqAxial} {...p} />

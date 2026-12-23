@@ -182,7 +182,7 @@ export interface ColumnInput extends AxialLoads {
   fy: number
   exposure?: BeamInput['exposure']
   ductile?: boolean
-  earthquake?: EarthquakeInput & { axial?: number; mx?: number; my?: number; beamSpan?: number; position?: string }
+  earthquake?: EarthquakeInput & { axial?: number; mx?: number; my?: number; both?: boolean; beamSpan?: number; position?: string }
   beamStrength?: number
   beamBarDia?: number
 }
@@ -213,7 +213,7 @@ export interface FootingInput extends AxialLoads {
   fy: number
   cover: number
   exposure?: BeamInput['exposure']
-  earthquake?: { axial: number; mx: number; my: number }
+  earthquake?: { axial: number; mx: number; my: number; both?: boolean }
   L?: number
   B?: number
   D?: number
@@ -284,6 +284,17 @@ export interface SlabResult {
 type AnyInput = BeamInput | SlabInput | ColumnInput | FootingInput
 
 /** What every design returns, whatever the member. */
+/** What this member hands on to the member that carries it (load_path.py). */
+export interface PassOn {
+  to: Member
+  ways: {
+    label: string; why: string
+    add: Record<string, number>; joint: Record<string, number>; set: Changes
+    count: { label: string; max: number; value: number } | null
+  }[]
+  notes: string[]
+}
+
 export interface DesignResponse {
   meta: { engine: string; code: string }
   input: AnyInput
@@ -292,6 +303,7 @@ export interface DesignResponse {
   steps: CalcSection[]
   bbs: Bbs | null
   suggestions?: Suggestions | null
+  passOn?: PassOn | null
   svg: string | null
 }
 

@@ -9,7 +9,8 @@ and colBars (bars in the column), the unfactored loads at the top of the
 footing: pDead, pLive (kN), mxDead, mxLive (bending along the column's depth
 colD, so along the length L), myDead, myLive (along the width B); soil: sbc
 (safe bearing capacity, kN/m2) and depth (m, ground to underside); fck, fy,
-cover, exposure; earthquake: {"axial", "mx", "my"} unfactored, or None.
+cover, exposure; earthquake: {"axial", "mx", "my", "both"} unfactored, or None
+(both as in column_design_rc.py).
 L, B and D (mm) fix the size; each one left out is chosen here.
 
 Method
@@ -84,13 +85,19 @@ def validate(i: dict[str, Any]) -> list[dict[str, str]]:
     return e
 
 
+def _other_way(eq) -> float:
+    return quake.OTHER_WAY if eq.get("both", True) and eq.get("mx") and eq.get("my") else 0.0
+
+
 def _loads(i, factors) -> dict[str, float]:
     fd, fl, fe, sign, axis = factors
     eq = i.get("earthquake") or {}
     g = lambda k: i.get(k) or 0.0  # noqa: E731
-    return {"p": fd * g("pDead") + fl * g("pLive") + sign * fe * (eq.get("axial") or 0.0),
-            "mx": fd * g("mxDead") + fl * g("mxLive") + (fe * (eq.get("mx") or 0.0) if axis == "x" else 0.0),
-            "my": fd * g("myDead") + fl * g("myLive") + (fe * (eq.get("my") or 0.0) if axis == "y" else 0.0)}
+    e = lambda k: eq.get(k) or 0.0  # noqa: E731
+    other = _other_way(eq)
+    return {"p": fd * g("pDead") + fl * g("pLive") + sign * fe * e("axial") * (1 + other),
+            "mx": fd * g("mxDead") + fl * g("mxLive") + fe * e("mx") * (1 if axis == "x" else other),
+            "my": fd * g("myDead") + fl * g("myLive") + fe * e("my") * (1 if axis == "y" else other)}
 
 
 def _cases(i) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -106,7 +113,7 @@ def _cases(i) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         for name, fd, fl, fe in group:
             for axis in (("x", "y") if fe else ("",)):
                 for sign in ((1, -1) if fe and i["earthquake"].get("axial") else (1,)):
-                    label = f"{name.replace('±', '+' if sign > 0 else '-') if fe and i['earthquake'].get('axial') else name}{', ' + axis if axis else ''}"
+                    label = f"{name.replace('±', '+' if sign > 0 else '-') if fe and i['earthquake'].get('axial') else name}{', ' + quake.direction(axis, _other_way(i['earthquake'])) if axis else ''}"
                     rows.append({"name": label, **_loads(i, (fd, fl, fe, sign, axis))})
         out.append(rows)
     return out[0], out[1]

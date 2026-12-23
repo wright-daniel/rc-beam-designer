@@ -165,6 +165,7 @@ class ColumnEarthquake(Earthquake):
     my: Optional[float] = Field(None, ge=0, description="given: end moment along the width (kN·m)")
     beamSpan: Optional[float] = Field(None, gt=0, description="estimate: distance between columns (m)")
     position: Literal["inner", "outer"] = "inner"
+    both: bool = Field(True, description="Add 30% of the other direction (IS 1893 Cl. 6.3.2.2)")
 
 
 class ColumnInput(AxialLoads):
@@ -191,6 +192,7 @@ class FootingEarthquake(BaseModel):
     axial: float = Field(0, ge=0)
     mx: float = Field(0, ge=0)
     my: float = Field(0, ge=0)
+    both: bool = Field(True, description="Add 30% of the other direction (IS 1893 Cl. 6.3.2.2)")
 
 
 class FootingInput(AxialLoads):
