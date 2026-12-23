@@ -366,6 +366,8 @@ export interface Part {
   mine: boolean
   state: 'ok' | 'check' | 'fail'; big: boolean; verdict: Status; reason: string; size: string; use: number | null
   bars: { label: string; text: string }[]
+  /** Columns: bars along the width and the depth, then the tie legs that hold each of them. */
+  grid?: [number, number, number, number]
   fails: { name: string; status: Status; required: number | null; provided: number | null; unit: string }[]
   send: Changes
   /** Footings: the columns on it, and its edges on the plan in m (left, top, right, bottom). */
@@ -407,9 +409,18 @@ export interface BuildingLoads {
   tall: number[]; footDepth: number
   /** Only with the full design. */
   frame?: FrameAnalysis
-  cost?: number; footConcrete?: number
+  cost?: number; footConcrete?: number; quantities?: Quantities
   /** Footings that touch: gap in mm, negative for an overlap. */
   clashes?: { a: string; b: string; gap: number }[]
+}
+
+/** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */
+export interface Quantities {
+  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
+  /** Parts whose design gave no bars to count. */
+  missing: number
+  /** Usual rates in rupees, and what is added for waste (spill) and for laps and waste of steel, in %. */
+  rates: { concrete: number; steel: number; form: number; spill: number; laps: number }
 }
 
 /** One way the ground can shake (frame.py). */
