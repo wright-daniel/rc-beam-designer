@@ -509,6 +509,11 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
             : { x: frame.xs[i] - (past ? out : 0), y: frame.ys[j], width: out, height: frame.ys[j + 1] - frame.ys[j] }
           return <rect key={`b${d}${i},${j}`} className="new-floor" {...at} />
         })}
+        {frame && frame.slants.filter((t) => t[5] === storey).map(([at, i, j, p, q]) => {
+          const [l, r, u, d] = [frame.xs[i], frame.xs[p + 1], frame.ys[j], frame.ys[q + 1]]
+          const [a, b, c] = ({ tl: [[l, d], [r, u], [r, d]], br: [[l, d], [r, u], [l, u]], tr: [[l, u], [r, d], [l, d]], bl: [[l, u], [r, d], [r, u]] } as Record<string, number[][]>)[at]
+          return <g key={`s${at}${i},${j}`}><polygon className="new-floor" points={[a, b, c].join(' ')} /><line className="new-beam" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} /></g>
+        })}
         {frame && beams.map(([d, i, j]) => <line key={`${d}${i},${j}`} className="new-beam" x1={frame.xs[i]} y1={frame.ys[j]} x2={frame.xs[d === 'x' ? i + 1 : i]} y2={frame.ys[d === 'y' ? j + 1 : j]} />)}
         {shown.map(([x1, y1, x2, y2], n) => <line key={n} className={`wall ${picked.includes(n) ? 'picked' : ''} ${frame ? 'faint' : ''}`} x1={x1} y1={y1} x2={x2} y2={y2} />)}
         {columns.map(([x, y]) => <rect key={`${x},${y}`} className="new-column" x={x - 0.22} y={y - 0.22} width={0.44} height={0.44} />)}

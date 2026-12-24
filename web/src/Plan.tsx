@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import type { BuildingBeam, BuildingLoads, Stair } from './api'
-import { HIGH, LOW, NEW_BALCONY, SMALLEST, addRooms, beside, canHang, canStickOut, cutRange, floorName, isRoom, joinAt, nodeName, removeRooms, roomName, roomAt, roomSpots, roomsOn, sizeOf, splitOne, splitRoom, liftIn, stairIn, storeys, tankIn, toggleBalcony, usualDir } from './grid'
-import type { Dir, Grid, Pick, Room } from './grid'
+import { HIGH, LOW, NEW_BALCONY, SMALLEST, addRooms, beside, canHang, canStickOut, cutRange, floorName, isRoom, joinAt, nodeName, removeRooms, roomName, roomAt, roomSpots, roomsOn, sizeOf, slantsOf, splitOne, splitRoom, liftIn, stairIn, storeys, tankIn, toggleBalcony, usualDir } from './grid'
+import type { Dir, Grid, Pick, Room, Slant } from './grid'
 import { wellLines } from './liftDrawing'
 import { fits, planLines, placer } from './stairShape'
 import { edgeOf, footingsOf, liftPart, lookOf, partKey } from './status'
@@ -279,6 +279,13 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
     return <g key={`b${key}`} {...act}><rect className={`bump ${lookOf(part)} ${is('balcony', id) ? 'picked' : ''}`} {...box} /></g>
   }
 
+  /** A triangle of floor behind a slanted wall. */
+  const corner = (t: Slant) => {
+    if (![t.from, t.to, t.square].every(known)) return null
+    const act = tool === 'loads' ? { ...press(() => onPick({ kind: 'slab', id: t.slab })), 'aria-label': `Slab ${t.slab.replace('/v', '')}` } : { className: 'still' }
+    return <g key={t.key} {...act}><polygon className={`bump ${lookOf(parts.get(partKey('slab', t.slab)))} ${is('slab', t.slab) ? 'picked' : ''}`} points={[t.from, t.to, t.square].map(([i, j]) => `${x(X[i])},${y(Y[j])}`).join(' ')} /></g>
+  }
+
   const balcony = ({ dir, i, j }: { dir: Dir; i: number; j: number }) => {
     const out = grid.balconies[`${dir},${i},${j},${level}`]
     const deep = out ?? 1
@@ -406,6 +413,7 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
         {shown.ys.map((j) => <line key={`y${j}`} className="grid-line" x1={24} x2={x(W)} y1={y(Y[j])} y2={y(Y[j])} />)}
         {!ground && cells}
         {!ground && Object.entries(grid.bumps).filter(([key]) => key.endsWith(`,${level}`)).map(([key, out]) => bump(key, out))}
+        {!ground && slantsOf(grid).filter((t) => t.level === level).map(corner)}
         {!ground && edges.map(balcony)}
         {!ground && stairs.map(stairMark)}
         {!ground && lifts}
@@ -416,7 +424,7 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
           // Drawn thicker as it gets deeper, so heavy beams stand out.
           const beam = <line {...line} className={look} strokeWidth={2 + b.D / 130} />
           return tool === 'loads' ? (
-            <g key={b.id} {...press(() => onPick({ kind: 'beam', id: b.id }))} aria-label={`Beam ${b.id}`}><line {...line} className="hit" />{beam}{flag((line.x1 + line.x2) / 2, (line.y1 + line.y2) / 2, state)}</g>
+            <g key={b.id} {...press(() => onPick({ kind: 'beam', id: b.id }))} aria-label={`Beam ${b.id.replace('/d', ', slanted')}`}><line {...line} className="hit" />{beam}{flag((line.x1 + line.x2) / 2, (line.y1 + line.y2) / 2, state)}</g>
           ) : <g key={b.id} className="still">{beam}</g>
         })}
         {!ground && sketch.map(([x1, y1, x2, y2], n) => <line key={n} className="drawn" x1={x(x1)} y1={y(y1)} x2={x(x2)} y2={y(y2)} />)}

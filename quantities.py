@@ -148,6 +148,9 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
         if s.get("strip"):
             area = s["lx"] * s["ly"] * len(s["levels"])
             count("slab", area * slab, area, of["slab", s["id"]].get("kg") or {}, area)
+        if s.get("triangle"):
+            area = s["area"] * len(s["levels"])
+            count("slab", area * slab, area, of["slab", s["id"]].get("kg") or {}, area)
         for spot in s["areas"]:
             (i, j), (i2, j2) = spot["room"]
             area = sum(b["xs"][i:i2 + 1]) * sum(b["ys"][j:j2 + 1]) - holes.get(((i, j), spot["level"]), (0, 0))[1]

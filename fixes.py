@@ -77,7 +77,13 @@ def rearranged(b: dict[str, Any], spacing: layout.Spacing) -> dict[str, Any] | N
         for d, i, j, *_ in [*(b.get("balconies") or []), *(b.get("bumps") or [])]:
             along, k = (0, i) if d == "x" else (1, j)
             ends[along].update(lines[along][k:k + 2])
-        got = layout.arrange(*lines, tall, {tuple(o) for o in b.get("open") or []}, set(), spacing, b["zone"], ends)
+        stay = set()
+        for one in shape["slants"].values():
+            for col in (one["from"], one["to"], one["square"]):
+                ends[0].add(lines[0][col[0]])
+                ends[1].add(lines[1][col[1]])
+            stay |= {(lines[0][col[0]], lines[1][col[1]]) for col in (one["from"], one["to"])}
+        got = layout.arrange(*lines, tall, {tuple(o) for o in b.get("open") or []}, set(), spacing, b["zone"], ends, stay)
     except (ValueError, KeyError, IndexError):
         return None
     new = got.pop("lines")
@@ -94,7 +100,17 @@ def rearranged(b: dict[str, Any], spacing: layout.Spacing) -> dict[str, Any] | N
         if not row or not cols or abs(new[along][cols[0]] - a) > 0.01 or abs(new[along][cols[-1] + 1] - z) > 0.01:
             return None
         hung[field] += [[d, k, row[0], s, out] if d == "x" else [d, row[0], k, s, out] for k in cols]
-    out = {**got, "stairs": [], "lifts": [], "tanks": [], **hung, "splits": [], "partitions": [], "sizes": {}, "tieSet": []}
+    tilted = []
+    try:
+        for one in shape["slants"].values():
+            corner, i, j, p, q = one["cells"]
+            (left, right), (up, down) = ((new[n].index(lines[n][a]), new[n].index(lines[n][z + 1]) - 1) for n, a, z in ((0, i, p), (1, j, q)))
+            tilted += [[corner, left, up, right, down, s] for s in one["walls"]]
+    except ValueError:
+        return None
+    if len(building._shape(building._settle({**b, **got, **hung, "slants": tilted, "stairs": [], "lifts": [], "tanks": [], "splits": []}))["slants"]) < len(shape["slants"]):
+        return None
+    out = {**got, "slants": tilted, "stairs": [], "lifts": [], "tanks": [], **hung, "splits": [], "partitions": [], "sizes": {}, "tieSet": []}
     if b.get("partitions"):  # walls placed by hand are spread over the floor, by the floor with the most
         room = {s: sum(b["xs"][i] * b["ys"][j] for (i, j), h in tall.items() if h >= s) for s in range(1, b["floors"] + 1)}
         metres: dict[int, float] = {}

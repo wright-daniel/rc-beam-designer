@@ -6,7 +6,8 @@ import { Checks, Legend } from './Checks'
 import { Fixes } from './Fixes'
 import { ColumnRange } from './ColumnRange'
 import { Layouts } from './Layouts'
-import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, roomName, liftIn, liftWishes, setFloors, setLift, setStair, setTank, spots, stairIn, stairStoreys, stairWishes, storeys, tankIn } from './grid'
+import { Stages } from './Stages'
+import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, roomName, liftIn, liftWishes, setFloors, setLift, setStair, setTank, slantsOf, spots, stairIn, stairStoreys, stairWishes, storeys, tankIn } from './grid'
 import type { Dir, Grid, LiftWish, Pick, Room, StairWish, TankWish } from './grid'
 import { Borehole } from './Borehole'
 import { Foundations } from './Foundations'
@@ -38,7 +39,7 @@ import { ALL_IN, COST_FIELDS, PERCENTS, estimate, todayText } from './cost'
 const ShakeView = lazy(() => import('./ShakeView'))
 
 const DEFAULTS: Form = {
-  text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', bumps: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
+  text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', bumps: '', slants: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
   heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', tieSet: '', foot: 'auto', pileDia: '', pileLength: '', pileSafe: '', pilePull: '', pilePush: '', layers: '', layersOk: '', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   edgeLeft: '', edgeTop: '', edgeRight: '', edgeBottom: '',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
@@ -69,7 +70,7 @@ function toInput(f: Form): BuildingInput {
   const g = gridOf(f), t = gridText(g)
   const list = (k: string) => listOf(t, k) as number[][]
   return {
-    xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'), bumps: listOf(t, 'bumps'),
+    xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'), bumps: listOf(t, 'bumps'), slants: listOf(t, 'slants'),
     footDepth: n('footDepth'), floors: n('floors'), storeyHeight: n('storeyHeight'), use: f.use, walls: f.walls, zone: f.zone, soil: f.soil,
     sbc: maybe('sbc'), sbcSource: f.sbcSource || null, soilKind: f.soilKind || null, water: maybe('water'), settlement: maybe('settlement'), salts: f.salts || null, slope: f.slope || null,
     heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), lifts: listOf(t, 'lifts'), tanks: listOf(t, 'tanks'), wind: maybe('wind'), site: f.site || null, cyclone: f.cyclone || null, ties: f.ties || 'auto', tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', pileDia: maybe('pileDia'), pileLength: maybe('pileLength'), pileSafe: maybe('pileSafe'), pilePull: maybe('pilePull'), pilePush: maybe('pilePush'), layers: f.layersOk === 'yes' ? layersInput(f.layers) : [], edges: EDGES.map(([k]) => maybe(k)),
@@ -113,7 +114,7 @@ const FIELD: Record<string, string> = {
   quotes: 'My prices', city: 'Where you build', town: 'Your town', nearCity: 'Nearest price list', mix: 'How concrete is made', delivery: 'Delivery',
 }
 /** Boxes that hold a list, for the comparison of versions. */
-const LISTS: Record<string, string> = { xs: 'Gaps across, m', ys: 'Gaps down, m', heights: 'Floors with their own height', sizes: 'Parts sized by hand', splits: 'Rooms split by a beam', open: 'Openings in floors', off: 'Rooms left out', partitions: 'Inner walls drawn', balconies: 'Balconies', stairs: 'Stairs', lifts: 'Lifts', tanks: 'Water tanks', goneColumns: 'Columns taken out', goneBeams: 'Beams taken out', tieSet: 'Beams in the ground set by hand' }
+const LISTS: Record<string, string> = { xs: 'Gaps across, m', ys: 'Gaps down, m', heights: 'Floors with their own height', sizes: 'Parts sized by hand', splits: 'Rooms split by a beam', open: 'Openings in floors', off: 'Rooms left out', partitions: 'Inner walls drawn', balconies: 'Balconies', slants: 'Slanted walls', stairs: 'Stairs', lifts: 'Lifts', tanks: 'Water tanks', goneColumns: 'Columns taken out', goneBeams: 'Beams taken out', tieSet: 'Beams in the ground set by hand' }
 const NO_SAY = ['mode', 'soilNotes']
 /** A box of the form and what is in it, in words. */
 function says(k: string, v: string): [string, string] | null {
@@ -496,6 +497,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     if (kind === 'lift') return done(setLift(grid, roomAt(grid, i, j, 1), null), `Removed the lift in ${id.replace('/e', '')}`, 'Lift removed. The floors are whole again.')
     if (kind === 'tank') return done(setTank(grid, roomAt(grid, i, j, level), null), `Removed the water tank on ${id.replace('/w', '')}`, 'Water tank removed.')
     if (kind === 'beam' && id.endsWith('/s') && !grid.splits[`${i},${j},${level}`]) return toast('This beam holds the stair or lift, so it has to stay. Remove the stair or lift instead.')
+    if (id.endsWith('/d') || id.endsWith('/v')) return done({ ...grid, slants: Object.fromEntries(slantsOf(grid).filter((t) => t.beam !== id && t.slab !== id).map((t) => [t.key, true as const])) }, `Took out the slanted wall ${id.slice(0, -2)}`, 'The floor now ends at the straight beams behind it.')
     if (kind === 'slab') {
       const next = removeRooms(grid, roomAt(grid, i, j, level), level, false)
       return next ? done(next, `Removed room ${id}, ${floor}`, `Room ${id} removed on the ${floor}.`) : toast('A building needs at least one room.')
@@ -586,7 +588,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const everyWall = Array.from({ length: grid.floors }, (_, k) => onSheet(planFor(k + 1))).flat()
   const drawn = everyWall.length && fits(grid.xs, everyWall.flatMap((w) => [w[0], w[2]])) && fits(grid.ys, everyWall.flatMap((w) => [w[1], w[3]])) ? onSheet(planFor(level)) : []
   const likeness = (s: number) => JSON.stringify([grid.xs.map((_, i) => grid.ys.map((_, j) => isRoom(grid, i, j, s))),
-    [grid.splits, grid.partitions, grid.balconies, grid.bumps, grid.goneBeams].map((r) => Object.entries(r).filter(([k]) => k.endsWith(`,${s}`)).map(([k, v]) => [k.slice(0, k.lastIndexOf(',')), v]).sort())])
+    [grid.splits, grid.partitions, grid.balconies, grid.bumps, grid.slants, grid.goneBeams].map((r) => Object.entries(r).filter(([k]) => k.endsWith(`,${s}`)).map(([k, v]) => [k.slice(0, k.lastIndexOf(',')), v]).sort())])
   const differs = Array.from({ length: grid.floors - level }, (_, k) => level + 1 + k).some((s) => likeness(s) !== likeness(level))
   const floorTabs = (
     <div className="floors" role="group" aria-label="Floor">
@@ -664,9 +666,10 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
         {heard && <p className="row-note" role="status">{heard}</p>}
       </form>
       </section>
+      <Stages design={design} bad={bad} warnings={loads?.warnings.length ?? 0} />
       <main className="building" onPointerDown={() => setOnPaper(false)} onFocus={() => setOnPaper(false)}>
         <div className="output">
-          <section className="card plan-card" ref={planCard}>
+          <section className="card plan-card" id="design" ref={planCard}>
             <div className="project-head">
               <h2>Floor plan</h2>
               <div className="history">
@@ -830,8 +833,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
           </div>
         </div>
         <div className="output">
-          {design && bad > 0 && <Fixes key={key} bad={bad} find={findFor} onApply={(set, label) => { commit(label, fromEngine(set)); setPicked(null); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }}
-            onPick={(kind, id) => show({ kind, id })} />}
+          {design && bad > 0 && <div id="improve"><Fixes key={key} bad={bad} find={findFor} onApply={(set, label) => { commit(label, fromEngine(set)); setPicked(null); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }}
+            onPick={(kind, id) => show({ kind, id })} /></div>}
           {design && unproven && loads?.piles?.aim && (
             <section className="card estimate" role="status">
               <h2>The foundation is an estimate</h2>
@@ -844,7 +847,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <p className="row-note">Then choose “Piles” under Ground and weather and type the tested load, and the building is checked with it. <button type="button" className="link" onClick={() => show({ kind: 'footing', id: unproven.id })}>Show it</button></p>
             </section>
           )}
-          <section className="card view-card">
+          <section className="card view-card" id="explore">
             <div className="project-head">
               <h2>3D view</h2>
               <div className="checks">
@@ -886,32 +889,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             onStair={(st, on, wish, label) => tryStair({ i: st.room[0][0], j: st.room[0][1], p: st.room[1][0], q: st.room[1][1] }, on, [wish], label)} onDelete={() => takeOut()}
             onTank={(t, wish, label) => tryTank({ i: t.room[0][0], j: t.room[0][1], p: t.room[1][0], q: t.room[1][1] }, [wish], label)}
             onLift={(l, wish, label) => tryLift({ i: l.room[0][0], j: l.room[0][1], p: l.room[1][0], q: l.room[1][1] }, [wish], label)} onDeep={(m) => { commit(`Footings ${m} m deep, under the lift pit`, { footDepth: String(m) }); toast(`Footings are now ${m} m deep. The whole building is being checked again.`, { label: 'Undo', go: () => back.current() }) }} />}
-          {loads && <Checks design={design} pro={pro} onPick={show} onReport={async () => {
-            if (!design) return
-            const [{ buildBuildingPdf }, { saveFile }] = await Promise.all([import('./buildingReport'), import('./engine')])
-            const file = await buildBuildingPdf(design, toInput(shape), meta, { soilRef: form.soilRef, soilNotes: form.soilNotes }, estimate(design.loads.quantities!, form, todayText()))
-            await saveFile(file.filename, file.bytes)
-          }} onDrawing={async () => {
-            if (!design) return
-            const [{ buildingDrawing }, { saveFile }] = await Promise.all([import('./dxf'), import('./engine')])
-            const file = buildingDrawing(design, toInput(shape), meta)
-            await saveFile(file.filename, file.bytes)
-          }} onAuto={(list) => {
-            const ids = new Set(list.map((p) => (p.kind === 'slab' ? 'slab' : p.id)))
-            setGrid({ ...grid, sizes: Object.fromEntries(Object.entries(grid.sizes).filter(([id]) => !ids.has(id))) }, `Automatic size for ${[...ids].join(', ')}`)
-          }} />}
-          {design && <ConstructionCost design={design} form={form} set={set} meta={meta} onCompare={() => { setCompare(true); scrollTo('compare') }} onRange={() => scrollTo('range')} />}
-          <Versions form={form} text={meta.versions} onText={(versions) => setMeta((m) => ({ ...m, versions }))} stepsSince={stepsSince} says={says} cost={priced}
-            design={(f, live) => designBuilding(toInput({ ...DEFAULTS, ...f }), live, 'ahead')}
-            onKept={(name) => commit(`Kept as ${name}`, {}, undefined, true)}
-            onOpen={(v) => {
-              // Boxes that the version does not have go back to empty; the prices stay as they are now.
-              commit(`Opened ${v.name}`, { ...designOnly(DEFAULTS), ...v.form }, undefined, true)
-              setPicked(null)
-              toast(`${v.name} is open again.`, { label: 'Undo', go: () => back.current() })
-            }} />
           {loads && (
-            <section className="card ideas">
+            <section className="card ideas" id="suggestions">
               <h2>Suggestions</h2>
               <div className="idea" id="compare">
                 <h3>Compare other column layouts</h3>
@@ -938,6 +917,32 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               ))}
             </section>
           )}
+          <Versions form={form} text={meta.versions} onText={(versions) => setMeta((m) => ({ ...m, versions }))} stepsSince={stepsSince} says={says} cost={priced}
+            design={(f, live) => designBuilding(toInput({ ...DEFAULTS, ...f }), live, 'ahead')}
+            onKept={(name) => commit(`Kept as ${name}`, {}, undefined, true)}
+            onOpen={(v) => {
+              // Boxes that the version does not have go back to empty; the prices stay as they are now.
+              commit(`Opened ${v.name}`, { ...designOnly(DEFAULTS), ...v.form }, undefined, true)
+              setPicked(null)
+              toast(`${v.name} is open again.`, { label: 'Undo', go: () => back.current() })
+            }} />
+          <div id="review">
+          {loads && <Checks design={design} pro={pro} onPick={show} onReport={async () => {
+            if (!design) return
+            const [{ buildBuildingPdf }, { saveFile }] = await Promise.all([import('./buildingReport'), import('./engine')])
+            const file = await buildBuildingPdf(design, toInput(shape), meta, { soilRef: form.soilRef, soilNotes: form.soilNotes }, estimate(design.loads.quantities!, form, todayText()))
+            await saveFile(file.filename, file.bytes)
+          }} onDrawing={async () => {
+            if (!design) return
+            const [{ buildingDrawing }, { saveFile }] = await Promise.all([import('./dxf'), import('./engine')])
+            const file = buildingDrawing(design, toInput(shape), meta)
+            await saveFile(file.filename, file.bytes)
+          }} onAuto={(list) => {
+            const ids = new Set(list.map((p) => (p.kind === 'slab' ? 'slab' : p.id)))
+            setGrid({ ...grid, sizes: Object.fromEntries(Object.entries(grid.sizes).filter(([id]) => !ids.has(id))) }, `Automatic size for ${[...ids].join(', ')}`)
+          }} />}
+          </div>
+          {design && <ConstructionCost design={design} form={form} set={set} meta={meta} onCompare={() => { setCompare(true); scrollTo('compare') }} onRange={() => scrollTo('range')} />}
           {loads && t && eq && (
             <section className="card whole">
               <h2>Whole building</h2>

@@ -19,8 +19,10 @@ windows are drawn through. Drawings are read the way a person would read them:
    walls that were drawn.
 5. Inner walls that carry no beam still count: their length is taken, as metres per m2 of floor, and building.py spreads their weight.
 
-Slanted walls: beams and columns run across and down only. Inside a slanted
-outside wall they step back in corners of at least 1 m, and the slab sticks out
+Slanted walls: a slanted outside wall gets slanted beams of its own, from column
+to column, with a triangle of slab behind each ("slants" in building.py). Where
+that does not fit, because the wall is short or hardly slants, beams and columns
+run across and down only. Inside the wall they step back in corners of at least 1 m, and the slab sticks out
 from them to the wall. The corner between two beams and the wall is a triangle a
 long and b deep. It is held on two sides, so it is taken as a strip along the
 longer one that sticks out a b / (a + b): that is b for a wall that hardly slants
@@ -43,6 +45,7 @@ NEAR = 0.3   # m, walls closer than this are taken as one line
 LEAST = 1.0  # m, smallest step in an outside wall that beams and columns follow
 FILL = 3.0   # how much worse it is to close a notch than to let the slab stick out, per m2
 OUT = 1.2    # m, how far the slab may stick out behind a slanted wall before the beams take one more step
+LEG = 1.5    # m, least size each way of the triangle behind a slanted beam
 MAX_WALLS = 200
 SIZE = 40.0  # m
 JOIN = (0.0, 0.6, 1.1, 1.6)  # m, how far a loose end may be from the wall it was meant to meet
@@ -78,19 +81,25 @@ def _tidy(walls) -> tuple[Lines, Lines]:
 Rect = tuple[float, float, float, float]
 
 
-def _stair(wall, first: str) -> tuple[list[list[float]], list[tuple[Rect, float, float]]]:
+Step = tuple[Rect, float, float, bool]
+
+
+def _stair(wall, first: str, longest: float) -> tuple[list[list[float]], list[Step]]:
     """A slanted wall as steps that go across ("x") or down ("y") first. The walls of the steps, and for
-    each the rectangle round the slanted piece with the corner (x, y) of the beams behind it."""
+    each the rectangle round the slanted piece with the corner (x, y) of the beams behind it, and whether it
+    gets a slanted beam. longest: of such a beam, m. 0 for none."""
     x1, y1, x2, y2 = wall
     a, b = abs(x2 - x1), abs(y2 - y1)
+    n = math.ceil(math.hypot(a, b) / longest - 1e-6) if longest else 0
+    real = bool(n) and min(a, b) / n >= LEG - 1e-6 and min(a, b) / max(a, b) >= building.SLANT_FLAT + 1e-3
     # As few steps as the slab allows, because short beams between close columns are hard to make work.
-    n = max(min(math.ceil(_depth(a, b) / OUT - 1e-6), math.floor(min(a, b) / LEAST + 1e-6)), 1)
+    n = n if real else max(min(math.ceil(_depth(a, b) / OUT - 1e-6), math.floor(min(a, b) / LEAST + 1e-6)), 1)
     at = [(round(x1 + (x2 - x1) * k / n, 3), round(y1 + (y2 - y1) * k / n, 3)) for k in range(n + 1)]
     walls, steps = [], []
     for (a, b), (c, d) in zip(at, at[1:]):
         x, y = (c, b) if first == "x" else (a, d)
         walls += [[a, b, x, y], [x, y, c, d]]
-        steps.append(((min(a, c), min(b, d), max(a, c), max(b, d)), c if x == a else a, d if y == b else b))
+        steps.append(((min(a, c), min(b, d), max(a, c), max(b, d)), c if x == a else a, d if y == b else b, real))
     return walls, steps
 
 
@@ -105,7 +114,7 @@ def _closed_area(walls) -> float:
     return sum(map(plan.area, plan.cells))
 
 
-def _slants(walls) -> tuple[list, list[tuple[Rect, float, float]], float, int]:
+def _slants(walls, longest: float) -> tuple[list, list[Step], float, int]:
     """The walls with slanted outside walls as steps outside them, those steps, the length of slanted inner walls, and how many are outside."""
     plain = [w for w in walls if min(abs(w[0] - w[2]), abs(w[1] - w[3])) <= 1e-6]
     tilted = [w for w in walls if min(abs(w[0] - w[2]), abs(w[1] - w[3])) > 1e-6]
@@ -114,11 +123,11 @@ def _slants(walls) -> tuple[list, list[tuple[Rect, float, float]], float, int]:
             raise SketchError("A wall is outside the paper.")
     if not tilted:
         return plain, [], 0.0, 0
-    ways = {n: _stair(w, "x") for n, w in enumerate(tilted)}
+    ways = {n: _stair(w, "x", longest) for n, w in enumerate(tilted)}
     steps, inner, outside = [], 0.0, 0
     for n, w in enumerate(tilted):
         rest = plain + [x for k, (more, _) in ways.items() if k != n for x in more]
-        other = _stair(w, "y")
+        other = _stair(w, "y", longest)
         one, two = _closed_area(rest + ways[n][0]), _closed_area(rest + other[0])
         if abs(one - two) < 1e-6:
             inner += math.dist(w[:2], w[2:])
@@ -337,9 +346,9 @@ def _depth(a: float, b: float) -> float:
 def _corners(xs, ys, xs_to, ys_to, steps, kept: set[Cell]) -> list[tuple]:
     """The slab between the beams behind a slanted wall and the wall, as in _bumps, with its depth."""
     out = []
-    for (x1, y1, x2, y2), x, y in steps:
+    for (x1, y1, x2, y2), x, y, real in steps:
         deep = _depth(x2 - x1, y2 - y1)
-        if deep < building.BUMP[0]:
+        if real or deep < building.BUMP[0]:
             continue
         d = "x" if x2 - x1 >= y2 - y1 else "y"
         at, along = (ys, xs) if d == "x" else (xs, ys)
@@ -367,6 +376,23 @@ def _some(count: int, one: str, many: str | None = None) -> str:
 
 def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual") -> dict[str, Any]:
     """The form fields of building.py for one drawing per storey, what was decided, and the plan to show first."""
+    if not any(min(abs(w[0] - w[2]), abs(w[1] - w[3])) > 1e-6 for walls in plans for w in walls):
+        return _structure(plans, spacing, 0.0)
+    longest = min(max(layout.rule(spacing)[1], 4.0), 6.0)
+    try:
+        got = _structure(plans, spacing, longest)
+    except SketchError:
+        got = None
+    # Without slanted beams if one of them does not find its columns and beams.
+    return got if got and _fits(got["changes"]) else _structure(plans, spacing, 0.0)
+
+
+def _fits(changes) -> bool:
+    b = building._settle({"use": "home", "walls": "brick", "zone": "V", "soil": "medium", "sbc": 200, "storeyHeight": 3.0, **changes})
+    return len(building._shape(b)["slants"]) == len({tuple(o[:5]) for o in changes["slants"]})
+
+
+def _structure(plans, spacing, longest: float) -> dict[str, Any]:
     many = len({str(p) for p in plans}) > 1
     lines, slants = [], []
     for s, walls in enumerate(plans, 1):
@@ -374,7 +400,7 @@ def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual")
         if len(walls) > MAX_WALLS:
             raise SketchError(f"Use at most {MAX_WALLS} walls{where}.", storey=s)
         try:
-            walls, *slant = _slants(walls) if many or s == 1 else (lines_of, *slants[0])
+            walls, *slant = _slants(walls, longest) if many or s == 1 else (lines_of, *slants[0])
             lines_of = walls
             slants.append(slant)
             down, across = _tidy(walls)
@@ -403,7 +429,7 @@ def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual")
     for s, plan in enumerate(read, 1):
         # Beams stay behind a slanted wall.
         behind = set(plan.cells)
-        for (x1, y1, x2, y2), _, _ in slants[s - 1][0]:
+        for (x1, y1, x2, y2), _, _, _ in slants[s - 1][0]:
             corner = {(i, j) for i, j in behind if xs_to[x1] <= xs[i] < xs_to[x2] and ys_to[y1] <= ys[j] < ys_to[y2]}
             if building.BUMP[0] <= _depth(x2 - x1, y2 - y1) and len(layout._areas(behind - corner, set())) == 1:
                 behind -= corner
@@ -426,7 +452,9 @@ def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual")
     under = {(*c, s) for c, h in tall.items() for s in range(1, h) if c not in rooms[s - 1]}
     walls = {e for plan in read for e in plan.inner()} | {e for plan in read for e in plan.outline()} | {e for cells in rooms for e in layout.outline(cells)}
     got = layout.arrange(xs, ys, tall, under, {e for e in walls if any(c in tall for c in read[0]._sides(e))}, spacing,
-                         ends=[{(xs if d == "x" else ys)[k] for rows in bumps for d2, _, a, z, *_ in rows if d2 == d for k in (a, z)} for d in "xy"])
+                         ends=[{(xs if d == "x" else ys)[k] for rows in bumps for d2, _, a, z, *_ in rows if d2 == d for k in (a, z)}
+                               | {to[v] for steps, *_ in slants for box, _, _, real in steps if real for v in (box[n], box[n + 2])} for n, (d, to) in enumerate((("x", xs_to), ("y", ys_to)))],
+                         stay={(xs_to[p], ys_to[q]) for steps, *_ in slants for (x1, y1, x2, y2), x, y, real in steps if real for p, q in ((x1 + x2 - x, y), (x, y1 + y2 - y))})
     gx, gy = got.pop("lines")
     if max(len(gx), len(gy)) - 1 > building.MAX_BAYS:
         raise SketchError("This plan has too many different wall lines for now. Line up walls that nearly face each other, or draw a smaller part.")
@@ -437,6 +465,12 @@ def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual")
             line, out = g_at.index(at[n]), round(deep or abs(at[end] - at[n]), 3)
             for k in range(g_along.index(along[a]), g_along.index(along[z])):
                 hung.append([d, k, line, s, out] if d == "x" else [d, line, k, s, out])
+    tilted = []
+    for s, (steps, *_) in enumerate(slants, 1):
+        for (x1, y1, x2, y2), x, y, real in steps:
+            if real:
+                corner = ("t" if y == y2 else "b") + ("l" if x == x2 else "r")
+                tilted.append([corner, gx.index(xs_to[x1]), gy.index(ys_to[y1]), gx.index(xs_to[x2]) - 1, gy.index(ys_to[y2]) - 1, s])
     spare = [sum(plan.area(c) for c in kept - plan.cells) for plan, kept in zip(read, rooms)]
     # Inner walls only count as weight. One figure covers all floors, so the heaviest is used.
     lengths = [sum(plan.length(e) for e in plan.inner()) + slant[1] for plan, slant in zip(read, slants)]
@@ -458,9 +492,11 @@ def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual")
     if max(lengths):
         why.append(f"{lengths[0]:.0f} m of inner walls are counted as weight, spread over the floor. You can move them later. To put a beam under one, use Split." if not many else
                    "Inner walls are counted as weight, spread over the floor. The floor with the most walls sets the figure for all floors, which is on the safe side.")
-    outside = max(slant[2] for slant in slants)
-    if outside:
-        why.append(f"Beams run across and down only, so behind {_some(outside, 'slanted outside wall')} they step back in corners, and the slab sticks out from them to the wall. "
+    if tilted:
+        count = len({tuple(o[:5]) for o in tilted})
+        why.append(f"{_some(count, 'slanted beam runs', 'slanted beams run')} from column to column under your slanted outside walls, and the floor behind {'it' if count == 1 else 'them'} is a triangle.")
+    if any(not real for steps, *_ in slants for *_, real in steps):
+        why.append(f"Beams run across and down only, so behind a slanted outside wall that is short or hardly slants they step back in corners, and the slab sticks out from them to the wall. "
                    "The plan and the 3D view show those corners square. An engineer may prefer one slanted beam from column to column.")
     if under:
         why.append("Some upper rooms stand over open ground. Their columns go straight down to footings, so nothing hangs in the air.")
@@ -477,11 +513,11 @@ def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual")
                    + (f"Narrow notches are closed, which adds {max(spare):.1f} m² of floor. " if max(spare) > 0.05 else "") + "Check the amber circles.")
     if any(plan.apart() for plan in read):
         why.append("Some walls do not close off a room, so they were left out. Check the amber circles.")
-    return {"changes": {**got, "splits": [], "partitions": [], "inner": round(inner, 3), "balconies": [], "bumps": hung, "sizes": {}},
+    return {"changes": {**got, "splits": [], "partitions": [], "inner": round(inner, 3), "balconies": [], "bumps": hung, "slants": tilted, "sizes": {}},
             "origin": [gx[0], gy[0]], "why": why, "marks": marks,
             "frame": {"xs": gx, "ys": gy, "tall": [[i, j, next((h for a, b, h in got["off"] if (a, b) == (i, j)), floors)]
                                                    for i in range(len(gx) - 1) for j in range(len(gy) - 1) if [i, j, 0] not in got["off"]],
-                      "open": got["open"], "bumps": hung, "columns": columns, "beams": pieces}}
+                      "open": got["open"], "bumps": hung, "columns": columns, "beams": pieces, "slants": tilted}}
 
 
 def _spans(columns, beams) -> list[float]:

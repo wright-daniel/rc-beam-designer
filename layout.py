@@ -193,11 +193,11 @@ def _snapped(boxes: list[Box], fixed: tuple[list[float], list[float]]) -> list[B
 
 
 def arrange(xs: list[float], ys: list[float], tall: dict[Cell, int], opened: set[tuple[int, int, int]], inner: set[Edge], spacing: Spacing = "usual",
-            zone: str = "V", ends=((), ())) -> dict[str, Any]:
+            zone: str = "V", ends=((), ()), stay=()) -> dict[str, Any]:
     """xs, ys: positions of lines through every turn of the outlines and every
     inner wall, m. tall: storeys over each cell. opened: (i, j, storey) without
     walls. ends: positions in xs and ys that need a line but no beam, where a
-    balcony ends. Returns the fields of building.py, with the beams and columns to show."""
+    balcony ends. stay: (x, y) of columns that a slanted beam stands on. Returns the fields of building.py, with the beams and columns to show."""
     cells = {c for c, h in tall.items() if h}
     top = max(tall.values())
     walls: set[Edge] = set()
@@ -227,7 +227,7 @@ def arrange(xs: list[float], ys: list[float], tall: dict[Cell, int], opened: set
         slabs += new
     needed = tuple(sorted({at[n[k]] for n in turns} | set(ends[k])) for k, at in enumerate((xs, ys)))
     slabs = _snapped(slabs, needed)
-    return _grid(xs, ys, needed, slabs, tall, opened, spacing, zone)
+    return _grid(xs, ys, needed, slabs, tall, opened, spacing, zone, stay)
 
 
 def choices(make) -> list[dict[str, Any]]:
@@ -258,7 +258,7 @@ def _turns(beams: set[Edge], node: Cell) -> bool:
     return any(x + y) and not (all(x) and not any(y) or all(y) and not any(x))
 
 
-def _grid(old_x, old_y, needed, slabs, tall, opened, spacing, zone) -> dict[str, Any]:
+def _grid(old_x, old_y, needed, slabs, tall, opened, spacing, zone, stay=()) -> dict[str, Any]:
     """The slabs on grid lines, and the columns under them."""
     gx = sorted({v for b in slabs for v in (b[0], b[2])} | set(needed[0]))
     gy = sorted({v for b in slabs for v in (b[1], b[3])} | set(needed[1]))
@@ -277,8 +277,9 @@ def _grid(old_x, old_y, needed, slabs, tall, opened, spacing, zone) -> dict[str,
     out = {"xs": gaps(gx), "ys": gaps(gy), "floors": top, "off": [[*c, h] for c, h in sorted(high.items()) if h < top],
            "open": [[*c, s] for c, old in sorted(was.items()) for s in range(1, high[c]) if (*old, s) in opened], "goneBeams": gone_beams}
     nodes = {(i + a, j + b) for (i, j), h in high.items() if h for a in (0, 1) for b in (0, 1)}
-    keep = {n for n in nodes if _turns(beams, n)}
-    out["goneColumns"] = _thin(out, nodes, keep, beams, gx, gy, spacing, zone)
+    fixed = {n for n in nodes if any(abs(gx[n[0]] - x) < 1e-6 and abs(gy[n[1]] - y) < 1e-6 for x, y in stay)}
+    keep = {n for n in nodes if _turns(beams, n)} | fixed
+    out["goneColumns"] = _thin(out, nodes, keep, beams, gx, gy, spacing, zone, fixed)
     gone = {(i, j) for i, j, _ in out["goneColumns"]}
     out["columns"] = [[gx[i], gy[j]] for i, j in sorted(nodes - gone)]
     out["beams"] = _straight(beams, gx, gy)
@@ -301,7 +302,7 @@ def _straight(beams: set[Edge], gx, gy) -> list[list[float]]:
     return out
 
 
-def _thin(fields, nodes, keep, beams, gx, gy, spacing, zone) -> list[list[int]]:
+def _thin(fields, nodes, keep, beams, gx, gy, spacing, zone, fixed) -> list[list[int]]:
     """Columns left out: where no beams meet, and those too close to others where a beam can run on past them."""
     _, longest, close, _, longest_y = rule(spacing)
     longest = max(longest, longest_y)
@@ -309,7 +310,7 @@ def _thin(fields, nodes, keep, beams, gx, gy, spacing, zone) -> list[list[int]]:
     # Straight runs longer than one beam can be keep a column in between.
     shape = building._shape(b)
     left = set(keep) | {n for n in nodes - keep if n not in shape["gone"]}
-    refused: set[Cell] = set()
+    refused: set[Cell] = set(fixed)
     while True:
         near = []
         for d in "xy":

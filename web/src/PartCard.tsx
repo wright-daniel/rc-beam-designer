@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { partAdvice } from './api'
 import { NoAnswer } from './Compare'
 import type { BuildingBeam, BuildingLoads, Changes, EconomyData, GroundBeam, Lift, Member, Part, Stair, Suggestions, Tank, Wall } from './api'
-import { NEW_BALCONY, cutRange, floorName, piecesOf, roomAt, sizeOf } from './grid'
+import { NEW_BALCONY, cutCorner, cutRange, floorName, piecesOf, roomAt, sizeOf, slantsOf, squareCorner } from './grid'
 import type { Grid, LiftWish, Pick, StairWish, TankWish } from './grid'
 import { PartBars } from './BarDrawing'
 import { FootingSection } from './FootingSection'
@@ -350,7 +350,7 @@ function TieCard({ tie, loads, part, onSize, onDelete }: { tie: GroundBeam; load
       <PartBars part={part} loads={loads} />
       {forces && <p className="row-note">With load factors: bending {fmt(forces.sag, 0)} kN·m in the span and {fmt(forces.hog, 0)} kN·m at the columns, shear {fmt(forces.shear, 0)} kN{forces.axial ? `, and a pull or push of ${fmt(forces.axial, 0)} kN in an earthquake` : ''}.</p>}
       {tie.kind === 'strap' ? <p className="row-note">The app sets its size with the footing. It goes away if you give the footing more room outside the columns.</p> : <SizeRow id={tie.id} lists={[WIDTHS, DEPTHS]} names={['Width', 'Depth']} size={[tie.b, tie.D]} auto={tie.auto} mine={tie.mine} onSize={onSize} />}
-      {tie.kind !== 'strap' && <div className="size-boxes"><button type="button" className="secondary danger" onClick={onDelete}>Take this beam out</button></div>}
+      {tie.id.endsWith('/t') && tie.at && <div className="size-boxes"><button type="button" className="secondary danger" onClick={onDelete}>Take this beam out</button></div>}
     </section>
   )
 }
@@ -497,19 +497,23 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
   const over = (n: number, roof: boolean) => `Over ${floorName(n).toLowerCase()} floor${roof ? ', roof' : ''}`
   const mark = (n: number) => (n === level ? 'now' : undefined)
   const here = floorName(level).toLowerCase()
+  const name = (slab ?? beam ?? column)!.id.replace(/\/.*/, '')
+  const [first, last] = name.split('-').map((n) => [n.charCodeAt(0) - 65, Number(n.slice(1)) - 1])
+  const cutOff = slab && !slab.triangle && !slab.strip && last ? cutCorner(grid, { i: first[0], j: first[1], p: last[0] - 1, q: last[1] - 1 }) : null
   const leave = column ? [
     { text: 'Take this column out', label: `Took out column ${column.id}`, grid: { ...grid, goneColumns: { ...grid.goneColumns, [column.at.join(',')]: 1 } } },
     ...(level > 1 && column.storeys.length >= level ? [{ text: `Only from the ${here} floor up`, label: `Took out column ${column.id} from the ${here} floor up`, grid: { ...grid, goneColumns: { ...grid.goneColumns, [column.at.join(',')]: level } } }] : []),
-  ] : frame && !frame.long ? [{
+  ] : frame?.slant ? [{ text: 'Take the slanted wall out', label: `Took out the slanted wall ${name}`, grid: { ...grid, slants: Object.fromEntries(slantsOf(grid).filter((t) => t.beam !== frame.id).map((t) => [t.key, true as const])) } }] : frame && !frame.long ? [{
     text: `Take this beam out, over the ${here} floor`, label: `Took out beam ${frame.id}, ${here} floor`,
     grid: { ...grid, goneBeams: { ...grid.goneBeams, ...piecesOf(frame.from[0], frame.from[1], frame.to[0], frame.to[1], level) } },
   }] : []
   return (
     <section className="card part">
-      <h2>{slab ? `Slab ${slab.id}` : inner ? `${byLift ? 'Beam at the lift' : byStair ? 'Beam at the stair' : 'Extra beam'} in room ${room}` : beam ? `Beam ${beam.id}` : `Column ${column!.id}`}</h2>
+      <h2>{slab ? `Slab ${name}${slab.triangle ? ', behind a slanted wall' : ''}` : frame?.slant ? `Slanted beam ${name}` : inner ? `${byLift ? 'Beam at the lift' : byStair ? 'Beam at the stair' : 'Extra beam'} in room ${room}` : beam ? `Beam ${beam.id}` : `Column ${column!.id}`}</h2>
       <p className="row-note">
-        {slab && `${slab.cut ? 'Larger half ' : ''}${fmt(slab.lx, 2)} × ${fmt(slab.ly, 2)} m, ${loads.slab} mm thick`}
-        {beam && `${fmt(beam.span, 2)} m long${inner ? '. It rests on the beams at its ends, not on columns.' : frame?.long ? '. Other beams rest on it.' : ''}`}
+        {slab?.triangle && `A triangle with sides of ${fmt(slab.lx, 2)} and ${fmt(slab.ly, 2)} m, ${loads.slab} mm thick. It rests on the slanted beam and on the two straight beams behind it, and is designed as the square slab with the same circle inside.`}
+        {slab && !slab.triangle && `${slab.cut ? 'Larger half ' : ''}${fmt(slab.lx, 2)} × ${fmt(slab.ly, 2)} m, ${loads.slab} mm thick`}
+        {beam && `${fmt(beam.span, 2)} m long${frame?.slant ? ', from column to column, under the slanted outside wall' : inner ? '. It rests on the beams at its ends, not on columns.' : frame?.long ? '. Other beams rest on it.' : ''}`}
         {column && `${fmt(total(column.footing), 0)} kN on its footing, ${column.storeys.length} storey${column.storeys.length > 1 ? 's' : ''} high`}
       </p>
       <Result part={part} />
@@ -562,6 +566,8 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
         {column && !shared && footing?.line !== 'pile' && footing?.line !== 'strap' && footing?.line !== 'stuck' && <button type="button" className="secondary" onClick={() => open('footing', footing?.send ?? column.footing.send, `column ${column.id}`)}>Open its footing</button>}
       </div>
       {beam && beam.levels.some((l) => l.points.length > 0) && <p className="row-note">It also holds the end of an extra beam, or a column above, as a point load.</p>}
+      {cutOff && <div className="size-boxes"><button type="button" className="secondary" onClick={() => onGrid(cutOff, `Cut the corner off room ${name}`)}>Cut this corner off with a slanted wall</button></div>}
+      {(slab?.triangle || frame?.slant) && <div className="size-boxes"><button type="button" className="secondary" onClick={() => onGrid(squareCorner(grid, picked!.id), `Made corner ${name} square`)}>Make this corner square again</button></div>}
       {leave.length > 0 && <Remove key={`remove ${picked!.id} ${level}`} options={leave} onTry={onTry} onDo={onGrid} />}
     </section>
   )
