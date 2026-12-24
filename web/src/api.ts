@@ -411,7 +411,7 @@ export interface BeamResponse extends DesignResponse {
 
 /** A regular building on a column grid (building.py). Gaps in m; `off` lists rooms with fewer storeys ([i, j, storeys]), `sizes` the members sized by hand (mm). */
 export interface BuildingInput {
-  xs: number[]; ys: number[]; off: number[][]; footDepth: number
+  xs: number[]; ys: number[]; off: number[][]; footDepth: number; pileDia: number | null; pileLength: number | null; pileSafe: number | null
   open: number[][]; splits: (number | string)[][]; partitions: number[][]; balconies: (number | string)[][]; bumps: (number | string)[][]
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
@@ -468,7 +468,9 @@ export interface Part {
   columns?: string[]; rect?: [number, number, number, number]
   /** Footings: designed thickness in mm, and heights in m from the ground, which is 0. bed: underside of the levelling concrete. */
   /** Footings of one column: middle of the footing from the column in mm (x, y), how far the steady load leans in mm, and what the shape is for. */
-  off?: [number, number]; lean?: [number, number]; line?: 'lean' | 'narrow' | 'strap' | 'stuck' | 'raft'
+  off?: [number, number]; lean?: [number, number]; line?: 'lean' | 'narrow' | 'strap' | 'stuck' | 'raft' | 'pile'
+  /** On piles: middle of each on the plan in m, and what they have in common: mm, m, and kN on the one that carries most. */
+  piles?: [number, number][]; pile?: { dia: number; length: number; most: number }
   /** A raft: its rectangles on the plan in m, side by side, and their area in m². */
   shape?: [number, number, number, number][]; area?: number
   thick?: number; levels?: { top: number; bottom: number; bed: number }
@@ -562,11 +564,15 @@ export interface BuildingLoads {
   clashes?: { a: string; b: string; gap: number }[]
   /** One slab under everything: chosen by the user, or because other footings would not do. */
   raft?: 'asked' | 'needed' | 'walls' | 'impossible' | null
+  /** The piles under the building: mm, m, safe load of one in kN, and if that comes from a soil report. */
+  piles?: { dia: number; length: number; safe: number; count: number; given: boolean; bad: number } | null
 }
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */
 export interface Quantities {
-  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed' | 'tie' | 'stair' | 'lift' | 'core' | 'tank'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
+  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'pile' | 'bed' | 'tie' | 'stair' | 'lift' | 'core' | 'tank'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
+  /** Metres of bored pile of one diameter. */
+  bored?: { dia: number; length: number } | null
   /** Parts whose design gave no bars to count. */
   missing: number
   /** Usual rates in rupees, and what is added for waste (spill) and for laps and waste of steel, in %. */

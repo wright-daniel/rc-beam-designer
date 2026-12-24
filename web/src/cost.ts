@@ -188,11 +188,16 @@ export function estimate(q: Quantities, form: Form, today: string): Estimate {
   const { dug, back } = q.earth ?? { dug: 0, back: 0 }
   add('dig', 'Digging for footings and ground beams', 'm³', 0, dug, 0, [], [{ key: 'helper', amount: W.dig.helper }], { equipment: W.dig.machine, material: W.dig.sundries }, `CPWD ${W.dig.item}`)
   add('fill', 'Filling back and ramming', 'm³', 0, back, 0, [], [{ key: 'helper', amount: W.fill.helper }], { material: W.fill.sundries }, `CPWD ${W.fill.item}`)
+  if (q.bored) {
+    const widths = Object.keys(W.bore) as (keyof typeof W.bore)[]
+    const near = widths.reduce((a, b) => (Math.abs(Number(b) - q.bored!.dia) < Math.abs(Number(a) - q.bored!.dia) ? b : a)), b = W.bore[near]
+    add('bore', `Boring the ${q.bored.dia} mm piles`, 'm', 0, q.bored.length, 0, [], [{ key: 'mason', amount: b.mason }, { key: 'helper', amount: b.helper }], { material: b.money, equipment: b.machine }, `CPWD ${b.item}`)
+  }
   add('lean', 'Lean concrete under the footings', 'm³', 1, m3('bed'), percent.spill, leanMix, [{ key: 'mason', amount: lean.mason }, { key: 'helper', amount: lean.helper }],
     { material: lean.sundries, equipment: lean.vibrator + (mix === 'site' ? lean.plant : 0) }, `CPWD ${lean.item}`, all.concrete)
   const extras = { material: place.sundries + (mix === 'site' ? recipe!.additive : 0) }
   const plant = mix === 'site' ? recipe!.plant : 0
-  add('low', `${grade} concrete up to the ground`, 'm³', 1, m3('footing', 'tie', 'lift'), percent.spill, concrete, crew, { ...extras, equipment: place.pump + place.vibrator + plant }, `CPWD ${place.items}`, all.concrete)
+  add('low', `${grade} concrete up to the ground`, 'm³', 1, m3('footing', 'pile', 'tie', 'lift'), percent.spill, concrete, crew, { ...extras, equipment: place.pump + place.vibrator + plant }, `CPWD ${place.items}`, all.concrete)
   add('high', `${grade} concrete above the ground`, 'm³', 1, m3('column', 'beam', 'slab', 'stair', 'core', 'tank'), percent.spill, concrete, crew, { ...extras, equipment: place.pumpHigh + place.vibrator + plant }, `CPWD ${place.items}`, all.concrete)
   const kg = sum(q.kinds.flatMap((k) => k.steel.map((s) => s.kg)))
   add('steel', 'Steel bars, cut, bent and tied', 'kg', 0, kg, percent.laps, [{ key: 'steel', amount: 1 }], [{ key: 'bender', amount: W.steel.bender }, { key: 'helper', amount: W.steel.helper }], { material: W.steel.sundries }, `CPWD ${W.steel.item}`, all.steel)
@@ -237,6 +242,7 @@ export function estimate(q: Quantities, form: Form, today: string): Estimate {
   if (q.fy !== 500 && !all.steel) guesses.push(`Your design uses Fe${q.fy} bars. The price is for Fe500D, as there is no price for Fe${q.fy}.`)
   if (delivery === null && open.length) guesses.push('Delivery to your site is not counted. Ask your suppliers if it is in their price.')
   if (form.mix === 'site' && mix === 'ready') guesses.push(`Mixing on site is not worked out for ${grade}, so ready-mix is used.`)
+  if (q.bored) guesses.push('Bringing the boring machine to your site, the deep soil test and the pile load test are not counted. Ask a piling company for a quote.')
   if (q.missing) guesses.push(`The steel of ${q.missing} part${q.missing > 1 ? 's' : ''} without a working design is missing.`)
   return { items, shopping, missing, material, labour, equipment, allIn, waste, delivery, overhead, tax, contingency, total,
     low: Math.max(total + down * load - wasted, 0), high: total + up * load + wasted, fromPrices: ((up - down) / 2) * load, fromAmounts: wasted,
@@ -249,9 +255,9 @@ export function estimate(q: Quantities, form: Form, today: string): Estimate {
 /** Where the money goes, by kind of part, with everything on top shared out. */
 export function byKind(q: Quantities, e: Estimate): { kind: Quantities['kinds'][number]['kind']; cost: number }[] {
   const of = (id: string) => e.items.find((i) => i.id === id)?.rate ?? 0
-  const low = ['footing', 'tie', 'lift']
+  const low = ['footing', 'pile', 'tie', 'lift']
   const own = q.kinds.map((k) => ({ kind: k.kind,
-    cost: k.concrete * of(k.kind === 'bed' ? 'lean' : low.includes(k.kind) ? 'low' : 'high') + sum(k.steel.map((s) => s.kg)) * of('steel')
+    cost: (k.kind === 'pile' && q.bored ? q.bored.length * of('bore') : 0) + k.concrete * of(k.kind === 'bed' ? 'lean' : low.includes(k.kind) ? 'low' : 'high') + sum(k.steel.map((s) => s.kg)) * of('steel')
       + k.form * of(`form-${k.kind === 'tie' ? 'beam' : k.kind === 'tank' ? 'slab' : k.kind === 'core' ? 'column' : k.kind === 'lift' ? 'footing' : k.kind === 'bed' ? 'footing' : k.kind}`) }))
   const parts = sum(own.map((k) => k.cost))
   return own.filter((k) => k.cost > 0).map((k) => ({ ...k, cost: parts ? (k.cost / parts) * e.total : 0 })).sort((a, b) => b.cost - a.cost)

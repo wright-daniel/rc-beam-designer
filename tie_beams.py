@@ -40,13 +40,15 @@ LINKS = [(legs, dia) for legs in (2, 4) for dia in (8, 10)]
 NAMES = {"plinth": "Plinth beam", "tie": "Foundation tie beam", "strap": "Strap beam"}
 
 
-def suggest(zone: str, soil_kind: str | None, wall: bool) -> tuple[str | None, str]:
+def suggest(zone: str, soil_kind: str | None, wall: bool, piles: bool = False) -> tuple[str | None, str]:
     """The kind of beam that two neighbouring columns need in the ground, and why. None: no need."""
     must = ties_needed(zone, soil_kind)
     if wall:
-        return "plinth", "It carries the ground floor wall." + (f" It also ties the footings together, which zone {zone} asks for." if must else "")
+        return "plinth", "It carries the ground floor wall." + (f" It also ties the footings together, which zone {zone} asks for." if must else " It also holds the pile caps in place." if piles else "")
     if must:
         return "tie", f"No wall stands here, but in earthquake zone {zone} footings must be tied together (IS 1893 Cl. 7.12.1)."
+    if piles:
+        return "tie", "Pile caps are held in place by beams both ways."
     if soil_kind in SOFT:
         return "tie", "This soil can sink unevenly. The beam keeps the two footings together."
     return None, f"No wall stands here, and zone {zone} does not ask for a tie."

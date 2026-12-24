@@ -53,10 +53,12 @@ import frame
 import quantities
 import raft
 import lift
+import piles
 import stairs
 import tank
 import tie_beams
 from bar_detail import beam_detail, column_detail
+from column_design_rc import breakdown, verdict as column_verdict
 from load_path import from_column
 from service import beam_service, column_footing_service, slab_service
 from footing_shared import design_shared
@@ -448,7 +450,7 @@ def _at_line(b, r, name, form, over, limits, at, single, clock) -> dict[str, Any
         k = "xy".index(d)
         inside = [n for n in next_to[d] if (at[n][k] - here[k]) * side < 0]
         if side == 2 or not inside:
-            return _stuck(name, single[name], here, "There is no column further inside to hold it with a strap beam. It needs a raft, or piles designed by an engineer.")
+            return _stuck(name, single[name], here, "There is no column further inside to hold it with a strap beam. It needs a raft, or piles.")
         far = inside[0]
         span = abs(at[far][k] - here[k])
         # A column on the opposite line has its footing off its middle too.
@@ -478,7 +480,7 @@ def _at_line(b, r, name, form, over, limits, at, single, clock) -> dict[str, Any
     _done.move_to_end(key)
     d = _done[key]
     if d is None:
-        return _stuck(name, single[name], here, "No footing fits between the plot line and the next one, even with a strap beam. It needs a raft, or piles designed by an engineer.")
+        return _stuck(name, single[name], here, "No footing fits between the plot line and the next one, even with a strap beam. It needs a raft, or piles.")
     rect = [0.0] * 4
     for k, w in enumerate("xy"):
         long = d["size"][w]
@@ -582,6 +584,42 @@ def _raft_design(b: dict[str, Any], r: dict[str, Any], forms: dict[str, dict[str
     shape = d["shape"]
     return {"columns": [c["id"] for c in r["columns"]], "way": "raft", "design": d,
             "rect": (min(s[0] for s in shape), min(s[1] for s in shape), max(s[2] for s in shape), max(s[3] for s in shape))}
+
+
+def _pile_design(b: dict[str, Any], r: dict[str, Any], forms: dict[str, dict[str, Any]], at: dict[str, tuple[float, float]], limits: list[float | None], clock: Clock) -> dict[str, Any]:
+    """Piles with a cap under every column, as bases for foundations.py, and what they have in common."""
+    cols = []
+    for c in r["columns"]:
+        need = request("footing", forms[c["id"]])
+        low = r["frame"]["columns"][c["id"]][0]
+        high = r["footDepth"] + r["tall"][0]
+        # The sideways push at the foot: the moments at both ends over the height. The foot takes half of the top's.
+        push = {f"{k}{load}": 1.5 * low[f"{k}{load}"] / high for k in "xy" for load in ("Dead", "Live")}
+        push.update({f"{k}Eq": (low[f"eq{k.upper()}"] + low[f"base{k.upper()}"]) / high for k in "xy"})
+        soil, strength = piles.cases(need, push)
+        cols.append({"id": c["id"], "at": [round(v, 4) for v in at[c["id"]]], "size": c["size"], "soil": soil, "strength": strength,
+                     **{k: need[k] for k in ("colB", "colD", "colFck", "colBarDia", "colBars", "fck", "fy", "depth")}})
+    asked = [cols, b.get("soilKind"), need["sbc"], b.get("water"), limits, *(b.get(k) for k in ("pileDia", "pileLength", "pileSafe"))]
+    key = "pile" + json.dumps(asked, sort_keys=True)
+    if key not in _done:
+        made = _done.setdefault(f"half {key}", {})
+        _done[key] = piles.design(cols, piles.soil(b.get("soilKind"), need["sbc"], b.get("water")), limits, b.get("pileDia"), b.get("pileLength"), b.get("pileSafe"), clock.check, made)
+        del _done[f"half {key}"]
+    _done.move_to_end(key)
+    d = _done[key]
+    bases = [{"columns": [name], "way": None, "rect": f["rect"], "design": _say_piles(d, f)} for name, f in d["feet"].items()]
+    return {"bases": bases, "said": {"dia": d["dia"], "length": d["length"], "safe": round(d["safe"]), "count": sum(f["n"] for f in d["feet"].values()),
+                                     "given": b.get("pileSafe") is not None, "bad": d["bad"]}}
+
+
+def _say_piles(d: dict[str, Any], f: dict[str, Any]) -> dict[str, Any]:
+    g, u = f["cap"], f["under"]
+    verdict, reason = column_verdict(breakdown(f["checks"], piles.GROUPS), "pile foundation")
+    bars = [("Size", f"{g['L']:g} × {g['B']:g} mm cap, {g['D']:g} mm thick"), ("Piles", f"{f['layout']}, {d['dia']} mm wide and {d['length']:g} m long"),
+            ("Bars in each pile", u["bars"]), ("Rings round them", u["rings"]),
+            ("Bottom bars across the plan", g["sets"]["x"]["notation"]), ("Bottom bars down the plan", g["sets"]["y"]["notation"]), ("Top bars both ways", g["upper"]["notation"])]
+    return {"verdict": verdict, "reason": reason, "use": max(u["most"] / d["safe"], 0.0), "bars": [{"label": a, "text": t} for a, t in bars], "fails": _failing(f["checks"]),
+            "base": [g["L"], g["B"]], "thick": g["D"], "kg": g["kg"], "line": "pile", "piles": f["piles"], "pile": {"dia": d["dia"], "length": d["length"], "most": round(u["most"]), "kg": u["kg"]}}
 
 
 def _core_on_raft(b, r, one, lines) -> dict[str, Any]:
@@ -862,9 +900,11 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
     cores = [one for one in r["lifts"] if one["core"]]
     if cores:  # they would turn over on a footing of their own
         asked = "raft"
-    bases = foundations.arrange(columns, lambda ids, way, widest: _shared_design(ids, way, widest, forms, at, clock), "auto" if asked == "raft" else asked) if columns and asked != "raft" else [c["base"] for c in columns.values()]
-    bases = [*bases, *edge]
+    bored = _pile_design(b, r, forms, at, limits, clock) if asked == "pile" else None
+    bases = bored["bases"] if bored else foundations.arrange(columns, lambda ids, way, widest: _shared_design(ids, way, widest, forms, at, clock), "auto" if asked == "raft" else asked) if columns and asked != "raft" else [c["base"] for c in columns.values()]
+    bases = [*bases, *(() if bored else edge)]
     r["raft"] = None
+    r["piles"] = bored and bored["said"]
     trouble = [x for x in bases if x["design"]["verdict"] != "SAFE"]
     if asked == "raft" or (asked == "auto" and (trouble or foundations.clashes(bases))):
         one = _raft_design(b, r, forms, at, limits, clock)
@@ -873,7 +913,7 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
             r["raft"] = "walls" if cores else "asked" if asked == "raft" else "needed"
         elif asked == "raft":
             r["raft"] = "impossible"
-    straps = {t["id"]: t for x in edge for t in x.get("straps", [])}
+    straps = {t["id"]: t for x in (() if bored else edge) for t in x.get("straps", [])}
     names = [("-".join((x["columns"][0], x["columns"][-1])) if len(x["columns"]) > 1 else x["columns"][0]) for x in bases]
     out = [p for p in parts if p["kind"] != "footing"]
     feet = []
@@ -894,7 +934,7 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
                  "send": {k: sum(forms[c][k] for c in x["columns"]) for k in ("pDead", "pLive")}, **d}
         if _over(x["rect"], limits) and p["verdict"] == "SAFE":
             p["fails"] = [*p["fails"], {"name": "Room up to the plot line", "status": "UNSAFE", "required": None, "provided": None, "unit": ""}]
-            p.update(verdict="UNSAFE", reason="This footing goes past the plot line. Use a raft, or other columns.")
+            p.update(verdict="UNSAFE", reason="The cap over these piles goes past the plot line. Use a raft, or move the columns further in." if bored else "This footing goes past the plot line. Use a raft, piles, or other columns.")
         feet.append({**p, "columns": x["columns"], "rect": [round(v, 3) for v in x["rect"]]})
         if len(x["columns"]) == 1:
             feet[-1]["off"] = [round(1000 * ((x["rect"][k] + x["rect"][k + 2]) / 2 - at[name][k])) for k in (0, 1)]
@@ -957,6 +997,8 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
         p["big"] = p["id"] in big and p["state"] == "ok"
         p.pop("kg", None)
         p.pop("base", None)
+        if p.get("pile"):
+            p["pile"].pop("kg", None)
         if p["kind"] == "footing" and p.get("thick"):
             # Heights in m from the ground, which is 0: the one depth the user gives is the underside of the footing.
             under = r["footDepth"]
@@ -1058,13 +1100,18 @@ def _foot_todo(r, parts) -> dict[str, Any]:
         why = "One slab under the whole building, because the concrete lift walls need it to stand on. " if r["raft"] == "walls" else "One slab under the whole building, because separate or shared footings would touch or not pass on this soil. " if r["raft"] == "needed" else "One slab under the whole building. "
         return {"name": "Raft foundation", "done": False, "text": why + ("It passes its own checks" if slab["state"] == "ok" else slab["reason"].rstrip(".")) +
                 ". It is worked out as a stiff slab, strip by strip (IS 2950). An engineer should confirm it with a plate analysis and the soil report, and check how much the building settles."}
+    if one := r.get("piles"):
+        text = f"{one['count']} bored piles, {one['dia']} mm wide and {one['length']:g} m long, each allowed to carry {one['safe']:g} kN"
+        text += " (from your soil report). " if one["given"] else ". That load is worked out from the soil near the surface, taken to be no better further down. "
+        text += "Have the soil bored to well below the piles, and test-load a pile before the rest are made (IS 2911 Part 4). How much the building settles, and new fill that sinks and hangs on the piles, are not worked out."
+        return {"name": "Pile foundation", "done": False, "text": text}
     name = "Room between the footings"
     if r.get("raft") == "impossible":
         return {"name": name, "done": False, "text": "A raft cannot be worked out for this plan. It needs columns on at least two lines each way, and room around the outer columns. The footings are kept separate."}
     if r["clashes"]:
         c = r["clashes"][0]
         return {"name": name, "done": False, "text": f"{len(r['clashes'])} pair{'s' if len(r['clashes']) > 1 else ''} of footings would touch, such as {c['a']} and {c['b']}. "
-                "Join them, use a raft (one slab under the whole building), or use other columns."}
+                "Join them, use a raft (one slab under the whole building), use piles, or use other columns."}
     joined = sum(len(p.get("columns") or []) > 1 for p in parts)
     return {"name": name, "done": True, "text": f"Every footing has at least {1000 * foundations.CLEAR:.0f} mm around it."
             + (f" {joined} footing{'s are' if joined > 1 else ' is'} shared by columns whose own footings would touch." if joined else "")}

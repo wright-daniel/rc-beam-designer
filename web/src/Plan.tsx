@@ -72,7 +72,9 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
   const X = at(grid.xs), Y = at(grid.ys)
   const W = X[X.length - 1], H = Y[Y.length - 1]
   const hung = [...Object.entries(grid.balconies), ...Object.entries(grid.bumps)].filter(([key]) => key.endsWith(`,${level}`)).map(([, out]) => out)
-  const ring = tool === 'rooms' || tool === 'balcony' ? RING : hung.length ? Math.max(...hung) + 0.2 : 0
+  // Pile caps are wide: leave room for all of them.
+  const capped = loads?.piles && level === 1 && tool === 'loads' ? Math.max(0, ...[...(parts?.values() ?? [])].flatMap((p) => (p.piles && p.rect ? [-p.rect[0], -p.rect[1], p.rect[2] - W, p.rect[3] - H] : []))) : 0
+  const ring = tool === 'rooms' || tool === 'balcony' ? RING : Math.max(hung.length ? Math.max(...hung) + 0.2 : 0, capped)
   const k = Math.min(440 / (W + 2 * ring), 440 / (H + 2 * ring))
   // Only lines with a column on them get a circle and a size box. The others end a wall somewhere, and move with their neighbours.
   const shown = { xs: linesWith(loads, 0, X.length), ys: linesWith(loads, 1, Y.length) }
@@ -432,6 +434,8 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
         {level === 1 && tool === 'loads' && footingsOf(columns, parts, (c) => [X[c.at[0]], Y[c.at[1]]]).map((f) => (
           <rect key={`foot${f.key}`} className={`footing ${lookOf(f.part)}${f.part?.shape ? ' slab' : ''}`} x={x(f.x)} y={y(f.y)} width={f.w * k} height={f.h * k} />
         ))}
+        {level === 1 && tool === 'loads' && loads?.piles && columns.flatMap((c) => { const f = parts?.get(partKey('footing', `${c.id}/f`)); return f?.piles?.map(([u, v], n) => (
+          <circle key={`pile${c.id}${n}`} className={`footing ${lookOf(f)}`} cx={x(u)} cy={y(v)} r={(f.pile!.dia / 2000) * k} />)) ?? [] })}
         {level === 1 && tool === 'loads' && raft?.shape && edgeOf(raft.shape).map((e) => (
           <line key={`raft${e}`} className={`raft-edge ${lookOf(raft)}`} x1={x(e[0])} y1={y(e[1])} x2={x(e[2])} y2={y(e[3])} />
         ))}

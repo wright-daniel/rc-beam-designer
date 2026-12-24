@@ -168,6 +168,12 @@ function footingSection(d: Drawing, cut: FootingCut, x: number, y: number) {
     }
     d.text('TEXT', [(a + b) / 2, y + 450], SMALL, c.id, 'middle')
   }
+  for (const at of cut.piles?.at ?? []) {
+    const [a, b, low] = [x + at - cut.piles!.dia / 2, x + at + cut.piles!.dia / 2, y + cut.bottom - 1000 * cut.piles!.length]
+    d.rect('SECTIONS', a, low, b, y + cut.bottom)
+    for (const u of [a + 60, b - 60]) d.line('BARS', [u, low + 60], [u, y + cut.top - 100])
+  }
+  if (cut.piles) d.text('TEXT', [end + 300, y + cut.bed - 600], SMALL, `Piles ${cut.piles.dia} wide, ${cut.piles.length} m long`)
   d.line('BARS', [x + 50, y + cut.bottom + 60], [end - 50, y + cut.bottom + 60])
   if (cut.columns.length > 1) d.line('BARS', [x + 50, y + cut.top - 60], [end - 50, y + cut.top - 60])
   d.size([x, y + cut.bed], [end, y + cut.bed], -350, SMALL, String(w))
@@ -317,6 +323,7 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
     const layer = layerOf(p, 'FOOTINGS')
     if (p.shape) for (const [u, v, u2, v2] of edgeOf(p.shape)) d.line(layer, [x + u * 1000, -v * 1000], [x + u2 * 1000, -v2 * 1000])
     else d.rect(layer, x + a, -b2, x + a2, -b)
+    for (const [u, v] of p.piles ?? []) d.circle(layer, [x + u * 1000, -v * 1000], p.pile!.dia / 2)
     d.text(layer, [x + a + 80, -b2 + 80], SMALL, markOf.get(p) ?? '')
   }
   for (const t of loads.ties) {
@@ -434,8 +441,8 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
   line(`Made with RC Design Suite on ${today()}${meta.preparedBy ? `, prepared by ${meta.preparedBy}` : ''}. All sizes in mm.`)
   line('FIRST DESIGN, NOT FOR CONSTRUCTION until a structural engineer has checked it.', 'ATTENTION')
   if (bad) line(`${bad} of ${parts.length} parts need attention. They are red here, and must be put right first.`, 'ATTENTION')
-  line(`Concrete M${input.fck ?? 25}, steel Fe${input.fy ?? 500}. Clear cover: slabs 20, beams 30, columns 40, footings 50. Safe soil pressure ${num(loads.ground.sbc, 0)} kN/m2${loads.ground.source === 'report' ? '' : ', NOT from a soil report'}.`)
-  line(`Floor heights: ${loads.tall.map((h, k) => `${floorName(k + 1).toLowerCase()} ${num(h * 1000, 0)}`).join(', ')}. Not included: water tanks and wind.`)
+  line(`Concrete M${input.fck ?? 25}, steel Fe${input.fy ?? 500}. Clear cover: slabs 20, beams 30, columns 40, footings 50${loads.piles ? ', pile caps 60, piles 50' : ''}. Safe soil pressure ${num(loads.ground.sbc, 0)} kN/m2${loads.ground.source === 'report' ? '' : ', NOT from a soil report'}.`)
+  line(`Floor heights: ${loads.tall.map((h, k) => `${floorName(k + 1).toLowerCase()} ${num(h * 1000, 0)}`).join(', ')}.`)
   y -= 1500
 
   const of = (mark: string) => types.filter((t) => t.mark.startsWith(mark))
@@ -504,7 +511,7 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
     d.text('TEXT', [0, y], TITLE, 'FOOTING SECTIONS, FULL SIZE. HEIGHTS FROM THE GROUND, WHICH IS 0')
     y -= 900
     const room = Math.max(step * (layouts(design).length + 1), 40000)
-    const high = Math.max(...feet.map((t) => -t.cut.bed)) + 2600
+    const high = Math.max(...feet.map((t) => -t.cut.bed + 1000 * (t.cut.piles?.length ?? 0))) + 2600
     let at = 0
     for (const t of feet) {
       const need = t.cut.wide + 5800
