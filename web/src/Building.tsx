@@ -538,7 +538,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 }} />
               {grid.heights[level] && <button type="button" className="secondary" onClick={() => commit(`Every floor ${grid.heights[level]} m high`, { ...gridText({ ...grid, heights: {} }), storeyHeight: String(grid.heights[level]) })}>Use on every floor</button>}
               <NumberField name="storeyHeight" label="Usual floor height" unit="m" error={errors.storeyHeight} {...p} />
-              <NumberField name="footDepth" label="Footing depth" unit="m" hint="Below the ground" error={errors.footDepth} {...p} />
+              <NumberField name="footDepth" label="Footing depth" unit="m" hint="Ground to its underside" error={errors.footDepth} {...p} />
               {differs && (
                 <button type="button" className="secondary" onClick={() => { setGrid(repeatUp(grid, level), `Copied the ${floorName(level).toLowerCase()} floor to all above`); say('Every floor above is now the same as this one.') }}>Copy this floor to all above</button>
               )}

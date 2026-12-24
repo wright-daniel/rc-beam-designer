@@ -484,7 +484,10 @@ def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
         p["big"] = p["id"] in big and p["state"] == "ok"
         p.pop("kg", None)
         p.pop("base", None)
-        p.pop("thick", None)
+        if p.get("thick"):
+            # Heights in m from the ground, which is 0: the one depth the user gives is the underside of the footing.
+            under = r["footDepth"]
+            p["levels"] = {"top": round(p["thick"] / 1000 - under, 3), "bottom": -under, "bed": round(-under - foundations.BED, 3)}
     return {"done": True, "loads": r, "parts": parts, "todo": _todo(b, r, parts)}
 
 

@@ -9,7 +9,7 @@ import { toast } from './toast'
 const PAPERS = [[14, 10], [20, 15], [30, 22], [40, 30]]
 const EDGE = 0.3
 const [WIDEST, DEEPEST] = PAPERS[PAPERS.length - 1]
-type SketchTool = 'select' | 'room' | 'wall' | 'row' | 'erase' | 'join' | 'trim' | 'extend'
+type SketchTool = 'move' | 'select' | 'room' | 'wall' | 'row' | 'erase' | 'join' | 'trim' | 'extend'
 
 const EXAMPLE: Wall[] = [
   [1, 1, 12, 1], [12, 1, 12, 9], [12, 9, 1, 9], [1, 9, 1, 1], [5, 1, 5, 9], [9, 1, 9, 9], [1, 5, 5, 5], [9, 5, 12, 5], [5, 6.5, 9, 6.5], [10.5, 5, 10.5, 9],
@@ -19,7 +19,8 @@ const TOOLS: Record<SketchTool, { name: string; key: string; icon: ReactNode; he
   select: { name: 'Select', key: 'V', icon: <path d="M5 3l12 9-5.5 1L9 18.5z" />, help: 'Tap a wall to move it, delete it or type its length. Drag a box round several.' },
   room: { name: 'Room', key: 'R', icon: <rect x="4" y="5" width="14" height="12" />, help: 'Drag from one corner of a room to the other. Rooms can share walls.' },
   wall: { name: 'Wall', key: 'W', icon: <path d="M4 17L18 5" />, help: 'Drag along a wall. Draw straight through doors and windows.' },
-  row: { name: 'Wall by wall', key: 'P', icon: <path d="M4 17V8h8v9h6V5" />, help: 'Tap each corner in turn. Tap the first corner to close the shape, or Finish to stop.' },
+  row: { name: 'Wall by wall', key: 'P', icon: <path d="M4 17V8h8v9h6V5" />, help: 'Tap each corner in turn. To stop, right-click, press End or tap End here. What you drew stays.' },
+  move: { name: 'Move', key: 'H', icon: <path d="M11 3v16M3 11h16M8.5 5.5L11 3l2.5 2.5M8.5 16.5L11 19l2.5-2.5M5.5 8.5L3 11l2.5 2.5M16.5 8.5L19 11l-2.5 2.5" />, help: 'Drag the sheet to where you want it. Your walls stay where they are on it.' },
   erase: { name: 'Erase', key: 'E', icon: <path d="M8 18h10M4 13l8-8 6 6-7 7H8z" />, help: 'Tap a wall to rub it out.' },
   join: { name: 'Join', key: 'J', icon: <path d="M4 16h13V4M13 12l4 4M9 12l4 4" />, help: 'Tap two walls. In one line they become one wall; otherwise they meet in a corner.' },
   trim: { name: 'Trim', key: 'T', icon: <path d="M11 3v16M3 11h8M14 11h1.5M18 11h1" />, help: 'Tap the piece you do not want. It is cut off where other walls cross.' },
@@ -29,7 +30,7 @@ const TOOLS: Record<SketchTool, { name: string; key: string; icon: ReactNode; he
 export interface Mark { at: number[]; bad: boolean }
 
 /** What the pointer is doing. `from` and `to` are in m. */
-const DRAWING: SketchTool[] = ['select', 'room', 'wall', 'row', 'erase'], CORRECTING: SketchTool[] = ['join', 'trim', 'extend']
+const DRAWING: SketchTool[] = ['select', 'room', 'wall', 'row', 'erase', 'move'], CORRECTING: SketchTool[] = ['join', 'trim', 'extend']
 
 type Drag = { kind: 'draw' | 'box' | 'move'; from: number[]; to: number[]; picked: number[] } | { kind: 'pan'; at: number[]; centre: number[] } | { kind: 'end'; n: number; end: 0 | 1; to: number[] } | { kind: 'tap' }
 
@@ -87,7 +88,7 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
   // A choice belongs to one state of the drawing, so undoing never leaves another wall chosen.
   const [choice, setChoice] = useState<{ value: string; ids: number[] }>({ value: '', ids: [] })
   const picked = choice.value === value ? choice.ids.filter((n) => n < walls.length) : []
-  const [view, setView] = useState({ zoom: 1, centre: [W / 2, H / 2] })
+  const [view, setView] = useState<{ zoom: number; centre: number[] | null }>({ zoom: 1, centre: null })
   const [space, setSpace] = useState(false)
   /** Corners tapped so far with "Wall by wall". */
   const [row, setRow] = useState<number[][]>([])
@@ -109,13 +110,17 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
 
   // The part of the paper that is shown.
   const [w, h] = [(W + 2 * EDGE) / view.zoom, (H + 2 * EDGE) / view.zoom]
-  const hold = (v: number, size: number, most: number) => Math.min(Math.max(v, size / 2 - EDGE), most + EDGE - size / 2)
-  const [cx, cy] = [hold(view.centre[0], w, W), hold(view.centre[1], h, H)]
+  // The sheet can be moved a third of the view past its edge, so it is never lost.
+  const hold = (v: number, size: number, most: number) => Math.min(Math.max(v, size / 6 - EDGE), most + EDGE - size / 6)
+  const middle = [W / 2, H / 2]
+  const [cx, cy] = [hold((view.centre ?? middle)[0], w, W), hold((view.centre ?? middle)[1], h, H)]
   function zoomTo(zoom: number, at = [cx, cy]) {
     setView((v) => {
       const next = Math.min(Math.max(zoom, 1), 8)
+      if (next === 1) return { zoom: 1, centre: null }
+      const from = v.centre ?? middle
       const keep = v.zoom / next // the point `at` stays where it is
-      return { zoom: next, centre: [at[0] + (hold(v.centre[0], (W + 2 * EDGE) / v.zoom, W) - at[0]) * keep, at[1] + (hold(v.centre[1], (H + 2 * EDGE) / v.zoom, H) - at[1]) * keep] }
+      return { zoom: next, centre: [at[0] + (hold(from[0], (W + 2 * EDGE) / v.zoom, W) - at[0]) * keep, at[1] + (hold(from[1], (H + 2 * EDGE) / v.zoom, H) - at[1]) * keep] }
     })
   }
 
@@ -207,7 +212,8 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
     svg.current!.setPointerCapture(e.pointerId)
     fingers.current.set(e.pointerId, [e.clientX, e.clientY])
     if (fingers.current.size > 1) return setDrag(null) // two fingers zoom
-    if (space || e.button === 1) return setDrag({ kind: 'pan', at: [e.clientX, e.clientY], centre: [cx, cy] })
+    if (e.button === 2) return row.length ? finish(row) : choose('select')
+    if (space || e.button === 1 || tool === 'move') return setDrag({ kind: 'pan', at: [e.clientX, e.clientY], centre: [cx, cy] })
     if (e.button) return
     if (tool === 'room' || tool === 'wall') return setDrag({ kind: 'draw', from: snap(p), to: snap(p), picked: [] })
     if (tool !== 'select' && tool !== 'erase') { setAt(p); return setDrag({ kind: 'tap' }) }
@@ -274,9 +280,9 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
 
   function choose(t: SketchTool) {
     if (t === 'join' && picked.length > 1) return join(picked)
+    if (row.length) finish(row) // what is drawn stays
     setTool(t)
     setDrag(null)
-    setRow([])
     setAt(null)
     if (t !== 'select' && !(t === 'join' && picked.length === 1)) pick([])
   }
@@ -287,7 +293,7 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
     if (e.ctrlKey || e.metaKey) { if (k === 'a' && walls.length) act(() => { setTool('select'); pick(walls.map((_, n) => n)) }); return }
     const arrow = { arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] }[k]
     const next = (Object.keys(TOOLS) as SketchTool[]).find((t) => TOOLS[t].key.toLowerCase() === k)
-    if (row.length && (k === 'enter' || k === 'backspace')) act(() => (k === 'enter' ? finish(row) : setRow(row.slice(0, -1))))
+    if (row.length && ['enter', 'end', 'backspace'].includes(k)) act(() => (k === 'backspace' ? setRow(row.slice(0, -1)) : finish(row)))
     else if ((k === 'delete' || k === 'backspace') && picked.length) act(() => erase(picked))
     else if (arrow && picked.length) act(() => {
       const at = [0, 1].map((n) => picked.flatMap((id) => [walls[id][n] + arrow[n], walls[id][n + 2] + arrow[n]]))
@@ -346,12 +352,12 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
         <span className="zoom">
           <button type="button" className="secondary" aria-label="Zoom out" disabled={view.zoom <= 1} onClick={() => zoomTo(view.zoom / 1.4)}>−</button>
           <button type="button" className="secondary" aria-label="Zoom in" disabled={view.zoom >= 8} onClick={() => zoomTo(view.zoom * 1.4)}>+</button>
-          {view.zoom > 1 && <button type="button" className="secondary" onClick={() => zoomTo(1)}>Whole paper</button>}
+          {(view.zoom > 1 || view.centre) && <button type="button" className="secondary" onClick={() => zoomTo(1)}>Whole paper</button>}
         </span>
       </div>
       <div className="paper-place">
-      <svg ref={svg} className={`paper ${space ? 'pan' : tool}`} viewBox={`${cx - w / 2} ${cy - h / 2} ${w} ${h}`} role="img" aria-label="Paper for drawing walls"
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => { if (!drag) setAt(null) }} onPointerCancel={(e) => { fingers.current.delete(e.pointerId); setDrag(null); setAt(null) }}
+      <svg ref={svg} className={`paper ${space || tool === 'move' ? 'pan' : tool}`} viewBox={`${cx - w / 2} ${cy - h / 2} ${w} ${h}`} role="img" aria-label="Paper for drawing walls"
+        onContextMenu={(e) => e.preventDefault()} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => { if (!drag) setAt(null) }} onPointerCancel={(e) => { fingers.current.delete(e.pointerId); setDrag(null); setAt(null) }}
         onDoubleClick={(e) => { const hit = tool === 'select' ? nearest(walls, ...(point(e) as [number, number]), reach) : null; if (hit !== null) pick(connected(walls, hit)) }}>
         {Array.from({ length: W + 1 }, (_, n) => <line key={`v${n}`} className={n % 5 ? 'square' : 'square five'} x1={n} x2={n} y1={0} y2={H} />)}
         {Array.from({ length: H + 1 }, (_, n) => <line key={`h${n}`} className={n % 5 ? 'square' : 'square five'} y1={n} y2={n} x1={0} x2={W} />)}
@@ -396,7 +402,7 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
       <p className="row-note">{tool === 'join' && picked.length ? 'Now tap the wall to join it to.' : TOOLS[tool].help} One small square is 1 m.{whole && ` Your drawing is ${whole[0]} × ${whole[1]} m.`}</p>
       {row.length > 0 && (
         <div className="size-boxes chosen">
-          <button type="button" disabled={row.length < 2} onClick={() => finish(row)}>Finish</button>
+          <button type="button" disabled={row.length < 2} onClick={() => finish(row)}>End here</button>
           <button type="button" className="secondary" onClick={() => setRow(row.slice(0, -1))}>Back one corner</button>
         </div>
       )}

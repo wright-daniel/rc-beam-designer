@@ -24,6 +24,7 @@ import math
 from typing import Any, Callable
 
 CLEAR = 0.1  # m between two footings, for the formwork
+BED, BED_LIP = 0.1, 0.1  # m, plain levelling concrete under a footing: its thickness, and how far it reaches past
 MOST = 12  # columns on one footing
 ASIDE = 0.8  # m that columns on one footing may stand out of line
 FEET = ("auto", "single", "x", "y")

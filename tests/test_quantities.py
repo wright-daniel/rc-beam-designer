@@ -87,3 +87,21 @@ def test_steel_and_cost_are_in_the_usual_range():
 def test_a_balcony_adds_to_the_slabs():
     plain, more = (whole.design(b)["loads"]["quantities"]["kinds"] for b in (HOUSE, {**HOUSE, "balconies": [["x", 0, 0, 2, 1.2]]}))
     assert more[0]["concrete"] > plain[0]["concrete"]
+
+
+@pytest.mark.parametrize("deep", (1.0, 1.5, 2.4))
+def test_footing_levels_come_from_the_design(deep):
+    from footing_pad import MIN_THICK
+    r, q = _by_kind({**HOUSE, "footDepth": deep})
+    feet = [p for p in r["parts"] if p["kind"] == "footing"]
+    bed = 0.0
+    for p in feet:
+        L, B, thick = [float(v) for v in p["bars"][0]["text"].replace(" mm", "").replace(" thick", "").replace(", ", " × ").split(" × ")]
+        assert p["thick"] == thick >= MIN_THICK
+        assert p["levels"]["bottom"] == -deep  # the one depth the user gives
+        assert p["levels"]["top"] == pytest.approx(thick / 1000 - deep) and p["levels"]["top"] <= 0
+        assert p["levels"]["bed"] == pytest.approx(-deep - 0.1)
+        bed += (L / 1000 + 0.2) * (B / 1000 + 0.2) * 0.1
+    assert q["bed"]["concrete"] == pytest.approx(bed)
+    assert not q["bed"]["steel"]
+    assert "levels" not in next(p for p in r["parts"] if p["kind"] == "column")

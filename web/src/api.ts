@@ -372,6 +372,8 @@ export interface Part {
   send: Changes
   /** Footings: the columns on it, and its edges on the plan in m (left, top, right, bottom). */
   columns?: string[]; rect?: [number, number, number, number]
+  /** Footings: designed thickness in mm, and heights in m from the ground, which is 0. bed: underside of the levelling concrete. */
+  thick?: number; levels?: { top: number; bottom: number; bed: number }
 }
 
 /** A change that was tried on the whole building. left: parts that would still need attention. */
@@ -416,7 +418,7 @@ export interface BuildingLoads {
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */
 export interface Quantities {
-  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
+  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
   /** Parts whose design gave no bars to count. */
   missing: number
   /** Usual rates in rupees, and what is added for waste (spill) and for laps and waste of steel, in %. */

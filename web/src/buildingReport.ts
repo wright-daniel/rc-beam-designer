@@ -5,6 +5,8 @@
 import type { BuildingDesign, BuildingInput, Part, ReportMeta } from './api'
 import { LIBS, footer, g, lastY, loadScript, memberName, num, pdfText, today } from './browserExports'
 import type { AnyLib } from './browserExports'
+import { cutOf, draw, level } from './footingSection'
+import type { Ink } from './footingSection'
 import { floorName } from './grid'
 import { SOIL_KINDS, USES, WALLS } from './names'
 import { beamEnds, columnLines, gridAt, layouts, onColumns, storeyNames } from './planLines'
@@ -158,7 +160,7 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     ['Weight on the ground', `dead ${num(t.dead, 0)} kN, live ${num(t.live, 0)} kN`],
     ['Concrete above the footings', `${num(t.concrete, 1)} m3`],
     ['Soil', `${ground.kind ? SOIL_KINDS[ground.kind] ?? ground.name : 'Kind not given'}. Safe pressure ${num(ground.sbc, 0)} kN/m2, ${{ report: 'from a soil report', own: 'entered without a report', assumed: 'ASSUMED, no value was given' }[ground.source]}`],
-    ['Footing depth', `${num(loads.footDepth)} m`],
+    ['Footing depth', `${num(loads.footDepth)} m, from the ground to the underside of the footings`],
     ...(soil.soilRef ? [['Soil report', soil.soilRef] as [string, string]] : []),
     ...(soil.soilNotes ? [['Soil notes', soil.soilNotes] as [string, string]] : []),
   ])
@@ -206,9 +208,28 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`, `${num(n(p, 'eqMx'), 0)}, ${num(n(p, 'eqMy'), 0)}`, barsOf(p, 'Bars'), barsOf(p, 'Ties'), used(p), STATE[p.state][0]]), [3, 7], columns)
 
   const footings = kind('footing')
-  heading('8. Footings', `Bottom ${num(loads.footDepth)} m below the ground. A footing under two names, such as A1-C1, is shared by all columns between them on that line.`)
-  table(['Under', 'Size', 'Dead / live (kN)', 'Bars', 'Soil used', 'Result'], footings.map((p) => [p.id.split('/')[0], barsOf(p, 'Size'), `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`,
-    p.bars.filter((x) => x.label !== 'Size').map((x) => `${x.label}: ${x.text}`).join('\n'), used(p), STATE[p.state][0]]), [2, 4], footings)
+  heading('8. Footings', `Heights are from the ground, which is 0. The underside is at ${level(-1000 * loads.footDepth)}, on 100 mm of plain levelling concrete. A footing under two names, such as A1-C1, is shared by all columns between them on that line.`)
+  table(['Under', 'Size', 'Top at', 'Dead / live (kN)', 'Bars', 'Soil used', 'Result'], footings.map((p) => [p.id.split('/')[0], barsOf(p, 'Size'), p.levels ? level(1000 * p.levels.top) : '-', `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`,
+    p.bars.filter((x) => x.label !== 'Size').map((x) => `${x.label}: ${x.text}`).join('\n'), used(p), STATE[p.state][0]]), [3, 5], footings)
+  const typical = footings.filter((p) => p.thick).sort((p, q) => q.thick! - p.thick!)[0]
+  const cut = typical && cutOf(typical, loads, input.xs, input.ys)
+  if (cut) {
+    const p = draw(cut, { top: cut.columns.length > 1 })
+    const s = 0.36 // mm for each point of the picture
+    space(p.h * s + 12)
+    doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(pdfText(`Cut through the thickest footing, under ${typical.id.split('/')[0]}${p.stretched ? '. Heights are drawn larger than widths' : ''}`), M, y + 3)
+    const [ox, oy] = [M, y + 5]
+    const fill: Partial<Record<Ink, Rgb>> = { earth: [240, 233, 222], bed: [226, 224, 218], concrete: [203, 208, 215] }
+    doc.setLineWidth(0.2)
+    for (const b of p.boxes) doc.setFillColor(...fill[b.ink]!).setDrawColor(...(b.ink === 'earth' ? fill.earth! : NAVY)).rect(ox + b.x * s, oy + b.y * s, b.w * s, b.h * s, 'FD')
+    for (const l of p.lines) {
+      doc.setLineWidth(l.ink === 'bar' ? 0.4 : 0.15).setDrawColor(...(l.ink === 'bar' ? STATE.fail[1] : [120, 120, 120] as Rgb))
+      doc.line(ox + l.at[0] * s, oy + l.at[1] * s, ox + l.at[2] * s, oy + l.at[3] * s)
+    }
+    doc.setFont('helvetica', 'normal').setFontSize(7).setTextColor(40)
+    for (const t of p.texts) doc.text(t.text, ox + t.x * s, oy + t.y * s, { align: t.align })
+    y += p.h * s + 9
+  }
 
   heading('9. Quantities and cost', `Made with ${rates.own ? 'your own rates' : 'rough usual rates, which differ from place to place'}. Not counted: digging, walls, stairs, plaster, flooring, doors, pipes and wiring.`)
   const q = amounts(loads.quantities!, rates)

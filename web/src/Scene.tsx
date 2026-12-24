@@ -7,7 +7,7 @@ import type { Grid, Pick } from './grid'
 import { LOOK_COLOURS, footingsOf, lookOf, partKey } from './status'
 import type { Parts } from './status'
 
-const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, extra: 0xc9a13b, balcony: 0xb9a7e0, slab: 0xd7dce3, floor: 0x9cc3ff, footing: 0x9a7b55, wall: 0xd9a27c, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff }
+const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, extra: 0xc9a13b, balcony: 0xb9a7e0, slab: 0xd7dce3, floor: 0x9cc3ff, footing: 0x9a7b55, bed: 0xc9c4b8, earth: 0x9c7a4d, wall: 0xd9a27c, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff }
 
 /** What the 3D view shows: everything, the frame, what is in the ground, or only what needs attention. */
 export type View3d = 'all' | 'frame' | 'ground' | 'problems'
@@ -113,6 +113,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     // The outcome of the engine is for the last grid it saw; skip parts that a newer grid no longer has.
     const has = (s: [number, number]) => s[0] < X.length && s[1] < Y.length
     const most = Math.max(...loads.columns.map((c) => c.footing.dead + c.footing.live))
+    const rough = Math.min(0.4, footDepth / 2) // a footing until its design is there
     for (const c of loads.columns.filter((c) => has(c.at))) {
       const [px, pz] = [X[c.at[0]], Y[c.at[1]]]
       const s = c.size / 1000
@@ -122,10 +123,14 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
         const h = heights[st.level - 1]
         add([s, h, s], [px, tops[st.level] - h / 2, pz], tint(heat, 'column', c.id), st.level, part)
       }
-      add([s, footDepth, s], [px, -footDepth / 2, pz], tint(COLOURS.column, 'column', c.id), 1, part, 1, show === 'ground')
+      // Below the ground a column ends on top of its footing.
+      const down = -(parts?.get(partKey('footing', `${c.id}/f`))?.levels?.top ?? rough - footDepth)
+      add([s, down, s], [px, -down / 2, pz], tint(COLOURS.column, 'column', c.id), 1, part, 1, show === 'ground')
     }
     for (const f of footingsOf(loads.columns.filter((c) => has(c.at)), parts, (c) => [X[c.at[0]], Y[c.at[1]]])) {
-      add([f.w, 0.4, f.h], [f.x + f.w / 2, 0.2 - footDepth, f.y + f.h / 2], tint(COLOURS.footing, 'footing', `${f.id}/f`), 1, { kind: 'column', id: f.id }, 1, true)
+      const { top, bottom, bed } = f.part?.levels ?? { top: rough - footDepth, bottom: -footDepth, bed: -footDepth }
+      if (f.part && bed < bottom) add([f.w + 0.2, bottom - bed, f.h + 0.2], [f.x + f.w / 2, (bottom + bed) / 2, f.y + f.h / 2], COLOURS.bed, 1, undefined, 1, true)
+      add([f.w, top - bottom, f.h], [f.x + f.w / 2, (top + bottom) / 2, f.y + f.h / 2], tint(COLOURS.footing, 'footing', `${f.id}/f`), 1, { kind: 'column', id: f.id }, 1, true)
     }
     for (const b of loads.beams) { // extra beams inside rooms, each under the wall it carries or caps
       if (!('bay' in b) || b.bay[0] >= grid.xs.length || b.bay[1] >= grid.ys.length) continue
@@ -182,6 +187,10 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     ;(ground.material as THREE.Material).transparent = true
     ;(ground.material as THREE.Material).opacity = 0.25
     v.model.add(ground)
+    // The surface of the ground, see-through, so that depths can be judged.
+    const earth = new THREE.Mesh(new THREE.PlaneGeometry(W + 4, D + 4), new THREE.MeshBasicMaterial({ color: COLOURS.earth, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }))
+    earth.rotation.x = -Math.PI / 2
+    v.model.add(earth)
     // Stand back only when the building changes size, so a chosen view stays.
     const size = `${W.toFixed(1)},${D.toFixed(1)},${H.toFixed(1)}`
     if (v.size !== size) {
