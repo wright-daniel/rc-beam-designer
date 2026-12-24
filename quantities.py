@@ -97,6 +97,12 @@ def _edge(b: dict[str, Any], cells: set[tuple[int, int]]) -> float:
     return out
 
 
+def _faces(m, size) -> float:
+    """m of a beam that lies inside the columns at its ends. A slanted one counts the thinner side."""
+    along = [k for k in (0, 1) if m["from"][1 - k] == m["to"][1 - k]] or [0, 1]
+    return sum(min(size[at][k] for k in along) for at in (tuple(m["from"]), tuple(m["to"])) if at in size) / 2
+
+
 def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, Any]:
     """Concrete in m3, shuttering in m2 and steel in kg by diameter, for each kind of part."""
     of = {(p["kind"], p["id"]): p for p in parts}
@@ -163,17 +169,19 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
         area, deep = s["out"] * s["length"], s["D"] / 1000
         count("slab", area * deep, area + 2 * s["out"] * deep, of["balcony", s["id"]].get("kg") or {}, area)
 
-    size = {tuple(c["at"]): c["size"] / 1000 for c in r["columns"]}
+    size = {tuple(c["at"]): (c["b"] / 1000, c["D"] / 1000) for c in r["columns"]}
     for m in r["beams"]:
         floors, wide, below = len(m["levels"]), m["b"] / 1000, m["D"] / 1000 - slab
-        ends = (size.get(tuple(m["from"]), 0.0) + size.get(tuple(m["to"]), 0.0)) / 2 if "from" in m else 2 * lip
+        ends = 2 * lip
+        if "from" in m:
+            ends = _faces(m, size)
         clear = max(m["span"] - ends, 0.0) * floors
         count("beam", clear * wide * below, clear * (wide + 2 * below), of["beam", m["id"]].get("kg") or {}, floors)
         kinds["slab"]["form"] -= clear * wide  # no slab shuttering where a beam is
 
     thick = {name: p["thick"] / 1000 for p in parts if p["kind"] == "footing" and p.get("thick") for name in p.get("columns") or [p["id"].split("/")[0]]}
     for c in r["columns"]:
-        side, storeys = c["size"] / 1000, len(c["storeys"])
+        one, two, storeys = c["b"] / 1000, c["D"] / 1000, len(c["storeys"])
         run = sum(r["tall"][:storeys]) + r["footDepth"]
         clear = run - thick.get(c["id"], 0.0) - storeys * slab
         steel: Steel = {}
@@ -181,8 +189,8 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
         if k:
             _add(steel, {k["dia"]: k["perM"] * (run + storeys * k["lap"] + STARTER_LEG)})
             _add(steel, k["ties"], run)
-        count("column", side ** 2 * clear, 4 * side * clear, steel)
-        kinds["slab"]["form"] -= side ** 2 * storeys
+        count("column", one * two * clear, 2 * (one + two) * clear, steel)
+        kinds["slab"]["form"] -= one * two * storeys
     for p in parts:
         if p["kind"] == "footing" and p.get("shape"):
             edge = raft.around(p["shape"])
@@ -197,7 +205,7 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
             count("pile", piles.volume(one["dia"], one["length"]) * len(p["piles"]), 0.0, one["kg"])
 
     for t in r["ties"]:
-        ends = sum(size.get(tuple(t[k]), 0.0) for k in ("from", "to")) / 2
+        ends = _faces(t, size)
         clear, wide, deep = max(t["span"] - ends, 0.0), t["b"] / 1000, t["D"] / 1000
         count("tie", clear * wide * deep, clear * 2 * deep, of["tie", t["id"]].get("kg") or {})
 
@@ -232,7 +240,7 @@ def earth(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) -> 
             built += long * wide * p["thick"] / 1000 + (long + 2 * BED_LIP) * (wide + 2 * BED_LIP) * BED
         thick.update({name: p["thick"] / 1000 for name in p.get("columns") or []})
     for c in r["columns"]:
-        built += (c["size"] / 1000) ** 2 * max(r["footDepth"] - thick.get(c["id"], 0.0), 0.0)
+        built += c["b"] * c["D"] / 1e6 * max(r["footDepth"] - thick.get(c["id"], 0.0), 0.0)
     for p in parts:
         if p["kind"] == "lift":
             left, top, right, bottom = p["rect"]
@@ -249,7 +257,7 @@ def earth(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) -> 
         (x1, y1), (x2, y2) = map(place, ends)
         half = t["b"] / 2000 + PIT
         pits.append((x1, y1 - half, x2, y2 + half, low) if y1 == y2 else (x1 - half, y1, x2 + half, y2, low))
-        clear = t["span"] - sum(at[e]["size"] for e in ends if e in at) / 2000
+        clear = t["span"] - sum(at[e]["b" if y1 == y2 else "D"] for e in ends if e in at) / 2000
         built += max(clear, 0.0) * t["b"] / 1000 * (low - max(high, 0.0))
     xs = sorted({x for p in pits for x in (p[0], p[2])})
     ys = sorted({y for p in pits for y in (p[1], p[3])})

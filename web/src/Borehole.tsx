@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { BuildingLoads } from './api'
 import { LAYER_KINDS, PLACES, boreName, boresForm, boresOf, isClay, isSand, layersOf, layersText, reviewLayers } from './layers'
 import type { Bore, Layer } from './layers'
 import { fmt } from './shared'
+import { saveFile } from './engine'
+import type { Read } from './boreFile'
 import type { Form } from './shared'
 
 const BY = { cu: 'shear strength', phi: 'friction angle', n: 'N-value' }
@@ -29,10 +31,10 @@ function Section({ list, footDepth, water, piles }: { list: Layer[]; footDepth: 
         const facts = [l.n && `N ${l.n}`, l.cu && `cu ${l.cu}`, l.phi && `φ ${l.phi}°`, l.unit && `γ ${l.unit}`, l.mv && `mv ${l.mv}`].filter(Boolean).join(', ')
         return (
           <g key={k}>
-            <rect x={36} y={y(tops[k])} width={130} height={tall} fill={COLOUR[l.kind]} opacity={0.85} />
+            <rect x={36} y={y(tops[k])} width={130} height={tall} fill={COLOUR[l.kind] ?? '#cbd5e1'} opacity={0.85} />
             <text x={30} y={y(bottom) + 4} textAnchor="end">{fmt(bottom, 1)}</text>
             <path className="bore-lead" d={`M166 ${(y(tops[k]) + y(bottom)) / 2}L174 ${at[k]}`} />
-            <text x={177} y={at[k] + 1}>{LAYER_KINDS[l.kind]}</text>
+            <text x={177} y={at[k] + 1}>{LAYER_KINDS[l.kind] ?? 'Not chosen yet'}</text>
             <text x={177} y={at[k] + 14} className="bore-facts">{facts || (l.kind === 'rock' ? '' : 'nothing given')}</text>
           </g>
         )
@@ -62,16 +64,66 @@ function Places({ bores, now }: { bores: Bore[]; now: number }) {
   )
 }
 
+/** Fills the boxes from a table in a file. The file is read on this device, and nothing is used before the user confirms it. */
+function FromFile({ typed, now, onRead }: { typed: boolean; now: Read | undefined; onRead: (got: Read[], add: boolean) => void }) {
+  const [state, setState] = useState<{ busy?: boolean; error?: string; waiting?: Read[]; file?: string }>({})
+  const input = useRef<HTMLInputElement>(null)
+  async function open(file: File | undefined) {
+    if (!file) return
+    setState({ busy: true })
+    try {
+      const got = await (await import('./boreFile')).readFile(file)
+      if (typed) return setState({ waiting: got, file: file.name })
+      onRead(got, false)
+      setState({ file: file.name })
+    } catch (e) { setState({ error: e instanceof Error ? e.message : String(e) }) }
+  }
+  const use = (add: boolean) => { onRead(state.waiting!, add); setState({ file: state.file }) }
+  const template = async () => { const t = (await import('./boreFile')).TEMPLATE; await saveFile('soil-layers.csv', new TextEncoder().encode(`\uFEFF${t}`)) }
+  return (
+    <div className="bore-file">
+      <input ref={input} type="file" hidden accept=".xlsx,.xlsm,.csv,.txt,.pdf" aria-label="File with soil layers" onChange={(e) => { void open(e.target.files?.[0]); e.target.value = '' }} />
+      <button type="button" className="secondary" disabled={state.busy} onClick={() => input.current?.click()}>{state.busy ? 'Reading the file…' : 'Fill from a file'}</button>
+      <button type="button" className="link" onClick={() => void template().catch(() => {})}>Get an empty table</button>
+      <p className="row-note">An Excel, CSV or PDF file with a table of layers. It stays on your device. A scanned page cannot be read.</p>
+      {state.error && <p className="too-small" role="alert">{state.error}</p>}
+      {state.waiting && (
+        <div className="bore-choice" role="status">
+          <p>{state.file} has {state.waiting.length === 1 ? 'one borehole' : `${state.waiting.length} boreholes`}. You already have layers here.</p>
+          <button type="button" onClick={() => use(true)}>Add {state.waiting.length === 1 ? 'it' : 'them'}</button>
+          <button type="button" className="secondary" onClick={() => use(false)}>Replace mine</button>
+          <button type="button" className="link" onClick={() => setState({})}>Cancel</button>
+        </div>
+      )}
+      {now && (
+        <div className="bore-read" role="status">
+          <h4>Compare with the report</h4>
+          <p className="row-note">The app copied this from the file and can misread a table. Check every number and every kind of soil before you use it.</p>
+          <ol>{now.said.map((t, k) => <li key={k}>“{t || 'no words'}” {LAYER_KINDS[layersOf(now.bore.layers)[k].kind] ? `was read as ${LAYER_KINDS[layersOf(now.bore.layers)[k].kind].toLowerCase()}.` : 'fits none of the soils in the list for sure. Choose the soil yourself.'}</li>)}</ol>
+          {now.notes.length > 0 && <ul className="notes small">{now.notes.map((t) => <li key={t}>{t}</li>)}</ul>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** The layers that boreholes found, typed from the soil report and confirmed by the user before they are used. */
 export function Borehole({ form, set, loads }: { form: Form; set: (changes: Form) => void; loads: BuildingLoads | null }) {
   const bores = boresOf(form)
   const [pick, setPick] = useState(0)
+  const [reads, setReads] = useState<Read[]>([])
   const now = Math.min(pick, bores.length - 1), bore = bores[now], list = layersOf(bore.layers)
   const checked = bores.map((o, k) => ({ name: boreName(o, k), ...reviewLayers(layersOf(o.layers)) }))
   const say = (what: 'problems' | 'gaps') => checked.flatMap((c) => c[what].map((t) => (bores.length > 1 ? `${c.name}. ${t}` : t)))
   const problems = [...say('problems'), ...bores.flatMap((o, k) => (k && !o.layers ? [`${boreName(o, k)} has no layers yet.`] : [])), ...(bores.length > 1 && !bores[0].layers ? [`${boreName(bores[0], 0)} has no layers yet.`] : [])]
   const gaps = say('gaps')
   const saveBores = (next: Bore[]) => set({ ...boresForm(next), layersOk: '' })
+  function fill(got: Read[], add: boolean) {
+    const kept = add ? bores.filter((o) => o.layers) : [], next = [...kept, ...got.map((r) => r.bore)].slice(0, 10)
+    setReads(add ? [...reads, ...got] : got)
+    saveBores(next)
+    setPick(Math.min(kept.length, next.length - 1))
+  }
   const edit = (to: Partial<Bore>) => saveBores(bores.map((o, k) => (k === now ? { ...o, ...to } : o)))
   const save = (next: Layer[]) => edit({ layers: layersText(next) })
   const change = (k: number, to: Partial<Layer>) => save(list.map((l, n) => (n === k ? { ...l, ...to } : l)))
@@ -93,6 +145,7 @@ export function Borehole({ form, set, loads }: { form: Form; set: (changes: Form
       <summary>Layers from a borehole {any && `(${bores.length > 1 ? `${bores.length} boreholes` : list.length}, ${used ? 'in use' : 'not used yet'})`}</summary>
       <p className="row-note"><strong>What the app knows about your ground.</strong> {level} {!used && (view?.lines[0] ?? '')}</p>
       <p className="row-note">This part is optional. Copy the layers from the soil report, from the top down. Leave a box empty if the report does not give it. The app never fills in a value for you; a layer without a strength carries nothing.</p>
+      <FromFile typed={any} now={any ? reads.find((r) => r.bore.name === bore.name && layersOf(r.bore.layers).length === list.length) : undefined} onRead={fill} />
       {(any || bores.length > 1) && (
         <div className="bore-tabs" role="group" aria-label="Boreholes">
           {bores.map((o, k) => <button key={k} type="button" className={k === now ? 'on' : ''} aria-pressed={k === now} onClick={() => setPick(k)}>{boreName(o, k)}</button>)}
@@ -111,7 +164,7 @@ export function Borehole({ form, set, loads }: { form: Form; set: (changes: Form
         <div key={k} className="layer">
           <div className="layer-head"><strong>Layer {k + 1}</strong><button type="button" className="link" onClick={() => save(list.filter((_, n) => n !== k))}>Remove</button></div>
           <div className="layer-boxes">
-            <label>Soil <select value={l.kind} aria-label={`Soil, layer ${k + 1}`} onChange={(e) => change(k, { kind: e.target.value, cu: isClay(e.target.value) ? l.cu : '', mv: isClay(e.target.value) ? l.mv : '', phi: isSand(e.target.value) ? l.phi : '' })}>{Object.entries(LAYER_KINDS).map(([v, name]) => <option key={v} value={v}>{name}</option>)}</select></label>
+            <label>Soil <select value={l.kind} aria-label={`Soil, layer ${k + 1}`} onChange={(e) => change(k, { kind: e.target.value, cu: isClay(e.target.value) ? l.cu : '', mv: isClay(e.target.value) ? l.mv : '', phi: isSand(e.target.value) ? l.phi : '' })}>{!l.kind && <option value="">Choose</option>}{Object.entries(LAYER_KINDS).map(([v, name]) => <option key={v} value={v}>{name}</option>)}</select></label>
             {box(k, 'bottom', 'Down to', 'm')}
             {l.kind !== 'rock' && box(k, 'n', 'N-value (SPT)', '')}
             {isClay(l.kind) && box(k, 'cu', 'Shear strength', 'kN/m²')}

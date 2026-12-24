@@ -12,6 +12,7 @@
     "build:browser": "tsc -b && vite build --mode browser --base ./ --outDir dist-browser && python3 ../browser/build_engine.py dist-browser"
   },
   "dependencies": {
+    "pdfjs-dist": "6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.188.0"

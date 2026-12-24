@@ -20,7 +20,8 @@ beamSpan and position ("inner" or "outer").
 permits in zone II only, for larger earthquake forces (R = 3).
 
 beamStrength (kN.m): the bending strengths of the beams meeting at the joint,
-added together, for the strong-column check. beamBarDia: largest beam bar.
+added together, for the strong-column check. beamStrengthX and beamStrengthY:
+the same along D and along b, where they differ. beamBarDia: largest beam bar.
 
 The bars are chosen here from all symmetrical layouts: within 10% of the
 least steel that passes every load combination, with the fewest bars.
@@ -284,7 +285,7 @@ def _choose(i, cases, s) -> tuple[dict[str, Any] | None, dict[str, Any], int]:
             rows = [_demand(i, c, s, sec) for c in cases]
             use = score = max(r["use"] for r in rows)
             if i.get("ductile") and i.get("beamStrength"):  # more steel can also make the column stronger than the beams
-                score = max(use, 1.4 * i["beamStrength"] / max(2 * _weakest(rows), 1e-6))
+                score = max(use, _beams_over(i, rows))
             known[k] = {"section": sec, "cases": rows, "use": use, "score": score}
         return known[k]
 
@@ -303,11 +304,21 @@ def _choose(i, cases, s) -> tuple[dict[str, Any] | None, dict[str, Any], int]:
     return lays[best], look(best), tie
 
 
-def _weakest(cases) -> float:
-    """Least bending strength about either axis at the axial loads of the
+def _weakest(cases, axis: str) -> float:
+    """Least bending strength along this side at the axial loads of the
     earthquake cases (of all cases if there are none)."""
-    rows = [x for x in cases if x["quake"]] or cases
-    return min(min(x["mux1"] or 0.0, x["muy1"] or 0.0) for x in rows)
+    return min(x[f"mu{axis}1"] or 0.0 for x in [x for x in cases if x["quake"]] or cases)
+
+
+def _met(i, axis: str) -> float:
+    """kN.m: the strengths of the beams that bend the column along this side."""
+    own = i.get(f"beamStrength{axis.upper()}")
+    return i["beamStrength"] if own is None else own
+
+
+def _beams_over(i, cases) -> float:
+    """1.4 x beam strengths over column strengths, in the worse direction (IS 13920 Cl. 7.2.1)."""
+    return max(1.4 * _met(i, a) / max(2 * _weakest(cases, a), 1e-6) for a in "xy")
 
 
 def _legs(n: int, gap: float, dia: float) -> int:
@@ -338,7 +349,7 @@ def _ties(i, lay, s, cases, sec) -> dict[str, Any]:
         why = "2 M / height"
         if ductile:
             if i.get("beamStrength"):
-                cap, why2 = 1.4 * i["beamStrength"] / (height / 1000), "1.4 x beam strengths / height (IS 13920 Cl. 7.5)"
+                cap, why2 = 1.4 * _met(i, axis) / (height / 1000), "1.4 x beam strengths / height (IS 13920 Cl. 7.5)"
             else:
                 strengths = [c[f"mu{axis}1"] or 0.0 for c in cases if c["quake"]] or [cases[0][f"mu{axis}1"] or 0.0]
                 cap, why2 = 2 * max(strengths) / (height / 1000), "2 x column strength / height, the most the column can ever pull"
@@ -484,9 +495,9 @@ def _checks(i, r, lay, sec) -> dict[str, dict[str, Any]]:
                                   "Use a bigger column.")
         c["ductileConcreteGrade"] = _check("Concrete M20 or better (IS 13920 Cl. 5.2)", "Seismic concrete", 20, fck, fck >= 20, "N/mm\u00b2", "\u2265")
         if i.get("beamStrength"):
-            weakest = _weakest(r["cases"])
-            ratio = 2 * weakest / i["beamStrength"]
-            r["strongColumn"] = {"columns": 2 * weakest, "beams": i["beamStrength"], "ratio": ratio}
+            columns, beams = min(((2 * _weakest(r["cases"], a), _met(i, a)) for a in "xy"), key=lambda v: v[0] / v[1])
+            ratio = columns / beams
+            r["strongColumn"] = {"columns": columns, "beams": beams, "ratio": ratio}
             c["strongColumn"] = _check("Column strengths \u2265 1.4 x beam strengths at the joint (IS 13920 Cl. 7.2.1)", "Strong column", 1.4, ratio,
                                        ratio >= 1.4, "", "\u2265", "The column above is taken as the same as this one.", "Make the column stronger than the beams.")
         else:

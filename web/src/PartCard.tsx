@@ -82,7 +82,7 @@ function asBuilding(part: Part, c: Changes): { id?: string; size?: number[]; for
   const only = (...keys: string[]) => Object.keys(c).every((k) => keys.includes(k)) && Object.keys(c).length > 0
   const form = c.fck ? { fck: String(c.fck) } : undefined
   if (part.kind === 'beam' && only('b', 'D', 'fck')) return { id: part.id, size: [now('b'), now('D')], form }
-  if (part.kind === 'column' && only('b', 'D', 'fck') && now('b') === now('D')) return { id: part.id, size: [now('D')], form }
+  if (part.kind === 'column' && only('b', 'D', 'fck')) return { id: part.id, size: [now('D'), now('b')], form } // across the plan, then down it
   if (part.kind === 'slab' && only('D', 'fck')) return { id: 'slab', size: [now('D')], form }
   return null
 }
@@ -104,7 +104,7 @@ function Advice({ part, onUse }: { part: Part; onUse: (u: { id?: string; size?: 
   const options = (fix?.options ?? economy?.options ?? []).map((o) => ({
     title: o.title, changes: o.changes, caution: o.caution, cost: o.cost,
     why: typeof o.why === 'string' ? o.why : o.why.filter((w) => w.text).map((w) => w.text).slice(0, 2).join(' '),
-  })).filter((o) => fix || asBuilding(part, o.changes)).filter((o, n, all) => { // the building has square columns only, so some options would be the same here
+  })).filter((o) => fix || asBuilding(part, o.changes)).filter((o, n, all) => { // some options come to the same here
     const size = JSON.stringify(asBuilding(part, o.changes))
     return size === 'null' || all.findIndex((x) => JSON.stringify(asBuilding(part, x.changes)) === size) === n
   })
@@ -119,6 +119,7 @@ function Advice({ part, onUse }: { part: Part; onUse: (u: { id?: string; size?: 
         return (
           <div key={o.title} className="idea">
             <strong>{o.title}</strong>{o.cost !== null && <span className="row-note"> about ₹{fmt(o.cost, 0)}</span>}
+            {part.kind === 'column' && use?.size && use.size[0] !== use.size[1] && <p className="row-note">On the plan: {use.size[0]} mm across and {use.size[1]} mm down.</p>}
             <p>{o.why}</p>
             {o.caution && <p className="row-note">{o.caution}</p>}
             {use && <button type="button" className="secondary" onClick={() => onUse(use, `${part.kind === 'slab' ? 'All slabs' : part.id.replace('/s', ' (extra beam)')}: ${o.title}`)}>Use this{part.kind === 'slab' ? ' for all slabs' : ''}</button>}
@@ -154,7 +155,7 @@ function Similar({ loads, beam, column, onSizes }: {
 }) {
   const [off, setOff] = useState<string[]>([])
   const near = (a: number, b: number, by: number) => Math.abs(a - b) <= by * Math.max(a, b)
-  const size = beam ? [beam.b, beam.D] : [column!.size]
+  const size = beam ? [beam.b, beam.D] : [column!.b, column!.D]
   const kind = beam ? loads.beams.filter((b) => b.id !== beam.id && 'bay' in b === 'bay' in beam) : loads.columns.filter((c) => c.id !== column!.id)
   const alike = beam ? (kind as BuildingBeam[]).filter((b) => near(b.span, beam.span, 0.15) && near(most(b), most(beam), 0.25))
     : (kind as BuildingLoads['columns']).filter((c) => near(total(c.footing), total(column!.footing), 0.25))
@@ -535,7 +536,8 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
       {slab && <SizeRow id="slab" lists={[SLABS]} names={['Thickness of all slabs']} size={[loads.slab]} auto={[loads.slabAuto]} mine={loads.slabMine} onSize={onSize} />}
       {beam && <SizeRow id={beam.id} lists={[WIDTHS, DEPTHS]} names={['Width', 'Depth']} size={[beam.b, beam.D]} auto={beam.auto} mine={beam.mine} onSize={onSize}
         note={beam.levels.length > 1 ? 'It has one size on every floor.' : ''} />}
-      {column && <SizeRow id={column.id} lists={[SIDES]} names={['Each side']} size={[column.size]} auto={[column.auto]} mine={column.mine} onSize={onSize} />}
+      {column && <SizeRow id={column.id} lists={[SIDES, SIDES]} names={['Across the plan', 'Down the plan']} size={[column.b, column.D]} auto={[column.auto, column.auto]} mine={column.mine} onSize={onSize}
+        note="Make the two sides different for a rectangular column, for example to hide it in a wall." />}
       {inner && cut && (
         <>
           <div className="size-boxes">

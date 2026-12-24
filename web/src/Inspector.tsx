@@ -58,7 +58,7 @@ function OtherSizes({ kind, id, size, auto, now, design, cost, onUse }: {
         return (
           <div key={key} className="other">
             <button type="button" className="other-head" aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
-              <strong>{key}{kind === 'column' ? ` × ${s[0]}` : ''} mm</strong>
+              <strong>{key} mm</strong>
               <span className={`look ${lookOf(part)}`}>{part.state === 'ok' ? `Passes, ${fmt(100 * (part.use ?? 0), 0)}% used` : LOOK_NAMES[lookOf(part)]}</span>
               <span>{say(more, '₹')}</span>
               {best && best.s === s && (mine?.state !== 'ok' || best.more < 0) && <span className="tag">{mine?.state !== 'ok' ? 'Cheapest that passes' : 'Cheaper'}</span>}
@@ -81,7 +81,7 @@ function OtherSizes({ kind, id, size, auto, now, design, cost, onUse }: {
         )
       })}
       {tried.length < sizes.length ? <p className="row-note" role="status">Checking {sizes[tried.length].join(' × ')} mm… ({tried.length + 1} of {sizes.length})</p>
-        : <p className="row-note">Tap a size to compare it. Costs are for the whole building at your rates.{kind === 'column' ? ' Columns of a building are square here; the Column page can design rectangular ones.' : ''}</p>}
+        : <p className="row-note">Tap a size to compare it. Costs are for the whole building at your rates.{kind === 'column' ? ' The first number is the side across the plan, the second the side down it.' : ''}</p>}
     </div>
   )
 }
@@ -169,7 +169,7 @@ export function Inspector({ loads, design, parts, picked, level, way, following,
   if (column && part?.send.eqMode === 'given') facts.push(['Bending in an earthquake', `${fmt(send('eqMx'), 0)} and ${fmt(send('eqMy'), 0)} kN·m, ${floorName(send('storey')).toLowerCase()} floor`])
   for (const b of part?.bars.slice(0, 4) ?? []) facts.push([b.label, b.text])
   const look = lookOf(part)
-  const size = beam ? [beam.b, beam.D] : column && [column.size]
+  const size = beam ? [beam.b, beam.D] : column && [column.b, column.D]
   return (
     <section className="inspector" aria-label="The part you tapped">
       <div className="inspector-head">
@@ -185,7 +185,7 @@ export function Inspector({ loads, design, parts, picked, level, way, following,
         {picked.kind !== 'tie' && <button type="button" className="secondary" aria-pressed={following} onClick={() => onFollow(!following)}>Where its load goes</button>}
         <button type="button" className="secondary" onClick={onFull}>Full details</button>
       </div>
-      {others && size && (design ? <OtherSizes key={`${picked.kind} ${picked.id} ${size.join()}`} kind={beam ? 'beam' : 'column'} id={picked.id} size={size} auto={beam ? beam.auto : [column!.auto]} now={design} design={tryOne} cost={cost} onUse={onSize} />
+      {others && size && (design ? <OtherSizes key={`${picked.kind} ${picked.id} ${size.join()}`} kind={beam ? 'beam' : 'column'} id={picked.id} size={size} auto={beam ? beam.auto : [column!.auto, column!.auto]} now={design} design={tryOne} cost={cost} onUse={onSize} />
         : <p className="row-note" role="status">Checking the whole building again…</p>)}
       {following && (way ? <Way way={way} onPick={onPick} /> : <p className="row-note">This part has no load of its own to follow. Tap a slab, beam or column.</p>)}
     </section>

@@ -202,6 +202,8 @@ export interface ColumnInput extends AxialLoads {
   ductile?: boolean
   earthquake?: EarthquakeInput & { axial?: number; mx?: number; my?: number; mxWith?: number; myWith?: number; both?: boolean; beamSpan?: number; position?: string; ordinary?: boolean }
   beamStrength?: number
+  beamStrengthX?: number
+  beamStrengthY?: number
   beamBarDia?: number
 }
 
@@ -567,7 +569,8 @@ export interface BuildingLoads {
   slabs: { id: string; bay: Spot; areas: { level: number; room: [Spot, Spot] }[]; cut: boolean; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes; strip?: [number, number]; triangle?: [Spot, Spot, Spot]; levels?: number[] }[]
   beams: BuildingBeam[]
   balconies: (Load & { id: string; from: Spot; to: Spot; storey: number; out: number; length: number; D: number; limit: number; bump: 'wall' | 'roof' | null; send: Changes })[]
-  columns: { id: string; at: Spot; size: number; auto: number; mine: boolean; small: boolean; storeys: (Load & { level: number; src?: Source[] })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]
+  /** b: mm across the plan, D: mm down it, size: the larger of the two. */
+  columns: { id: string; at: Spot; size: number; b: number; D: number; auto: number; mine: boolean; small: boolean; storeys: (Load & { level: number; src?: Source[] })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]
   earthquake: { weight: number; zone: string; x: { force: number; share: number }; y: { force: number; share: number } }
   total: Load & { area: number; perArea: number; concrete: number }
   stairs: Stair[]

@@ -190,6 +190,8 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
             err("tanks", "Choose the size and kind of the tank from the list")
     for name, size in (b.get("sizes") or {}).items():
         rows = range_errors("building", dict(zip(("slab",) if name == "slab" else ("beamB", "beamD") if "-" in name else ("columnSide",), size)))
+        if "-" not in name and name != "slab" and len(size) == 2:  # a rectangular column: across and down the plan
+            rows += range_errors("building", {"columnSide": size[1]})
         e += [{"field": "sizes", "message": f"{name}: {r['message']}"} for r in rows]
     if b.get("edges") and (len(b["edges"]) != 4 or any(v is not None and not 0 <= v <= 5 for v in b["edges"])):
         err("edges", "The free ground outside the columns can be 0 to 5 m")
@@ -1132,12 +1134,19 @@ def _beam_size(b, name, span, *need) -> tuple[int, int]:
     return next((s for s in sizes[first:] if _beam_ok(b, s, span, *need)), sizes[-1])
 
 
-def _column_ok(b, side, dead, live, m, me) -> bool:
-    """Rough axial load with bending, for up to about 2% steel."""
-    for pu, mu in ((1.5 * (dead + live), 1.5 * m), (1.2 * (dead + live), 1.2 * m + 1.2 * me), (1.5 * dead, 1.5 * m + 1.5 * me)):
-        p, bend = pu * 1000 / (b["fck"] * side ** 2), max(mu * 1e6, pu * 1000 * 20) / (b["fck"] * side ** 3)
-        if p > 0.4 or bend > 0.1 * min(1.0, (0.55 - p) / 0.25):
-            return False
+def across(c: dict[str, Any], way: str) -> int:
+    """mm: the side of a column that a beam along x or y ends on."""
+    return c["b"] if way == "x" else c["D"]
+
+
+def _column_ok(b, sides, dead, live, bends, me) -> bool:
+    """Rough axial load with bending, for up to about 2% steel. sides: across and down the plan; bends: the moment each way."""
+    area = sides[0] * sides[1]
+    for side, m in zip(sides, bends):
+        for pu, mu in ((1.5 * (dead + live), 1.5 * m), (1.2 * (dead + live), 1.2 * m + 1.2 * me), (1.5 * dead, 1.5 * m + 1.5 * me)):
+            p, bend = pu * 1000 / (b["fck"] * area), max(mu * 1e6, pu * 1000 * 20) / (b["fck"] * area * side)
+            if p > 0.4 or bend > 0.1 * min(1.0, (0.55 - p) / 0.25):
+                return False
     return True
 
 
@@ -1478,7 +1487,7 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
     holes = sum(one["zone"] * one["run"] for one in shape["stairs"].values())
     flights = sum(stairs.measures(one["stair"], one["waist"])[0] for one in shape["stairs"].values() if one["kind"] != "lift")
     concrete = (area - holes) * slab / 1000 + flights + sum(m["span"] * m["b"] / 1000 * (m["D"] - slab) / 1000 * len(m["levels"]) for m in beam_out) \
-        + sum((c["size"] / 1000) ** 2 * (c["run"] + b["footDepth"]) for c in columns) + sum(x["out"] * x["length"] * x["D"] / 1000 for x in balconies) \
+        + sum(c["b"] * c["D"] / 1e6 * (c["run"] + b["footDepth"]) for c in columns) + sum(x["out"] * x["length"] * x["D"] / 1000 for x in balconies) \
         + sum(c["area"] * c["high"] for c in cores)
     return {"slab": slab, "slabAuto": slab_auto, "slabMine": "slab" in mine, "slabs": slabs, "beams": beam_out, "columns": columns, "balconies": balconies, "stairs": stair_out, "lifts": lift_out, "tanks": list(shape["tanks"].values()), "ties": ties, "untied": untied,
             "earthquake": _quake(b, even, weight, sum(b["xs"]), sum(b["ys"])), "ground": b["ground"], "back": shape["back"],
@@ -1540,8 +1549,8 @@ def _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides, slant
     for col in sorted(at):
         name, top = node(*col), max(at[col])
         by_hand = name in mine
-        side = int(mine[name][0]) if by_hand else sides.get(col, least)
-        weigh = CONCRETE * (side / 1000) ** 2
+        own_sides = (int(mine[name][0]), int(mine[name][-1])) if by_hand else (sides.get(col, least),) * 2  # across and down the plan
+        weigh = CONCRETE * own_sides[0] * own_sides[1] / 1e6
         storeys = []
         dead = live = counted = 0.0
         for level in range(top, 0, -1):  # from the top down
@@ -1554,17 +1563,18 @@ def _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides, slant
         # The column above, where there is one, takes half of each joint moment.
         joints = [_moments(at[col][k], 0.5) for k in range(1, top) if k in at[col]] or [_moments(at[col][top], 1.0)]
         moments = {k: max(m[k] for m in joints) for k in joints[0]}
-        bend = max(moments["xDead"] + moments["xLive"], moments["yDead"] + moments["yLive"])
+        bends = moments["xDead"] + moments["xLive"], moments["yDead"] + moments["yLive"]
         sway = max(me.values())
         start = max(least, *b["least"].get(name, (0,)))
-        auto = next((s for s in range(start, 1201, 50) if _column_ok(b, s, dead, live, bend, sway)), 1200)
+        auto = next((s for s in range(start, 1201, 50) if _column_ok(b, (s, s), dead, live, bends, sway)), 1200)
         sides[col] = auto
         # The column goes on down to its footing.
-        foot = {"dead": dead + earth.get(col, 0.0) + CONCRETE * (side / 1000) ** 2 * b["footDepth"], "live": live}
+        foot = {"dead": dead + earth.get(col, 0.0) + weigh * b["footDepth"], "live": live}
         net = max(b["sbc"] - EARTH * b["footDepth"], 0.2 * b["sbc"])  # the footing and the earth on it press on the soil too
         need = math.sqrt((foot["dead"] + live) / net) * 1000
         foot["side"] = max(_up(need, 50), 900)
-        out.append({"id": name, "at": col, "size": side, "auto": auto, "mine": by_hand, "small": by_hand and not _column_ok(b, side, dead, live, bend, sway),
+        out.append({"id": name, "at": col, "size": max(own_sides), "b": own_sides[0], "D": own_sides[1], "auto": auto, "mine": by_hand,
+                    "small": by_hand and not _column_ok(b, own_sides, dead, live, bends, sway),
                     "own": weigh * (b["tall"][0] - deep[col] / 1000), "height": max(b["tall"][:top]) - deep[col] / 1000,
                     "run": sum(b["tall"][:top]) - top * deep[col] / 1000, "counted": counted, "storeys": storeys, "footing": foot, "moments": moments})
     return out
@@ -1705,7 +1715,8 @@ def _send_column(b, even, c, ductile, per_floor) -> dict[str, Any]:
     # Whichever direction has fewer columns to share the earthquake decides.
     gaps, cross = (even["x"], even["y"]) if len(even["x"]) <= len(even["y"]) else (even["y"], even["x"])
     text = lambda v: _r(v) if v > 0.005 else ""  # noqa: E731
-    return {"shape": "rect", "b": c["size"], "D": c["size"], "height": _r(c["height"]), "ends": "fixed",
+    # The bending of the beams across the plan acts along the depth D of the design page.
+    return {"shape": "rect", "b": c["D"], "D": c["b"], "height": _r(c["height"]), "ends": "fixed",
             "pDead": _r(low["dead"] - c["own"]), "pLive": _r(low["live"]), "mxDead": text(m["xDead"]), "mxLive": text(m["xLive"]),
             "myDead": text(m["yDead"]), "myLive": text(m["yLive"]), "fck": b["fck"], "fy": b["fy"], "ductile": "yes" if ductile else "", "beamStrength": "",
             "eqBoth": "yes", "eqPosition": "outer" if i in (0, len(b["xs"])) or j in (0, len(b["ys"])) else "inner",
@@ -1715,7 +1726,7 @@ def _send_column(b, even, c, ductile, per_floor) -> dict[str, Any]:
 def _send_footing(b, c) -> dict[str, Any]:
     m = c["moments"]
     text = lambda v: _r(v) if v > 0.005 else ""  # noqa: E731
-    return {"colShape": "rect", "colB": c["size"], "colD": c["size"], "colFck": b["fck"], "colBarDia": 16, "colBars": 8, "pDead": _r(c["footing"]["dead"]),
+    return {"colShape": "rect", "colB": c["D"], "colD": c["b"], "colFck": b["fck"], "colBarDia": 16, "colBars": 8, "pDead": _r(c["footing"]["dead"]),
             "pLive": _r(c["footing"]["live"]), "mxDead": text(m["xDead"]), "mxLive": text(m["xLive"]), "myDead": text(m["yDead"]),
             "myLive": text(m["yLive"]), "sbc": b["sbc"], "depth": b["footDepth"], "L": "", "B": "", "D": "", "quake": "", "eqAxial": "", "eqMx": "", "eqMy": ""}
 
@@ -1846,7 +1857,7 @@ def ideas(b: dict[str, Any]) -> list[dict[str, Any]]:
                            f"That saves about {saved:.0f} m³ of concrete ({100 * saved / top:.0f}%), and the building gets lighter, so the earthquake push is smaller too. "
                            "The beam needs no columns. It shows below the ceiling, so put a wall under it if you can."})
     big = {m["id"] for m in now["beams"] + now["ties"] if m["mine"] and m["b"] * m["D"] > 1.4 * m["auto"][0] * m["auto"][1]} \
-        | {c["id"] for c in now["columns"] if c["mine"] and c["size"] ** 2 > 1.4 * c["auto"] ** 2}
+        | {c["id"] for c in now["columns"] if c["mine"] and c["b"] * c["D"] > 1.4 * c["auto"] ** 2}
     if big:
         tried = {"sizes": {k: v for k, v in sizes.items() if k not in big}}
         saved = top - loads({**b, **tried})["total"]["concrete"]
