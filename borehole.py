@@ -15,8 +15,9 @@ each {name, place, layers}. A pile must pass in all of them. The highest water
 found in any of them counts for all.
 
 Nothing is made up. A layer without a strength of its own carries nothing:
-- clay needs cu: skin alpha cu, end 9 cu (Annex B-2);
-- sand, gravel and silt need phi (static formula, Annex B-1) or n (Annex B-4):
+- clay needs cu: skin alpha cu, end 9 cu (Annex B-2), with alpha read from Fig. 2;
+- sand, gravel and silt need phi (static formula, Annex B-1, with Nq read from
+  Fig. 1 for bored piles) or n (Annex B-4):
   sand and gravel, skin N / 0.50 kN/m2, end 13 N L / D up to 130 N;
   fine sand or silt that does not stick, skin N / 0.60, end 10 N L / D up to
   130 N. L is how far the pile stands in that layer. n is used as it is typed.
@@ -105,8 +106,20 @@ def at(known: list[dict[str, Any]], z: float) -> dict[str, Any] | None:
     return next((r for r in known if r["top"] <= z + 1e-9 and z < r["bottom"] - 1e-9), None)
 
 
+def curve(points: tuple[tuple[float, float], ...], x: float) -> float:
+    """A value between points read from a chart; past its ends, the end value."""
+    x = min(max(x, points[0][0]), points[-1][0])
+    (a, u), (b, v) = next((p, q) for p, q in zip(points, points[1:]) if x <= q[0])
+    return u + (v - u) * (x - a) / (b - a)
+
+
+ALPHA = ((40, 1.0), (50, 0.86), (60, 0.75), (70, 0.65), (80, 0.56), (100, 0.44), (120, 0.36), (140, 0.31), (160, 0.28), (180, 0.27))  # IS 2911 Fig. 2
+NQ = ((25, math.log(10)), (30, math.log(20)), (35, math.log(48)), (40, math.log(118)), (45, math.log(350)))  # IS 2911 Fig. 1, a logarithmic chart
+
+
 def alpha(cu: float) -> float:
-    return 0.7 if cu < 25 else 0.5 if cu < 50 else 0.4 if cu < 100 else 0.3
+    """Share of the strength of clay that sticks to a pile, IS 2911 (Part 1/Sec 2):2010 Fig. 2."""
+    return curve(ALPHA, cu)
 
 
 def _pressure(known, water: float, z: float, wide: float) -> float:
@@ -121,9 +134,10 @@ def _pressure(known, water: float, z: float, wide: float) -> float:
 
 
 def _bearing(phi: float) -> tuple[float, float]:
+    """Nq for bored piles (IS 2911 Fig. 1; Prandtl's below 25 degrees, where the chart ends) and N gamma (IS 6403)."""
     f = math.radians(phi)
     nq = math.exp(math.pi * math.tan(f)) * math.tan(math.pi / 4 + f / 2) ** 2
-    return nq, 2 * (nq + 1) * math.tan(f)
+    return min(nq, 10.0) if phi < 25 else math.exp(curve(NQ, phi)), 2 * (nq + 1) * math.tan(f)
 
 
 def _skin(r, known, water, wide, a, b) -> float:

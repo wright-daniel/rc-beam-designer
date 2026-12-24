@@ -13,12 +13,18 @@ How much a building sinks, estimated from the layers of a borehole
   the N-value as the report gives it (Bowles): sand 500 (N + 15), silt
   300 (N + 6), gravel 1200 (N + 6) kN/m2. Where all of it is sand, silt or
   gravel, the method of Burland and Burbidge (1985) for 30 years is worked out
-  too: 1.5 q B^0.7 1.71 / N^1.4 mm. The two are the ends of the range.
+  too: 1.5 q B^0.7 1.71 / N^1.4 mm. For footings and rafts so is the chart of
+  IS 8009 Part 1 (Fig. 9, Cl. 9.1.4) with the corrected N, doubled where water
+  stands at the footing. The smallest and the largest are the ends of the
+  range; the chart is usually the largest. Its corrections for depth and for a
+  stiff foundation, which make it smaller, are left out.
 - Clay: at once, pressure / E with E = 300 cu; in the years after, mv times
   pressure (IS 8009 Part 1 Cl. 9.2.2.3). Without mv that second and larger part
   is not known, and the app says so.
-- Piles: the group is a footing at two thirds of the length, wider by a quarter
-  of that depth each side, and the pile itself is squeezed. For one pile alone
+- Piles (IS 8009 Part 2 Cl. 8.3, Fig. 1): the group is a footing of its own size
+  at two thirds of the length. Where it passes soft clay and stands in better
+  soil, what the clay holds by friction presses from a third of the clay above
+  that soil, and the whole load on top of it. The pile itself is squeezed too. For one pile alone
   Vesic (1977) is worked out too, and the larger one counts.
 - Limits: IS 1904:1986 Table 1 for concrete frames. Separate footings 50 mm on
   sand and hard clay, 75 mm on plastic clay; rafts 75 and 100 mm. Two columns
@@ -35,6 +41,7 @@ import math
 from typing import Any
 
 import borehole
+import ground_view
 
 REACH = 1.5
 SLICES = 40
@@ -44,6 +51,10 @@ YEARS = 1.5  # Burland and Burbidge, 30 years of steady load
 PLASTIC = ("softClay", "clay", "blackCotton")
 TIP = {**dict.fromkeys(borehole.CLAY, 0.06), "silt": 0.12, "looseSand": 0.18, "sand": 0.18, "gravel": 0.18}  # Vesic Cp, bored piles, the larger ones
 APART = 0.0015
+# IS 8009 Part 1 Fig. 9: metres for 1 kgf/cm2 on a footing 6 m wide, by corrected N, and the part of it for narrower ones.
+CHART = tuple((n, math.log(v)) for n, v in ((5, 0.165), (10, 0.0407), (15, 0.0227), (20, 0.0155), (25, 0.0122), (30, 0.0100), (35, 0.0084), (40, 0.0070), (45, 0.0062), (50, 0.0056), (55, 0.0051), (60, 0.0046)))
+NARROW = ((1.25, 0.68), (2, 0.81), (3, 0.90), (4, 0.96), (6, 1.0))
+KGF = 98.07  # kN/m2
 
 
 def _stiff(r: dict[str, Any]) -> float | None:
@@ -54,8 +65,17 @@ def _stiff(r: dict[str, Any]) -> float | None:
     return CLAY_E * r["cu"] if r["kind"] in borehole.CLAY and r["cu"] else None
 
 
-def squeeze(known: list[dict[str, Any]], deep: float, size: tuple[float, float], load: float, others: list[tuple[float, float]] = ()) -> dict[str, Any]:
+def chart(n: float, wide: float, press: float, dry: float) -> float:
+    """mm that a footing wide m across sinks on sand under press kN/m2, IS 8009 Part 1 Fig. 9. n: corrected; dry: m from the footing down to the water."""
+    one = math.exp(borehole.curve(CHART, n)) * (5 / n) ** 2 if n < 5 else math.exp(borehole.curve(CHART, n))
+    return 1000 * one * borehole.curve(NARROW, wide) * press / KGF / (0.5 + 0.5 * min(max(dry / wide, 0.0), 1.0))
+
+
+def squeeze(known: list[dict[str, Any]], deep: float, size: tuple[float, float], load: float, others: list[tuple[float, float]] = (), *,
+            water: float | None = None, until: float | None = None, piled: bool = False) -> dict[str, Any]:
     """mm that a footing size m across, deep m down, with load kN sinks. others: (distance m, kN) of the footings around it.
+
+    water: its depth, taken at the footing where it is not known. until: count nothing below this depth. piled: a group of piles, not a footing.
 
     low, high: the range; plastic: most of it is clay; missing: what could not be counted.
     """
@@ -64,7 +84,10 @@ def squeeze(known: list[dict[str, Any]], deep: float, size: tuple[float, float],
     rock = next((r["top"] for r in known if r["kind"] == "rock"), None)
     if rock is not None:
         down = min(down, rock)
-    total = clay = count = 0.0
+    if until is not None:
+        down = min(down, until)
+    fixed = [r["n"] if n is None else n for r, n in zip(known, ground_view.corrected(known, water))]
+    total = clay = count = counted = 0.0
     all_sand, missing = True, []
     step = (down - deep) / SLICES
     for n in range(SLICES if step > 0 else 0):
@@ -85,16 +108,19 @@ def squeeze(known: list[dict[str, Any]], deep: float, size: tuple[float, float],
             missing.append(("n", r["top"], r["kind"]))
         if r["kind"] in borehole.SAND and r["n"]:
             count += r["n"] * step
+            counted += fixed[known.index(r)] * step
         else:
             all_sand = False
         total += one
         clay += one if r["kind"] in PLASTIC else 0.0
-    low = total
+    ways = [total]
     if all_sand and step > 0:
         shape = (1.25 * (long / wide) / (long / wide + 0.25)) ** 2
         thin = min((down - deep) / wide ** 0.75, 1.0)
-        low = thin * (2 - thin) * shape * YEARS * load / (long * wide) * wide ** 0.7 * 1.71 / (count / (down - deep)) ** 1.4
-    return {"low": min(low, total), "high": max(low, total), "plastic": clay > total / 2, "missing": list(dict.fromkeys(missing))}
+        ways.append(thin * (2 - thin) * shape * YEARS * load / (long * wide) * wide ** 0.7 * 1.71 / (count / (down - deep)) ** 1.4)
+        if not piled:
+            ways.append(chart(counted / (down - deep), wide, load / (long * wide), water - deep if water is not None else 0.0))
+    return {"low": min(ways), "high": max(ways), "plastic": clay > total / 2, "missing": list(dict.fromkeys(missing))}
 
 
 def _pile(known, water, dia, top, length, load, n) -> float | None:
@@ -146,12 +172,26 @@ def _feet(r: dict[str, Any], parts: list[dict[str, Any]]) -> list[dict[str, Any]
     return out
 
 
+def _group(f, others, known, water, deep) -> dict[str, Any]:
+    """The ground under a group of piles, IS 8009 Part 2 Fig. 1B, or 1D where it passes soft clay into better soil."""
+    tip = deep + f["length"]
+    above = [r for r in known if r["kind"] in PLASTIC and r["bottom"] < tip - 1e-9 and r["bottom"] > deep]
+    stands = borehole.at(known, tip - 1e-6)
+    if not above or not stands or stands["kind"] in PLASTIC:
+        return squeeze(known, deep + 2 * f["length"] / 3, f["group"], f["load"], others, piled=True)
+    top = above[-1]["bottom"]
+    one = borehole.one_pile(known, water, f["dia"], deep, f["length"])
+    held = sum(p["skin"] for p in one["parts"] if p["bottom"] <= top + 1e-6) / max(one["skin"] + one["end"], 1e-9)
+    clay = squeeze(known, top - (top - deep) / 3, f["group"], f["load"] * held, [(d, q * held) for d, q in others], until=top, piled=True)
+    rest = squeeze(known, top, f["group"], f["load"], others, piled=True)
+    return {"low": clay["low"] + rest["low"], "high": clay["high"] + rest["high"], "plastic": clay["high"] > rest["high"], "missing": list(dict.fromkeys(clay["missing"] + rest["missing"]))}
+
+
 def _sink(f, feet, known, water, deep, fck) -> dict[str, Any]:
     others = [(math.dist(f["at"], o["at"]), o["load"]) for o in feet if o is not f]
     if "n" not in f:
-        return squeeze(known, deep, f["size"], f["load"], others)
-    wider = f["length"] / 3  # a quarter of two thirds of the length, on both sides
-    got = squeeze(known, deep + 2 * f["length"] / 3, tuple(v + wider for v in f["group"]), f["load"], others)
+        return squeeze(known, deep, f["size"], f["load"], others, water=water)
+    got = _group(f, others, known, water, deep)
     alone, more = _pile(known, water, f["dia"], deep, f["length"], f["load"], f["n"]), _shorter(f["dia"], f["length"], f["load"], f["n"], fck)
     return {**got, "low": got["low"] + more, "high": max(got["high"], alone or 0.0) + more}
 
@@ -182,7 +222,7 @@ def building(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
         out["missing"] = [m for m in out["missing"] if m not in same or m == keep]
     known_short = out["short"] = bool(out["missing"])
     top = max(out["feet"], key=lambda f: f["high"] / f["limit"])
-    out.update({k: top[k] for k in ("low", "high", "limit", "bore")}, worst=top["id"])
+    out.update({k: top[k] for k in ("low", "high", "limit", "bore")}, worst=top["id"], piled=any("n" in f for f in feet))
     of = {name: (f, s) for f, s in zip(feet, out["feet"]) for name in f["columns"]}
     at = {c["id"]: c["at"] for c in r["columns"]}
     spot = {name: (sum(b["xs"][:i]), sum(b["ys"][:j])) for name, (i, j) in at.items()}
