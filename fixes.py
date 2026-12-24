@@ -28,6 +28,7 @@ SPACING = {"usual": ("Set the columns out again, balanced", "following the rooms
            "closer": ("Set out more columns, with shorter beams", "about 3 m apart")}
 KIND = {"slab": "slab", "balcony": "balcony", "beam": "beam", "column": "column", "footing": "footing", "tie": "beam in the ground", "stair": "stair", "lift": "lift"}
 MOST = 12  # problems listed one by one
+REHOUSE = 8  # nearest rooms tried for a stair or lift when the columns move
 
 
 def column_choices(b: dict[str, Any]) -> list[dict[str, Any]]:
@@ -69,17 +70,7 @@ def rearranged(b: dict[str, Any], spacing: layout.Spacing) -> dict[str, Any] | N
         if not row or not cols or abs(new[along][cols[0]] - a) > 0.01 or abs(new[along][cols[-1] + 1] - z) > 0.01:
             return None
         balconies += [[d, k, row[0], s, out] if d == "x" else [d, row[0], k, s, out] for k in cols]
-    stairs = []
-    for i, j, s, *how in b.get("stairs") or []:
-        # Any cell of the same room finds it again.
-        x, y = (lines[k][(i, j)[k]] + 0.05 for k in (0, 1))
-        cell = [max(n for n, v in enumerate(new[k][:-1]) if v <= at) for k, at in ((0, x), (1, y))]
-        stairs.append([*cell, s, *how])
-    lifts = []
-    for i, j, *how in b.get("lifts") or []:
-        x, y = (lines[k][(i, j)[k]] + 0.05 for k in (0, 1))
-        lifts.append([max(n for n, v in enumerate(new[k][:-1]) if v <= at) for k, at in ((0, x), (1, y))] + how)
-    out = {**got, "stairs": stairs, "lifts": lifts, "balconies": balconies, "splits": [], "partitions": [], "sizes": {}, "tieSet": []}
+    out = {**got, "stairs": [], "lifts": [], "balconies": balconies, "splits": [], "partitions": [], "sizes": {}, "tieSet": []}
     if b.get("partitions"):  # walls placed by hand are spread over the floor, by the floor with the most
         room = {s: sum(b["xs"][i] * b["ys"][j] for (i, j), h in tall.items() if h >= s) for s in range(1, b["floors"] + 1)}
         metres: dict[int, float] = {}
@@ -90,7 +81,67 @@ def rearranged(b: dict[str, Any], spacing: layout.Spacing) -> dict[str, Any] | N
         out["inner"] = round(spread + max(m / room[s] for s, m in metres.items()), 3)
     if b.get("foot") not in (None, "auto"):
         out["foot"] = "auto"
-    return out
+    moved, lost = _rehouse(b, shape, lines, out, new)
+    return None if lost else {**out, **moved}
+
+
+def rehoused(b: dict[str, Any], to: dict[str, Any], shift=(0.0, 0.0)) -> dict[str, Any]:
+    """The stairs and lifts of plan b on the plan with the fields "to", whose corner is at shift (m) on plan b. lost: how many fit nowhere."""
+    line = lambda gaps, by: [round(by + sum(gaps[:k]), 4) for k in range(len(gaps) + 1)]  # noqa: E731
+    moved, lost = _rehouse(b, building._shape(building._settle(b)), [line(b["xs"], 0), line(b["ys"], 0)], to, [line(to["xs"], shift[0]), line(to["ys"], shift[1])])
+    return {"set": moved, "lost": lost}
+
+
+def _rehouse(b, shape, lines, out, new) -> tuple[dict[str, Any], int]:
+    """The stairs and lifts in the rooms between other column lines: each where it was, or else in the nearest room that
+    it fits, turned if need be. And how many of them fit nowhere."""
+    ends = ("top", "bottom", "left", "right")
+    placed: dict[str, list] = {"stairs": [], "lifts": []}
+    groups: dict[tuple, list] = {}
+    lost = 0
+    for i, j, s, *how in b.get("stairs") or []:
+        groups.setdefault(("stairs", i, j, *how), []).append(s)
+    for i, j, *how in b.get("lifts") or []:
+        groups[("lifts", i, j, *how)] = [1]
+
+    def shape_with(field, rows):
+        return building._shape(building._settle({**b, **out, **placed, field: placed[field] + rows}))
+
+    empty = shape_with("stairs", [])
+    for (field, i, j, *how), on in groups.items():
+        room = shape["room"].get(((i, j), on[0]))
+        one = room and shape["stairs"].get((room[0], on[0]))
+        if not one or (one["kind"] == "lift") != (field == "lifts"):
+            continue  # it was already left out
+        end, side = (how[1], how[2]) if field == "stairs" else (how[0], how[1])
+        x, y = _middle(lines, one)
+        row = lambda cell, e, k: ([[*cell, s, how[0], e, k, *how[3:]] for s in on] if field == "stairs" else [[*cell, e, k, *how[2:]]])  # noqa: E731, B023
+        far = lambda r: sum(max(new[k][r[0][k]] - v, v - new[k][r[1][k] + 1], 0) ** 2 for k, v in ((0, x), (1, y)))  # noqa: E731, B023
+        rooms = sorted({r for (_, s), r in empty["room"].items() if s == on[0]}, key=lambda r: (far(r), r))
+        turns = sorted(((e, k) for e in ends for k in (0, 1)), key=lambda t: (t[0] != end, ends.index(t[0]) // 2 != ends.index(end) // 2, t[1] != int(bool(side))))
+        for r, (e, k) in ((r, t) for r in rooms[:REHOUSE] for t in turns):
+            rows = row(r[0], e, k)
+            stands = shape_with(field, rows)["stairs"]
+            if all((stands.get((r[0], s)) or {}).get("kind") == one["kind"] for s in on) and len(stands) == sum(len(v) if f == "stairs" else 0 for f, v in placed.items()) + _lifted(placed, empty) + (
+                    len(rows) if field == "stairs" else empty["heights"][r[0]]):
+                placed[field] += rows
+                break
+        else:
+            lost += 1
+    return placed, lost
+
+
+def _lifted(placed, shape) -> int:
+    """Storeys that the lifts placed so far go through."""
+    return sum(shape["heights"][(i, j)] for i, j, *_ in placed["lifts"])
+
+
+def _middle(lines, one) -> tuple[float, float]:
+    """Where the middle of a stair or lift is on the plan, m."""
+    (i, j), (p, q) = one["room"]
+    x1, x2, y1, y2 = lines[0][i], lines[0][p + 1], lines[1][j], lines[1][q + 1]
+    along, across = one["run"] / 2, one["start"] + one["zone"] / 2
+    return {"top": (x1 + across, y1 + along), "bottom": (x1 + across, y2 - along), "left": (x1 + along, y1 + across), "right": (x2 - along, y1 + across)}[one["end"]]
 
 
 class _Tries:

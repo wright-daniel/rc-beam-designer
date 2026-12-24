@@ -5,6 +5,7 @@ import { defineConfig } from 'vite'
 // FastAPI server on :8000 (start it with `uvicorn api.main:app --reload`).
 export default defineConfig({
   plugins: [react()],
+  worker: { format: 'es' },
   server: {
     fs: { allow: ['..'] }, // input_limits.json is shared with the engine
     proxy: {

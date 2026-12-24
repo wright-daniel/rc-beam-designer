@@ -927,6 +927,10 @@ def _peak(span, pieces, points, load) -> float:
     """Largest moment of a simple span under part-length loads (start, end, kN/m) and point loads (at, kN)."""
     spread = [(a, z, p[load]) for a, z, p in pieces if p[load]]
     single = [(at, p[load]) for at, p in points if p[load]]
+    if not spread and not single:
+        return 0.0
+    if len(spread) == 1 and not single and spread[0][0] < 1e-9 and spread[0][1] > span - 1e-9:
+        return spread[0][2] * span ** 2 / 8
     left = sum(w * (z - a) * (span - (a + z) / 2) for a, z, w in spread) + sum(p * (span - at) for at, p in single)
     best = 0.0
     for x in {span * k / 20 for k in range(1, 20)} | {at for at, _ in single}:

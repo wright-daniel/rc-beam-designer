@@ -82,6 +82,11 @@ def _concrete(shape: str, width: float, D: float, fck: float) -> tuple[tuple[flo
 def interaction(shape: str, width: float, D: float, layers: list[tuple[float, float]], fck: float, fy: float) -> list[tuple[float, float]]:
     """(axial kN, moment kN.m) from pure tension to pure compression.
     layers: (depth from the squeezed edge, steel area)."""
+    return list(_interaction(shape, width, D, tuple(tuple(x) for x in layers), fck, fy))
+
+
+@lru_cache(maxsize=4096)
+def _interaction(shape: str, width: float, D: float, layers: tuple[tuple[float, float], ...], fck: float, fy: float) -> tuple[tuple[float, float], ...]:
     total = sum(a for _, a in layers)
     pts = [(-total * fy / 1.15 / 1e3, 0.0)]
     for k, (fc, mc) in zip(_AXES, _concrete(shape, width, D, fck)):
@@ -95,7 +100,7 @@ def interaction(shape: str, width: float, D: float, layers: list[tuple[float, fl
         pts.append((p / 1e3, m / 1e6))
     gross = width * D if shape == "rect" else math.pi / 4 * D * D
     pts.append(((PEAK * fck * (gross - total) + steel_stress(0.002, fy) * total) / 1e3, 0.0))
-    return pts
+    return tuple(pts)
 
 
 def moment_at(curve: list[tuple[float, float]], pu: float) -> float | None:
