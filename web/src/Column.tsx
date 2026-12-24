@@ -5,14 +5,14 @@ import { columnPageDrawing } from './barDrawing'
 import { ColumnDiagram } from './Diagrams'
 import { MemberPage } from './MemberPage'
 import type { FieldsProps } from './MemberPage'
-import { BARS, EXPOSURE, LIMITS, STEEL, fmt } from './shared'
+import { BARS, EXPOSURE, LIMITS, STEEL, fmt, withs } from './shared'
 import type { Form, PageProps } from './shared'
 import { NumberField, SelectField } from './ui'
 
 const DEFAULTS: Form = {
   shape: 'rect', b: '300', D: '450', height: '3', ends: 'fixed', cover: '40', exposure: 'moderate', fck: '25', fy: '500',
   pDead: '600', pLive: '250', mxDead: '20', mxLive: '10', myDead: '', myLive: '',
-  ductile: '', beamStrength: '', beamBarDia: '16', eqMode: 'estimate', eqBoth: 'yes', eqOrdinary: '', eqAxial: '', eqMx: '', eqMy: '', eqZone: 'III', eqSoil: 'medium',
+  ductile: '', beamStrength: '', beamBarDia: '16', eqMode: 'estimate', eqBoth: 'yes', eqOrdinary: '', eqAxial: '', eqMx: '', eqMy: '', eqMxWith: '', eqMyWith: '', eqZone: 'III', eqSoil: 'medium',
   eqImportance: '1', eqStoreys: '3', eqStoreyHeight: '3', eqBays: '3', eqBeamSpan: '4', eqFrameSpacing: '4', eqFloorWeight: '12', eqPosition: 'inner',
 }
 
@@ -36,13 +36,13 @@ function toInput(f: Form): ColumnInput {
     mxDead: num('mxDead'), mxLive: num('mxLive'), myDead: num('myDead'), myLive: num('myLive'),
   }
   if (f.shape === 'rect') input.b = Number(f.b)
-  if (ordinary(f)) input.earthquake = { both: f.eqBoth === 'yes', ordinary: true, mode: 'given', axial: num('eqAxial'), mx: num('eqMx'), my: num('eqMy') }
+  if (ordinary(f)) input.earthquake = { both: f.eqBoth === 'yes', ordinary: true, mode: 'given', axial: num('eqAxial'), mx: num('eqMx'), my: num('eqMy'), ...withs(f) }
   if (f.ductile === 'yes') {
     input.ductile = true
     input.beamStrength = num('beamStrength')
     input.beamBarDia = num('beamBarDia')
     const both = f.eqBoth === 'yes'
-    if (f.eqMode === 'given') input.earthquake = { both, mode: 'given', axial: num('eqAxial'), mx: num('eqMx'), my: num('eqMy') }
+    if (f.eqMode === 'given') input.earthquake = { both, mode: 'given', axial: num('eqAxial'), mx: num('eqMx'), my: num('eqMy'), ...withs(f) }
     if (f.eqMode === 'estimate') {
       input.earthquake = {
         both, mode: 'estimate', zone: f.eqZone, soil: f.eqSoil, importance: num('eqImportance'), storeys: num('eqStoreys'), storeyHeight: num('eqStoreyHeight'),
@@ -102,6 +102,8 @@ function Fields({ form, set, errors }: FieldsProps) {
             <NumberField name="eqAxial" label="Push or pull" unit="kN" optional hint="From the frame analysis, zone II" error={errors.eqAxial} {...p} />
             <NumberField name="eqMx" label="End moment, along depth" unit="kN·m" optional error={errors.eqMx} {...p} />
             <NumberField name="eqMy" label="End moment, along width" unit="kN·m" optional error={errors.eqMy} {...p} />
+            {form.eqBoth === 'yes' && form.eqMxWith !== '' && <NumberField name="eqMxWith" label="Along depth, while shaking along width" unit="kN·m" optional hint="Empty: 30% is taken" error={errors.eqMxWith} {...p} />}
+            {form.eqBoth === 'yes' && form.eqMyWith !== '' && <NumberField name="eqMyWith" label="Along width, while shaking along depth" unit="kN·m" optional hint="Empty: 30% is taken" error={errors.eqMyWith} {...p} />}
           </>
         )}
         {form.ductile === 'yes' && (
@@ -121,6 +123,8 @@ function Fields({ form, set, errors }: FieldsProps) {
                 <NumberField name="eqAxial" label="Push or pull" unit="kN" optional hint="Before load factors" error={errors.eqAxial} {...p} />
                 <NumberField name="eqMx" label="End moment, along depth" unit="kN·m" optional error={errors.eqMx} {...p} />
                 <NumberField name="eqMy" label="End moment, along width" unit="kN·m" optional error={errors.eqMy} {...p} />
+                {form.eqBoth === 'yes' && form.eqMxWith !== '' && <NumberField name="eqMxWith" label="Along depth, while shaking along width" unit="kN·m" optional hint="Empty: 30% is taken" error={errors.eqMxWith} {...p} />}
+                {form.eqBoth === 'yes' && form.eqMyWith !== '' && <NumberField name="eqMyWith" label="Along width, while shaking along depth" unit="kN·m" optional hint="Empty: 30% is taken" error={errors.eqMyWith} {...p} />}
               </>
             )}
             {form.eqMode === 'estimate' && (

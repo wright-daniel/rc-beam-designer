@@ -165,9 +165,9 @@ def from_column(i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
     fields: dict[str, Any] = {
         "colShape": i["shape"], "colD": i["D"], **({} if circ else {"colB": i["b"]}), "colFck": i["fck"], "colBarDia": bars["dia"], "colBars": bars["count"],
         "pDead": g("pDead") + r["ownWeight"], "pLive": g("pLive"), **{k: g(k) or "" for k in ("mxDead", "mxLive", "myDead", "myLive")},
-        "L": "", "B": "", "D": "", "quake": "", "eqAxial": "", "eqMx": "", "eqMy": ""}
+        "L": "", "B": "", "D": "", "quake": "", "eqAxial": "", "eqMx": "", "eqMy": "", "eqMxWith": "", "eqMyWith": ""}
     eq = r.get("earthquake")
     if eq:
-        fields.update(quake="yes", eqAxial=eq["axial"] or "", eqMx=eq["mx"] or "", eqMy=eq["my"] or "", eqBoth="yes" if eq["both"] else "")
+        fields.update(quake="yes", eqAxial=eq["axial"] or "", eqMx=eq["mx"] or "", eqMy=eq["my"] or "", eqMxWith=eq.get("mxWith") or "", eqMyWith=eq.get("myWith") or "", eqBoth="yes" if eq["both"] else "")
     return _out("footing", [_way("Footing under this column", "The footing gets the column's loads, its own weight, its size and its bars.", {}, fields)],
                 ["Check the safe bearing capacity on the Footing page. It must come from a soil report."])

@@ -21,7 +21,7 @@ from reports.footing_report import build_footing_bbs, build_footing_calc_steps
 from service.beam_service import DESIGN_CODE, ENGINE_VERSION, InputError, _first_per_field, _strip_none, clean
 from suggestions import economy_column, economy_footing, suggest_column, suggest_footing
 
-_EQ_FIELDS = {"eqAxial": "axial", "eqMx": "mx", "eqMy": "my", "eqStoreys": "storeys", "eqStoreyHeight": "storeyHeight", "eqBays": "bays",
+_EQ_FIELDS = {"eqAxial": "axial", "eqMx": "mx", "eqMy": "my", "eqMxWith": "mxWith", "eqMyWith": "myWith", "eqStoreys": "storeys", "eqStoreyHeight": "storeyHeight", "eqBays": "bays",
               "eqFrameSpacing": "frameSpacing", "eqFloorWeight": "floorWeight", "eqBeamSpan": "beamSpan"}
 
 

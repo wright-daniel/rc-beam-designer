@@ -52,6 +52,10 @@ def design_building(building_json: str) -> str:
     return _reply(building_service.design_response, building_json)
 
 
+def building_impact(building_json: str) -> str:
+    return _reply(building_service.impact_response, building_json)
+
+
 def building_fixes(building_json: str) -> str:
     return _reply(building_service.fixes_response, building_json)
 

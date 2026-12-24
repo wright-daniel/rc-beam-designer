@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, buildingIdeas, buildingLoads, describeBuilding, designBuilding, findFixes, isDesigned, rearrangeBuilding, rehouse, sketchBuilding } from './api'
-import type { BuildingDesign, BuildingInput, BuildingLoads, Fixes as Fixed, FixProgress, Idea, Changes, Member, Part, ReportMeta, Sketched, Spacing } from './api'
+import { ApiError, buildingIdeas, buildingLoads, describeBuilding, designBuilding, earthquakeImpact, findFixes, isDesigned, rearrangeBuilding, rehouse, sketchBuilding } from './api'
+import type { BuildingDesign, BuildingInput, BuildingLoads, Fixes as Fixed, FixProgress, Idea, Impacts, Changes, Member, Part, ReportMeta, Sketched, Spacing } from './api'
 import { Checks, Legend } from './Checks'
 import { Fixes } from './Fixes'
 import { ColumnRange } from './ColumnRange'
@@ -169,10 +169,13 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const [ideas, setIdeas] = useState<Idea[]>([])
   const [{ steps, now }, setHistory] = useState<{ steps: Step[]; now: number }>(() => ({ steps: [{ label: 'Start', form }], now: 0 }))
   const planCard = useRef<HTMLElement>(null)
+  const inspector = useRef<HTMLDivElement>(null)
   const [walls, setWalls] = useState(false)
   const [show3d, setShow3d] = useState<View3d>('all')
   const [compare, setCompare] = useState(false)
   const [quake, setQuake] = useState(false)
+  /** What the earthquake asks of each part, for the design it was worked out from. */
+  const [impact, setImpact] = useState<{ of: BuildingDesign; got: Impacts } | null>(null)
   /** Follow the load of the chosen part down to the soil. */
   const [follow, setFollow] = useState(false)
   const [heard, setHeard] = useState<string | null>(null)
@@ -579,6 +582,15 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const way3d = useMemo(() => (follow && picked && loads ? route(loads, parts, picked, level) : null), [follow, picked, loads, parts, level])
   const lit = useMemo(() => way3d && litOf(way3d), [way3d])
   const shaking = quake && !!design?.loads.frame?.sway.directions.x.picture
+  useEffect(() => {
+    if (!shaking || !design || impact?.of === design) return
+    let live = true
+    earthquakeImpact(toInput(form), () => live).then((got) => { if (live && got) setImpact({ of: design, got }) }).catch(() => { if (live) toast('The effect on each part could not be worked out. Stop the earthquake and start it again.') })
+    return () => { live = false }
+  // The form belongs to the design that is shown: a change empties the design first.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shaking, design, impact])
+  const hits = shaking && impact?.of === design ? impact!.got : null
   const usualWalls = USUAL_WALLS[form.walls]
   const innerOptions = [...Object.keys(INNER), ...(form.inner in INNER ? [] : [form.inner])]
   // The walls that were drawn, over the plan made from them. Once the plan has another size they no longer match.
@@ -873,16 +885,16 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             </div>
             {loads ? (
               <Suspense fallback={<div className="scene" />}>
-                <ShakeView design={shaking ? design : null} onShow={show} grid={grid} heights={heights} footDepth={Math.min(Math.max(Number(form.footDepth) || 1.5, 0.5), 5)} level={level} hidden={unseen} parts={byLoad ? null : parts} loads={loads} picked={picked} walls={walls} show={show3d} lit={lit}
+                <ShakeView design={shaking ? design : null} impact={hits} onShow={(p, on) => { setLevel(on); setGround(false); setPicked(p); setTool('loads'); requestAnimationFrame(() => inspector.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })) }} grid={grid} heights={heights} footDepth={Math.min(Math.max(Number(form.footDepth) || 1.5, 0.5), 5)} level={level} hidden={unseen} parts={byLoad ? null : parts} loads={loads} picked={picked} walls={walls} show={show3d} lit={lit}
                   onPick={(part, on) => { setLevel(on); setGround(part?.kind === 'tie'); if (part) { setPicked(part); setTool('loads'); say(null) } }} />
               </Suspense>
             ) : <div className="scene waiting">Getting ready…</div>}
             <p className="row-note">Drag sideways to turn, pinch or scroll to zoom. Tap a floor to open its plan. {byLoad ? 'Columns go from green to red as their load grows; the open floor is blue.' : 'Colours show the checks, as on the plan.'}</p>
             {loads && picked && (
-              <Inspector key={`${picked.kind} ${picked.id}`} loads={loads} design={design} parts={parts} picked={picked} level={level} way={way3d} following={follow} onFollow={setFollow} cost={priced} tryOne={tryOne}
+              <div ref={inspector}><Inspector key={`${picked.kind} ${picked.id}`} impact={hits} loads={loads} design={design} parts={parts} picked={picked} level={level} way={way3d} following={follow} onFollow={setFollow} cost={priced} tryOne={tryOne}
                 onPick={(p, on) => { if (on) setLevel(on); setPicked(p); setTool('loads') }} onClose={() => { setPicked(null); setFollow(false) }}
                 onSize={(id, size) => { onSize(id, size); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }}
-                onFull={() => document.querySelector('main.building .part')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+                onFull={() => document.querySelector('main.building .part')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} /></div>
             )}
           </section>
           {loads && <PartCard loads={loads} grid={grid} picked={picked} level={level} parts={parts} pro={pro} open={open} onSize={onSize} onSizes={onSizes} onUse={onUse} onGrid={setGrid} onTry={onTry}

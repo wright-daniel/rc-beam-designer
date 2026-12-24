@@ -75,3 +75,8 @@ export function costChange(more: number | null) {
   if (Math.abs(more) < 1) return 'costs the same as now'
   return more > 0 ? `₹${fmt(more, 0)} more than now` : `₹${fmt(-more, 0)} less than now`
 }
+
+/** The moments that act together with those of the other direction, when a frame analysis gave them. */
+export const withs = (f: Form) => ({
+  ...(f.eqMxWith !== '' && f.eqMxWith != null ? { mxWith: Number(f.eqMxWith) } : {}), ...(f.eqMyWith !== '' && f.eqMyWith != null ? { myWith: Number(f.eqMyWith) } : {}),
+})

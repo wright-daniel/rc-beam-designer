@@ -178,6 +178,8 @@ class ColumnEarthquake(Earthquake):
     axial: Optional[float] = Field(None, ge=0, description="given: push or pull (kN)")
     mx: Optional[float] = Field(None, ge=0, description="given: end moment along the depth (kN·m)")
     my: Optional[float] = Field(None, ge=0, description="given: end moment along the width (kN·m)")
+    mxWith: Optional[float] = Field(None, ge=0, description="Moment along the depth while the earthquake is mainly along the width, if a frame analysis gives it; otherwise 30% of mx")
+    myWith: Optional[float] = Field(None, ge=0, description="The same along the width; otherwise 30% of my")
     beamSpan: Optional[float] = Field(None, gt=0, description="estimate: distance between columns (m)")
     position: Literal["inner", "outer"] = "inner"
     both: bool = Field(True, description="Add 30% of the other direction (IS 1893 Cl. 6.3.2.2)")
@@ -208,6 +210,8 @@ class FootingEarthquake(BaseModel):
     axial: float = Field(0, ge=0)
     mx: float = Field(0, ge=0)
     my: float = Field(0, ge=0)
+    mxWith: Optional[float] = Field(None, ge=0, description="Moment along the depth while the earthquake is mainly along the width, if a frame analysis gives it; otherwise 30% of mx")
+    myWith: Optional[float] = Field(None, ge=0, description="The same along the width; otherwise 30% of my")
     both: bool = Field(True, description="Add 30% of the other direction (IS 1893 Cl. 6.3.2.2)")
 
 
@@ -509,6 +513,11 @@ def building_ideas(payload: BuildingInput) -> list[dict[str, Any]]:
 @app.post("/api/building/design")
 def building_design(payload: BuildingDesign) -> dict[str, Any]:
     return _call(building_service.design_response, payload.model_dump())
+
+
+@app.post("/api/building/impact")
+def building_impact(payload: BuildingDesign) -> dict[str, Any]:
+    return _call(building_service.impact_response, payload.model_dump())
 
 
 @app.post("/api/building/advice")

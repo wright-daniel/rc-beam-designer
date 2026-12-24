@@ -200,7 +200,7 @@ export interface ColumnInput extends AxialLoads {
   fy: number
   exposure?: BeamInput['exposure']
   ductile?: boolean
-  earthquake?: EarthquakeInput & { axial?: number; mx?: number; my?: number; both?: boolean; beamSpan?: number; position?: string; ordinary?: boolean }
+  earthquake?: EarthquakeInput & { axial?: number; mx?: number; my?: number; mxWith?: number; myWith?: number; both?: boolean; beamSpan?: number; position?: string; ordinary?: boolean }
   beamStrength?: number
   beamBarDia?: number
 }
@@ -231,7 +231,7 @@ export interface FootingInput extends AxialLoads {
   fy: number
   cover: number
   exposure?: BeamInput['exposure']
-  earthquake?: { axial: number; mx: number; my: number; both?: boolean }
+  earthquake?: { axial: number; mx: number; my: number; mxWith?: number; myWith?: number; both?: boolean }
   L?: number
   offL?: number
   offB?: number
@@ -627,6 +627,19 @@ export interface WindWay { push: number[]; total: number; cf: number; ka: number
 export interface Wind { basic: number; assumed: boolean; site: string; coast: boolean; k1: number; k4: number; height: number; sway: number; directions: { x: WindWay; y: WindWay } }
 export interface FrameAnalysis { sway: { wind: Wind; directions: { x: Sway; y: Sway }; limit: number; drift: number; stability: number; twist: number; moves: boolean; exact: boolean } }
 
+/** One thing a part must resist, at its worst. need, can: in the unit of the action. pu, mx, my: load and bending together, kN and kN·m. from: the earthquake's own part of need. */
+export interface Demand { use: number; storey: number; case: string; need?: number; can?: number; from?: number | null; pu?: number; mx?: number; my?: number; canX?: number; canY?: number; way?: 'x' | 'y' }
+/** What an earthquake asks of one part, next to the building's own loads. All uses are demand over strength; 1 is the limit. */
+export interface Impact {
+  id: string; kind: 'beam' | 'column' | 'core' | 'footing'; state: Part['state']
+  actions: { name: string; unit: string; steady: Demand; quake: Demand & { way: 'x' | 'y' }; ways: { x: number; y: number } }[]
+  governs: string; way: 'x' | 'y'; storey: number; case: string
+  steady: number; quake: number; overall: number; adds: number; why: string
+  /** Use on each storey, and for a column the push that goes down through it, kN. */
+  levels?: Record<string, number>; carries?: { x: number[]; y: number[] }
+}
+export interface Impacts { parts: Impact[]; left: { id: string; kind: Part['kind']; why: string }[]; zone: string }
+
 export interface Described { changes: Partial<BuildingInput>; understood: string[] }
 
 /** marks and storey: where in a drawing the problem is. */
@@ -643,7 +656,7 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_design_wall' | 'rc_compare_walls' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_rehouse' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_design_wall' | 'rc_compare_walls' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_impact' | 'rc_rearrange' | 'rc_rehouse' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
 
 async function inBrowser<T>(lane: Lane, fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
@@ -693,6 +706,8 @@ export async function designBuilding(input: BuildingInput, live: () => boolean, 
   if (designs.size > KEPT) designs.delete(designs.keys().next().value!)
   return found
 }
+/** What an earthquake asks of each part. The design it starts from is still in the engine's memory. */
+export const earthquakeImpact = (input: BuildingInput, live: () => boolean) => inSlices<Impacts>('building/impact', 'rc_impact', input, live, 'now')
 /** Whether this building has been designed already. */
 export const isDesigned = (input: BuildingInput) => designs.has(JSON.stringify(input))
 /** How far a search for fixes has got: changes tried, and the best of them, which can be applied as it is. */

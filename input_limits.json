@@ -22,7 +22,7 @@
   "column": {
     "b": [150, 2000, "mm"], "D": [150, 2000, "mm"], "height": [1, 12, "m"], "cover": [15, 75, "mm"], "beamStrength": [1, 10000, "kN·m"],
     "pDead": [0, 20000, "kN"], "pLive": [0, 20000, "kN"], "mxDead": [0, 3000, "kN·m"], "mxLive": [0, 3000, "kN·m"],
-    "myDead": [0, 3000, "kN·m"], "myLive": [0, 3000, "kN·m"], "eqAxial": [0, 10000, "kN"], "eqMx": [0, 5000, "kN·m"], "eqMy": [0, 5000, "kN·m"],
+    "myDead": [0, 3000, "kN·m"], "myLive": [0, 3000, "kN·m"], "eqAxial": [0, 10000, "kN"], "eqMx": [0, 5000, "kN·m"], "eqMy": [0, 5000, "kN·m"], "eqMxWith": [0, 5000, "kN·m"], "eqMyWith": [0, 5000, "kN·m"],
     "eqStoreys": [1, 10, "storeys"], "eqStoreyHeight": [2.4, 6, "m"], "eqBays": [1, 20, "bays"],
     "eqFrameSpacing": [2, 12, "m"], "eqFloorWeight": [5, 30, "kN/m²"], "eqBeamSpan": [2, 12, "m"]
   },
@@ -30,7 +30,7 @@
     "colB": [150, 2000, "mm"], "colD": [150, 2000, "mm"], "colBars": [4, 60, "bars"], "sbc": [50, 1000, "kN/m²"], "depth": [0.3, 5, "m"],
     "cover": [40, 100, "mm"], "L": [600, 8000, "mm"], "B": [600, 8000, "mm"], "D": [300, 2000, "mm"], "offL": [0, 2000, "mm"], "offB": [0, 2000, "mm"],
     "pDead": [0, 20000, "kN"], "pLive": [0, 20000, "kN"], "mxDead": [0, 3000, "kN·m"], "mxLive": [0, 3000, "kN·m"],
-    "myDead": [0, 3000, "kN·m"], "myLive": [0, 3000, "kN·m"], "eqAxial": [0, 10000, "kN"], "eqMx": [0, 5000, "kN·m"], "eqMy": [0, 5000, "kN·m"]
+    "myDead": [0, 3000, "kN·m"], "myLive": [0, 3000, "kN·m"], "eqAxial": [0, 10000, "kN"], "eqMx": [0, 5000, "kN·m"], "eqMy": [0, 5000, "kN·m"], "eqMxWith": [0, 5000, "kN·m"], "eqMyWith": [0, 5000, "kN·m"]
   },
   "wall": {
     "height": [0.5, 8, "m"], "depth": [0.5, 3, "m"], "gamma": [14, 22, "kN/m³"], "phi": [20, 42, "degrees"], "mu": [0.2, 0.7, ""], "sbc": [50, 1000, "kN/m²"],

@@ -3,14 +3,14 @@ import type { FootingInput, FootingResponse } from './api'
 import { FootingDiagram } from './Diagrams'
 import { MemberPage } from './MemberPage'
 import type { FieldsProps } from './MemberPage'
-import { BARS, EXPOSURE, LIMITS, STEEL, fmt } from './shared'
+import { BARS, EXPOSURE, LIMITS, STEEL, fmt, withs } from './shared'
 import type { Form, PageProps } from './shared'
 import { NumberField, SelectField } from './ui'
 
 const DEFAULTS: Form = {
   colShape: 'rect', colB: '300', colD: '450', colFck: '25', colBarDia: '16', colBars: '8', pDead: '600', pLive: '250', mxDead: '', mxLive: '',
   myDead: '', myLive: '', sbc: '200', depth: '1.5', L: '', B: '', D: '', offL: '', offB: '', fck: '25', fy: '500', cover: '50', exposure: 'moderate',
-  quake: '', eqBoth: 'yes', eqAxial: '', eqMx: '', eqMy: '',
+  quake: '', eqBoth: 'yes', eqAxial: '', eqMx: '', eqMy: '', eqMxWith: '', eqMyWith: '',
 }
 
 const GRADES = [20, 25, 30, 35, 40]
@@ -23,7 +23,7 @@ function toInput(f: Form): FootingInput {
     colBarDia: Number(f.colBarDia), colBars: Number(f.colBars), pDead: Number(f.pDead), pLive: Number(f.pLive), mxDead: num('mxDead'),
     mxLive: num('mxLive'), myDead: num('myDead'), myLive: num('myLive'), sbc: Number(f.sbc), depth: Number(f.depth), L: num('L'), B: num('B'), D: num('D'), offL: num('offL'), offB: num('offB'),
     fck: Number(f.fck), fy: Number(f.fy), cover: Number(f.cover), exposure: (f.exposure || undefined) as FootingInput['exposure'],
-    ...(f.quake === 'yes' ? { earthquake: { axial: Number(f.eqAxial), mx: Number(f.eqMx), my: Number(f.eqMy), both: f.eqBoth === 'yes' } } : {}),
+    ...(f.quake === 'yes' ? { earthquake: { axial: Number(f.eqAxial), mx: Number(f.eqMx), my: Number(f.eqMy), ...withs(f), both: f.eqBoth === 'yes' } } : {}),
   }
 }
 
@@ -61,6 +61,8 @@ function Fields({ form, set, errors }: FieldsProps) {
             <NumberField name="eqAxial" label="Push or pull" unit="kN" optional error={errors.eqAxial} {...p} />
             <NumberField name="eqMx" label="Moment, along depth" unit="kN·m" optional error={errors.eqMx} {...p} />
             <NumberField name="eqMy" label="Moment, along width" unit="kN·m" optional error={errors.eqMy} {...p} />
+            {form.eqBoth === 'yes' && form.eqMxWith !== '' && <NumberField name="eqMxWith" label="Along depth, while shaking along width" unit="kN·m" optional hint="Empty: 30% is taken" error={errors.eqMxWith} {...p} />}
+            {form.eqBoth === 'yes' && form.eqMyWith !== '' && <NumberField name="eqMyWith" label="Along width, while shaking along depth" unit="kN·m" optional hint="Empty: 30% is taken" error={errors.eqMyWith} {...p} />}
             <div className="wide">
               <SelectField name="eqBoth" label="Direction of shaking" options={['yes', '']}
                 render={(o) => (o ? 'Both sides at once (100% + 30%)' : 'One side at a time (regular buildings only)')} {...p} />

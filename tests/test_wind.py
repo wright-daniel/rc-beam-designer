@@ -45,7 +45,7 @@ def test_the_worse_of_wind_and_earthquake_is_used():
     assert not calm[1]["sway"]["wind"]["directions"]["y"]["worse"]
     assert storm[1]["sway"]["wind"]["directions"]["y"]["worse"]
     most = lambda got: max(c[k] for rows in got[1]["columns"].values() for c in rows for k in ("eqX", "eqY"))  # noqa: E731
-    assert most(storm) > 1.2 * most(calm)
+    assert most(storm) > 1.1 * most(calm)  # the earthquake counts with 30% of the other way, the wind does not
 
 
 def test_only_an_unknown_speed_is_called_assumed():

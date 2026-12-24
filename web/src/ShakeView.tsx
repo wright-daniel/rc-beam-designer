@@ -1,34 +1,68 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
-import type { BuildingDesign, Part } from './api'
+import type { BuildingDesign, Impact, Impacts } from './api'
 import { Motion, enlarge } from './bend'
 import { floorName } from './grid'
+import { BANDS, FLOW, bandOf, css, flowColour, pushDown, ranked, usedOn } from './impact'
+import type { Band, Order } from './impact'
+import type { Pick } from './grid'
 import Scene from './Scene'
 import { fmt } from './shared'
-import { LOOK_NAMES, lookOf } from './status'
 
 const SPEEDS: [number, string][] = [[0.125, 'Very slow'], [0.25, 'Slow'], [0.5, 'Half speed'], [1, 'Real time']]
-const NAME: Partial<Record<Part['kind'], string>> = { beam: 'Beam', column: 'Column', footing: 'Footing', core: 'Lift walls' }
+const NAMES: Record<Impact['kind'], string> = { beam: 'Beam', column: 'Column', footing: 'Footing', core: 'Lift walls' }
+const MANY: Record<Impact['kind'], string> = { beam: 'Beams', column: 'Columns', core: 'Lift walls', footing: 'Footings' }
+type Mode = 'move' | 'use' | 'flow' | 'storey'
+const MODES: Record<Mode, string> = { move: 'Movement', use: 'Most affected parts', flow: 'Where the push goes', storey: 'Most bent floor' }
+type Way = 'x' | 'y'
+const ALONG: Record<Way, string> = { x: 'across', y: 'down the plan' }
 
 /** The 3D view. With a design, the calculated earthquake moves the building. */
-export default function ShakeView({ design, onShow, ...view }: ComponentProps<typeof Scene> & { design: BuildingDesign | null; onShow: (p: Part) => void }) {
+export default function ShakeView({ design, impact, onShow, ...view }: ComponentProps<typeof Scene> & { design: BuildingDesign | null; impact: Impacts | null; onShow: (p: Pick, level: number) => void }) {
   const [motion] = useState(() => new Motion())
   const both = design?.loads.frame!.sway.directions
   const shake = useMemo(() => (both ? { x: { picture: both.x.picture!, push: both.x.push }, y: { picture: both.y.picture!, push: both.y.push }, motion } : null), [both, motion])
+  const [mode, setMode] = useState<Mode>('move')
+  const [chosen, setDir] = useState<Way | null>(null)
+  const dir = chosen ?? (both && both.y.drift > both.x.drift ? 'y' : 'x')
+  const worst = both?.[dir].storeys.reduce((a, b) => (b.ratio > a.ratio ? b : a)).level
+  const known = useMemo(() => new Map(impact?.parts.map((x) => [`${x.kind} ${x.id.replace(/\/.*/, '')}`, x])), [impact])
+  /** Footings of one column are found by that column, as a tap on them is. */
+  const heat = useMemo(() => {
+    if (!both || !impact || mode === 'move') return null
+    const find = (part: Pick, footing: boolean) => (part.kind === 'lift' ? known.get(`core ${part.id.replace(/e$/, 'w')}`) : known.get(`${footing ? 'footing' : part.kind} ${part.id}`))
+    if (mode === 'flow') {
+      const most = both[dir].push.map((_, k) => Math.max(...impact.parts.map((x) => x.carries?.[dir][k] ?? 0)))
+      return (part: Pick, on: number, footing: boolean) => {
+        const x = find(part, footing)
+        return x?.carries ? flowColour(x.carries[dir][on - 1] / (most[on - 1] || 1)) : x?.kind === 'core' ? FLOW.deep : FLOW.none
+      }
+    }
+    return (part: Pick, on: number, footing: boolean) => {
+      const x = find(part, footing)
+      return BANDS[bandOf(x && (footing ? x.quake : usedOn(x, on)), x?.state === 'fail')].colour
+    }
+  }, [both, impact, mode, dir, known])
+  const alone = useMemo(() => (mode === 'storey' && worst ? view.heights.map((_, k) => k + 1).filter((n) => n !== worst) : null), [mode, worst, view.heights])
   return (
     <>
-      <Scene {...view} shake={shake} />
-      {design && <Panel design={design} onShow={onShow} heights={view.heights} motion={motion} />}
+      <Scene {...view} hidden={alone ?? view.hidden} heat={heat} shake={shake} />
+      {design && <Panel design={design} impact={impact} mode={mode} onMode={setMode} dir={dir} onDir={setDir} onShow={onShow} picked={view.picked} heights={view.heights} motion={motion} />}
     </>
   )
 }
 
+const Legend = ({ marks }: { marks: [string, string][] }) => <p className="heat-key">{marks.map(([colour, name]) => <span key={name}><i style={{ background: colour }} />{name}</span>)}</p>
+const USE_KEY = (Object.keys(BANDS) as Band[]).map((b) => [css(BANDS[b].colour), BANDS[b].name] as [string, string])
+
 /** The buttons and figures of the earthquake. */
-function Panel({ design, onShow, heights, motion }: { design: BuildingDesign; onShow: (p: Part) => void; heights: number[]; motion: Motion }) {
+function Panel({ design, impact, mode, onMode, dir, onDir, onShow, picked, heights, motion }: {
+  design: BuildingDesign; impact: Impacts | null; mode: Mode; onMode: (m: Mode) => void; dir: Way; onDir: (d: Way) => void
+  onShow: (p: Pick, level: number) => void; picked: Pick | null; heights: number[]; motion: Motion
+}) {
   const { directions, limit } = design.loads.frame!.sway
   const high = heights.reduce((a, b) => a + b, 0)
   const usual = enlarge(Math.max(...(['x', 'y'] as const).map((d) => directions[d].storeys.at(-1)!.far)) / 1000, high)
-  const [dir, setDir] = useState<'x' | 'y'>(() => (directions.y.drift > directions.x.drift ? 'y' : 'x'))
   const [playing, setPlaying] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [speed, setSpeed] = useState(0.25)
   const [back, setBack] = useState(false)
@@ -49,12 +83,21 @@ function Panel({ design, onShow, heights, motion }: { design: BuildingDesign; on
   const roof = one.storeys.at(-1)!
   const share = worst.ratio / limit
   const bad = design.parts.filter((p) => p.state !== 'ok').length
-  const hard = design.parts.filter((p) => NAME[p.kind] && p.use !== null).sort((a, b) => b.use! - a.use!).slice(0, 4)
+  const waiting = <p className="row-note" role="status">Working out what the earthquake asks of each part…</p>
+  function pick(x: Impact, storey: number) {
+    setPlaying(false)
+    onDir(x.way)
+    const id = x.id.replace(/\/.*/, '')
+    onShow(x.kind === 'core' ? { kind: 'lift', id: id.replace(/w$/, 'e') } : { kind: x.kind === 'footing' ? 'column' : x.kind, id }, storey)
+  }
   return (
       <div className="shake">
+        <div className="view-switch small" role="group" aria-label="What the earthquake view shows">
+          {(Object.keys(MODES) as Mode[]).map((m) => <button key={m} type="button" aria-pressed={mode === m} onClick={() => onMode(m)}>{MODES[m]}</button>)}
+        </div>
         <div className="view-switch small" role="group" aria-label="Way the ground shakes">
-          <button type="button" aria-pressed={dir === 'x'} onClick={() => setDir('x')}>Shake across</button>
-          <button type="button" aria-pressed={dir === 'y'} onClick={() => setDir('y')}>Shake down the plan</button>
+          <button type="button" aria-pressed={dir === 'x'} onClick={() => onDir('x')}>Shake across</button>
+          <button type="button" aria-pressed={dir === 'y'} onClick={() => onDir('y')}>Shake down the plan</button>
         </div>
         <div className="shake-row">
           <button type="button" onClick={() => setPlaying(!playing)}>{playing ? 'Pause' : 'Play'}</button>
@@ -67,18 +110,83 @@ function Panel({ design, onShow, heights, motion }: { design: BuildingDesign; on
         <label className="shake-slide">Movement shown {fmt(larger, 0)} times larger
           <input type="range" min={0} max={100} value={Math.round((100 * Math.log(larger)) / Math.log(4 * usual + 1))} onChange={(e) => setOwn(Math.max(1, Math.round((4 * usual + 1) ** (Number(e.target.value) / 100))))} />
         </label>
-        <dl className="shake-facts">
-          <div><dt>Roof moves</dt><dd>{fmt(roof.far, 1)} mm to each side</dd></div>
-          <div><dt>Most bent floor</dt><dd>{floorName(worst.level)}: {fmt(worst.move, 1)} mm over its height</dd></div>
-          <div><dt>Limit for that</dt><dd>{fmt(limit * 1000 * heights[worst.level - 1], 1)} mm, so {fmt(100 * share, 0)}% is used{share > 1 ? '. Too much' : ''}</dd></div>
-          <div><dt>Push at the ground</dt><dd>{fmt(one.base, 0)} kN</dd></div>
-          <div><dt>Checks</dt><dd className={bad ? 'too-small' : ''}>{bad ? `${bad} of ${design.parts.length} parts need attention` : `All ${design.parts.length} parts pass`}</dd></div>
-        </dl>
-        {hard.length > 0 && <>
-          <p className="row-note">Closest to their limit, under all loads together. Tap to see why.</p>
-          <div className="picks">{hard.map((p) => <button key={`${p.kind} ${p.id}`} type="button" className={lookOf(p)} title={LOOK_NAMES[lookOf(p)]} onClick={() => onShow(p)}>{NAME[p.kind]} {p.id.replace(/\/.*/, '')}: {fmt(100 * p.use!, 0)}%</button>)}</div>
-        </>}
+        {(mode === 'move' || mode === 'storey') && (
+          <dl className="shake-facts">
+            {mode === 'move' && <div><dt>Roof moves</dt><dd>{fmt(roof.far, 1)} mm to each side</dd></div>}
+            <div><dt>Most bent floor</dt><dd>{floorName(worst.level)}: {fmt(worst.move, 1)} mm over its height</dd></div>
+            <div><dt>Limit for that</dt><dd>{fmt(limit * 1000 * heights[worst.level - 1], 1)} mm, so {fmt(100 * share, 0)}% is used{share > 1 ? '. Too much' : ''}</dd></div>
+            {mode === 'move' && <>
+              <div><dt>Push at the ground</dt><dd>{fmt(one.base, 0)} kN</dd></div>
+              <div><dt>Twisting</dt><dd>{one.twist > 1.01 ? `One side of a floor moves up to ${fmt(one.twist, 2)} times as far as the other${one.twist > 1.5 ? ', more than the 1.5 that counts as regular' : ''}` : 'Both sides of each floor move alike'}</dd></div>
+              <div><dt>Checks</dt><dd className={bad ? 'too-small' : ''}>{bad ? `${bad} of ${design.parts.length} parts need attention` : `All ${design.parts.length} parts pass`}</dd></div>
+            </>}
+          </dl>
+        )}
+        {mode === 'storey' && <p className="row-note">Only this floor is shown. The colours are how much of its strength each part uses there in an earthquake.</p>}
+        {(mode === 'use' || mode === 'storey') && (impact ? <>
+          <Legend marks={USE_KEY} />
+          <Ranking key={mode === 'storey' ? worst.level : 'all'} impact={impact} storey={mode === 'storey' ? worst.level : undefined} picked={picked} onPick={pick} />
+        </> : waiting)}
+        {mode === 'flow' && (impact ? <Flow design={design} impact={impact} dir={dir} onPick={pick} /> : waiting)}
         <p className="row-note">This shows the calculated response to the earthquake push in the Indian code (IS 1893). It is not a recording or a simulation of a real earthquake. The code uses a reduced push and lets the bars stretch, so a strong earthquake can move the building several times as far. Red arrows are the push on each floor. The pale frame is where the building stands.</p>
       </div>
+  )
+}
+
+/** The parts the earthquake asks most of. */
+function Ranking({ impact, storey, picked, onPick }: { impact: Impacts; storey?: number; picked: Pick | null; onPick: (x: Impact, storey: number) => void }) {
+  const [order, setOrder] = useState<Order>('most')
+  const [kind, setKind] = useState<Impact['kind'] | 'all'>('all')
+  const [count, setCount] = useState(6)
+  const rows = ranked(impact.parts, order, kind, storey)
+  const kinds = (Object.keys(MANY) as Impact['kind'][]).filter((k) => ranked(impact.parts, 'most', k, storey).length)
+  return (
+    <>
+      <div className="shake-row">
+        <label>Show <select value={kind} onChange={(e) => { setKind(e.target.value as Impact['kind'] | 'all'); setCount(6) }}><option value="all">All kinds</option>{kinds.map((k) => <option key={k} value={k}>{MANY[k]}</option>)}</select></label>
+        <label>First <select value={order} onChange={(e) => setOrder(e.target.value as Order)}><option value="most">Closest to the limit</option><option value="adds">Changed most by the earthquake</option></select></label>
+      </div>
+      <ol className="ranking">
+        {rows.slice(0, count).map((x) => {
+          const use = storey === undefined ? x.quake : usedOn(x, storey)!, on = storey ?? x.storey, id = x.id.replace(/\/.*/, '')
+          const open = picked?.id === (x.kind === 'core' ? id.replace(/w$/, 'e') : id) && picked.kind === (x.kind === 'core' ? 'lift' : x.kind === 'footing' ? 'column' : x.kind)
+          return (
+            <li key={`${x.kind} ${x.id}`}>
+              <button type="button" aria-pressed={open} style={{ borderLeftColor: css(BANDS[bandOf(use, x.state === 'fail')].colour) }} onClick={() => onPick(x, on)}>
+                <strong>{NAMES[x.kind]} {id}</strong> <span className="ranking-use">{fmt(100 * use, 0)}%</span>
+                <small>{x.kind === 'footing' ? '' : `${floorName(on)} floor. `}{storey === undefined ? `${x.governs}, shaking ${ALONG[x.way]}. ` : ''}Without an earthquake: {fmt(100 * x.steady, 0)}%.{x.state === 'ok' ? '' : ' A check needs attention.'}</small>
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+      {rows.length > count && <button type="button" className="link" onClick={() => setCount(count + 12)}>Show more ({rows.length - count} left)</button>}
+      <p className="row-note">A percentage is how much of its strength a part uses at the earthquake loads of the code. Up to 100% passes. It is not the chance that the part gets damaged. Tap a part to stop the movement and see why.</p>
+    </>
+  )
+}
+
+/** The push from the roof down to the ground, and the columns that take most of it. */
+function Flow({ design, impact, dir, onPick }: { design: BuildingDesign; impact: Impacts; dir: Way; onPick: (x: Impact, storey: number) => void }) {
+  const one = design.loads.frame!.sway.directions[dir]
+  const rows = pushDown(one.push)
+  const columns = impact.parts.filter((x) => x.carries)
+  return (
+    <>
+      <Legend marks={[[css(FLOW.deep), 'Takes most of the push on its floor'], [css(FLOW.pale), 'Takes little of it'], [css(FLOW.none), 'Passes it on to the columns']]} />
+      <div className="table-scroll"><table className="flow">
+        <thead><tr><th>Floor</th><th className="num">Push on its slab</th><th className="num">Passes down through it</th><th>Column that takes most</th></tr></thead>
+        <tbody>
+          {rows.map(({ level, push, through }) => {
+            const most = columns.reduce<Impact | null>((a, x) => ((x.carries![dir][level - 1] ?? 0) > (a?.carries![dir][level - 1] ?? 0) ? x : a), null)
+            return (
+              <tr key={level}><td>{floorName(level)}</td><td className="num">{fmt(push, 0)} kN</td><td className="num">{fmt(through, 0)} kN</td>
+                <td>{most && <><button type="button" className="link" onClick={() => onPick(most, level)}>{most.id}</button> {fmt(most.carries![dir][level - 1], 0)} kN</>}</td></tr>
+            )
+          })}
+        </tbody>
+      </table></div>
+      <p className="row-note">Each slab hands its push to the columns{one.walls ? ` and the concrete lift walls, which take up to ${fmt(100 * one.walls, 0)}% of it` : ''}. The push adds up on the way down, and the footings pass it to the soil. The slabs are taken as stiff plates that can do this. A column's own figure also counts twisting and 30% of the other direction, so the columns add up to more than the push. No safety factors here.</p>
+    </>
   )
 }
