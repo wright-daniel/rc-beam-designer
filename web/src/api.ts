@@ -429,7 +429,7 @@ export type Spot = [number, number]
 
 interface BeamFacts {
   id: string; span: number; b: number; D: number; auto: [number, number]; mine: boolean; small: boolean
-  levels: (Load & { level: number; wall: number; roof: boolean; points: (Load & { at: number })[] })[]; send: Changes
+  levels: (Load & { level: number; wall: number; roof: boolean; points: (Load & { at: number })[]; src?: Source[] })[]; send: Changes
 }
 /** Between two columns, or inside a room and held by other beams. */
 export type FrameBeam = BeamFacts & { from: Spot; to: Spot; long: boolean }
@@ -448,6 +448,9 @@ export type Spacing = 'usual' | 'fewer' | 'closer'
 /** Bars of a beam or a column for the drawings (bar_detail.py), in mm. over: how far the extra top bars run past a column's face. ld: length in which a bar grips.
     usual and close: spacing of the stirrups or ties, and [length, spacing] of the close ones at both ends. */
 export type Detail = { over?: number | null; ld?: number; legs?: number; link: number; usual: number | null; close: [number, number] | null; leg?: number; lap?: number | null }
+
+/** Where a load comes from: what kind of part, its name, and its dead and live load in kN. */
+export type Source = [what: string, name: string, dead: number, live: number]
 
 /** One part of the building after its full design. A footing has the id of its column and "/f". */
 export interface Part {
@@ -547,7 +550,7 @@ export interface BuildingLoads {
   slabs: { id: string; bay: Spot; areas: { level: number; room: [Spot, Spot] }[]; cut: boolean; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes; strip?: [number, number]; levels?: number[] }[]
   beams: BuildingBeam[]
   balconies: (Load & { id: string; from: Spot; to: Spot; storey: number; out: number; length: number; D: number; limit: number; bump: 'wall' | 'roof' | null; send: Changes })[]
-  columns: { id: string; at: Spot; size: number; auto: number; mine: boolean; small: boolean; storeys: (Load & { level: number })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]
+  columns: { id: string; at: Spot; size: number; auto: number; mine: boolean; small: boolean; storeys: (Load & { level: number; src?: Source[] })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]
   earthquake: { weight: number; zone: string; x: { force: number; share: number }; y: { force: number; share: number } }
   total: Load & { area: number; perArea: number; concrete: number }
   stairs: Stair[]
@@ -595,7 +598,10 @@ export interface Sway {
   modes?: { period: number; share: number; turns: number }[]
   /** How much the push was raised to reach the one of the static method. */
   raised?: number
-  storeys: { level: number; shear: number; move: number; ratio: number; stability: number }[]
+  /** move: mm further than its foot; far: mm from where the floor stood. */
+  storeys: { level: number; shear: number; move: number; ratio: number; stability: number; far: number }[]
+  /** The bent shape under the calculated push (frame.py). floors: moves along x and y of the corner of the plan, m, and the turn. joints: [level, move, turn] of each column. at: where each push acts. */
+  picture?: { floors: [number, number, number][]; joints: Record<string, { x?: [number, number, number][]; y?: [number, number, number][] }>; at: [number, number][]; scale: number }
 }
 /** The wind one way (wind.py). total, push: kN; sway: movement of the top over the height; worse: it pushes harder than the earthquake. */
 export interface WindWay { push: number[]; total: number; cf: number; ka: number; kd: number; sway: number; worse: boolean; storeys: { level: number; k2: number; speed: number; pressure: number }[] }

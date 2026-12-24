@@ -232,10 +232,18 @@ class Line:
         one, two = self.at[(p, level)], self.at[(q, level)]
         return [one, one + 1, two, two + 1], full
 
+    def _all_moves(self, moved: list[float]) -> tuple[list[float], list[float]]:
+        push = [sum(k * m for k, m in zip(row, moved)) for row in self.stiff]
+        return push, [sum(f * m[r] for f, m in zip(push, self.moves)) for r in range(self.size)]
+
+    def joints(self, moved: list[float]) -> dict[Any, tuple[float, float]]:
+        """How far each joint (column, level) moves sideways, m, and how much it turns, clockwise."""
+        _, x = self._all_moves(moved)
+        return {key: (x[self.at[key[1]]], x[n + 1]) for key, n in self.at.items() if isinstance(key, tuple)}
+
     def forces(self, moved: list[float]) -> dict[str, Any]:
         """Member forces when level k has moved sideways by moved[k - 1]."""
-        push = [sum(k * m for k, m in zip(row, moved)) for row in self.stiff]
-        x = [sum(f * m[r] for f, m in zip(push, self.moves)) for r in range(self.size)]
+        push, x = self._all_moves(moved)
         get = lambda dofs: [x[d] for d in dofs]  # noqa: E731
         columns = {}
         for key in self.columns:
@@ -582,6 +590,9 @@ def _sideways(b, r, beams, plinths, on_ground, cols, side, top, held, e, tall, x
         top_moves = max(abs(moved[3 * (line.top - 1) + way] + (-at if d == "x" else at) * moved[3 * (line.top - 1) + 2]) / sum(tall[:line.top]) for moved, _ in got for own, at, line in lines if own == d)
         one.update(sway=wind.STIFFER * top_moves, worse=one["total"] > sway["directions"][d]["base"], stability=max(_drift(d, [moved], lines, floors, tall, one["push"], carried, way)["stability"] for moved, _ in got))
     blow["sway"] = max(one["sway"] for one in blow["directions"].values())
+    for d, way in (("x", 0), ("y", 1)):
+        sway["directions"][d]["picture"] = _picture(d, sway["directions"][d], [(on, full) for how, on, _, full in ways if how != "alone"], lines, centre,
+                                                    0.05 * size["y" if d == "x" else "x"], cols, floors)
     columns: dict[Any, dict[str, float]] = {(at, k): {"axial": 0.0, "x": 0.0, "y": 0.0, "baseX": 0.0, "baseY": 0.0} for at, n in top.items() for k in range(1, n + 1)}
     out_beams: dict[Any, tuple[float, float]] = {}
     each: dict[str, dict[Any, list[float]]] = {"x": {}, "y": {}, "xWind": {}, "yWind": {}}
@@ -614,6 +625,37 @@ def _sideways(b, r, beams, plinths, on_ground, cols, side, top, held, e, tall, x
     sway["stability"] = max(sway["stability"], *(one["stability"] for one in blow["directions"].values()))
     sway["moves"] = sway["stability"] > SWAY_LIMIT
     return {"beams": out_beams, "columns": columns, "sway": sway, "cores": {name: _together(got) for name, got in cores.items()}}
+
+
+def _picture(d, one, ways, lines, centre, off, cols, floors) -> dict[str, Any]:
+    """The bent shape of the building in an earthquake along d, for the moving picture.
+
+    It is the shape in which the frames hold the calculated push of every floor, 0.05 b off the
+    centre of the weight on the worse side. The method of the ways of shaking gives only the
+    largest value of each movement, not all of them at one moment, so the shape is scaled until
+    its top moves as far as that method says ("scale", close to 1).
+    floors: moves along x and y of the corner of the plan, m, and the turn. joints: for each
+    column and way, [level, move, turn] from the lowest joint up. at: where each push acts, m."""
+    way, top, best = (0 if d == "x" else 1), floors - 1, None
+    far = lambda m, k: max(abs(m[3 * k + way] + (-at if d == "x" else at) * m[3 * k + 2]) for own, at, line in lines if own == d and line.top > k)  # noqa: E731
+    for _, full in ways:
+        for sign in (1, -1):
+            v = [0.0] * (3 * floors)
+            for k, f in enumerate(one["push"]):
+                arm = centre[k][1 - way] + sign * off
+                v[3 * k + way] = f
+                v[3 * k + 2] = f * (-arm if d == "x" else arm)
+            m = solve(full, [v])[0]
+            if best is None or far(m, top) > far(best, top):
+                best = m
+    scale = one["storeys"][top]["far"] / 1000 / far(best, top)
+    m = [scale * v for v in best]
+    joints: dict[str, dict[str, list[list[float]]]] = {c["id"]: {} for c in cols.values()}
+    for own, at, line in lines:
+        n, arm = (0, -at) if own == "x" else (1, at)
+        for (col, level), (move, turn) in sorted(line.joints([m[3 * k + n] + arm * m[3 * k + 2] for k in range(line.top)]).items(), key=lambda j: j[0][1]):
+            joints[cols[col]["id"]].setdefault(own, []).append([level, round(move, 7), round(turn, 8)])
+    return {"floors": [[round(v, 8) for v in m[3 * k:3 * k + 3]] for k in range(floors)], "joints": joints, "at": [[round(v, 3) for v in c] for c in centre], "scale": round(scale, 3)}
 
 
 def _forces(m, on) -> dict[Any, float]:
@@ -656,10 +698,13 @@ def _shake(on, full, around, weight, centre, round_it, strength, soil, static, l
         spots = [(k, at) for k in range(floors) for at, high in own if high > k]
         moved = shaking.together([[up * a * step(found[n]["shape"], k, at) for k, at in spots] for n, a in zip(used, swing)], periods)
         moved = [m + abs(step(around[d], k, at)) for m, (k, at) in zip(moved, spots)]
+        whole = lambda m, k, at: m[3 * k + way] + (-at if d == "x" else at) * m[3 * k + 2]  # noqa: E731
+        gone = shaking.together([[up * a * whole(found[n]["shape"], k, at) for k, at in spots] for n, a in zip(used, swing)], periods)
+        gone = [g + abs(whole(around[d], k, at)) for g, (k, at) in zip(gone, spots)]
         storeys = []
         for k in range(floors):
             here = [m for m, (q, _) in zip(moved, spots) if q == k]
-            storeys.append({"level": k + 1, "shear": shears[k], "move": max(here) * 1000, "ratio": max(here) / tall[k],
+            storeys.append({"level": k + 1, "shear": shears[k], "move": max(here) * 1000, "ratio": max(here) / tall[k], "far": max(g for g, (q, _) in zip(gone, spots) if q == k) * 1000,
                             "stability": 1.2 * carried[k] * sum(here) / len(here) / (shears[k] * tall[k])})
         moves[d] = {"storeys": storeys, "drift": max(s["ratio"] for s in storeys), "stability": max(s["stability"] for s in storeys),
                     "base": shears[0], "share": shears[0] / total, "push": [a - z for a, z in zip(shears, [*shears[1:], 0.0])],
@@ -736,12 +781,13 @@ def _drift(d, moved, lines, floors, tall, push, carried, way) -> dict[str, Any]:
     """Sideways movement of each storey at its worst column line, and the stability index."""
     storeys = []
     for k in range(floors):
-        worst = middle = 0.0
+        worst = middle = far = 0.0
         for m in moved:
             step = lambda n: m[n] - (m[n - 3] if k else 0.0)  # noqa: E731
             at_lines = [abs(step(3 * k + way) + (-at if d == "x" else at) * step(3 * k + 2)) for own, at, line in lines if own == d and line.top > k]
             worst = max(worst, *at_lines)
+            far = max(far, *(abs(m[3 * k + way] + (-at if d == "x" else at) * m[3 * k + 2]) for own, at, line in lines if own == d and line.top > k))
             middle = max(middle, sum(at_lines) / len(at_lines))
         shear = sum(push[k:])
-        storeys.append({"level": k + 1, "shear": shear, "move": worst * 1000, "ratio": worst / tall[k], "stability": 1.2 * carried[k] * middle / (shear * tall[k])})
+        storeys.append({"level": k + 1, "shear": shear, "move": worst * 1000, "ratio": worst / tall[k], "far": far * 1000, "stability": 1.2 * carried[k] * middle / (shear * tall[k])})
     return {"storeys": storeys, "drift": max(s["ratio"] for s in storeys), "stability": max(s["stability"] for s in storeys)}
