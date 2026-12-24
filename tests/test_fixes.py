@@ -132,7 +132,7 @@ def test_one_failing_size_gets_choices_ranked_by_cost():
 
 def test_weak_soil_needs_two_changes_together():
     """Neither stronger concrete nor light walls is enough on its own here."""
-    b = {**HOUSE, "xs": [7, 6], "ys": [3, 3], "floors": 4, "zone": "V", "sbc": 80}
+    b = {**HOUSE, "xs": [7, 6], "ys": [3, 3], "floors": 4, "zone": "V", "sbc": 75}
     r = fixes.fixes(b)
     _honest(b, r)
     singles = [fixes.building_design.design({**b, **s}) for s in ({"walls": "block"}, {"fck": 30})]

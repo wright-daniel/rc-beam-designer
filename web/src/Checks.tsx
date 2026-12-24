@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { BuildingDesign, FrameAnalysis, Part } from './api'
 import { floorName } from './grid'
 import { fmt } from './shared'
+import { shakes } from './shakes'
 import { LOOK_NAMES, lookOf } from './status'
 import type { Look } from './status'
 
@@ -31,6 +32,29 @@ function Movement({ frame }: { frame: FrameAnalysis }) {
         </table>
       </div>
       <p className="row-note">How much further the top of each floor moves than its foot, from the frame analysis. The limit is 4 mm for every metre of height (IS 1893 Cl. 7.11.1).</p>
+    </details>
+  )
+}
+
+/** The building's own ways of swaying and twisting. */
+function Shaking({ frame }: { frame: FrameAnalysis }) {
+  const { x, y } = frame.sway.directions
+  if (!x.modes || !y.modes) return null
+  const rows = x.modes.map((m, k) => ({ ...m, down: y.modes![k].share })).filter((m, k) => k < 3 || Math.max(m.share, m.down) >= 0.01).slice(0, 8)
+  return (
+    <details>
+      <summary>How it shakes in an earthquake</summary>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>What it does</th><th className="num">One sway takes</th><th className="num">Weight it moves</th></tr></thead>
+          <tbody>
+            {rows.map((m, k) => (
+              <tr key={k}><td>{shakes(m.share, m.down, m.turns)}</td><td className="num">{fmt(m.period, 2)} s</td><td className="num">{fmt(100 * Math.max(m.share, m.down), 0)}%</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="row-note">Every building has its own ways of swaying and twisting. The app works out the force of each and puts them together, which the code asks for in all but low, regular buildings in zone II (IS 1893 Cl. 7.7). The total push is never less than the simple method gives.</p>
     </details>
   )
 }
@@ -109,6 +133,7 @@ export function Checks({ design, pro, onPick, onAuto, onReport, onDrawing }: {
           <p className="row-note">The drawings have the plans, sections and bar schedules, in millimetres. AutoCAD and most free CAD programs open them.</p>
           {failed && <p className="error-text" role="alert">{failed}</p>}
           {design.loads.frame && <Movement frame={design.loads.frame} />}
+          {design.loads.frame && <Shaking frame={design.loads.frame} />}
           {design.loads.frame && <WindPush frame={design.loads.frame} />}
           <h3>Still to do before building</h3>
           <ul className="todo">{design.todo.map((t) => <li key={t.name} className={t.done ? 'done' : ''}><strong>{t.name}</strong>: {t.text}</li>)}</ul>

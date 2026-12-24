@@ -2,6 +2,7 @@
 // size, bars and result of every part. Made in the page from the design that
 // is on the screen. It never calls the building as a whole safe.
 
+import { shakes } from './shakes'
 import type { BuildingDesign, BuildingInput, Part, ReportMeta } from './api'
 import { LIBS, footer, g, lastY, loadScript, memberName, num, pdfText, today } from './browserExports'
 import type { AnyLib } from './browserExports'
@@ -243,7 +244,7 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     y += 5 + drawPlan(doc, design, input, storeys[0], M, y + 5, W - 2 * M, h) + 5
   }
 
-  heading('4. Frame analysis', `Vertical load floor by floor (IS 456 Cl. 22.4). Earthquake zone ${input.zone} by the static method (IS 1893 Cl. 7.6), with stiff floors, twisting and cracked sections.`)
+  heading('4. Frame analysis', `Vertical load floor by floor (IS 456 Cl. 22.4). Earthquake zone ${input.zone} by the ${sway.exact ? 'response spectrum method (IS 1893 Cl. 7.7), from the ways the building sways and twists by itself' : 'static method (IS 1893 Cl. 7.6)'}, with stiff floors, twisting and cracked sections.`)
   const { x: a, y: b } = sway.directions
   table(['', 'Across the plan', 'Down the plan'], [
     ['Weight that moves (kN)', num(a.weight, 0), num(b.weight, 0)], ['Time of one sway (s)', num(a.period, 2), num(b.period, 2)],
@@ -253,6 +254,16 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
   ], [1, 2])
   table(['Floor', 'Push across (kN)', 'Shear (kN)', 'Movement (mm)', 'Push down the plan (kN)', 'Shear (kN)', 'Movement (mm)'],
     a.storeys.map((s, k) => [floorName(s.level), num(a.push[k], 0), num(s.shear, 0), num(s.move, 1), num(b.push[k], 0), num(b.storeys[k].shear, 0), num(b.storeys[k].move, 1)]).reverse(), [1, 2, 3, 4, 5, 6])
+
+  if (a.modes && b.modes) {
+    const ways = a.modes.map((m, k) => ({ ...m, down: b.modes![k].share })).slice(0, 10)
+    table(['Way of shaking', 'What it does', 'Time (s)', 'Weight moving across', 'Weight moving down the plan'],
+      ways.map((m, k) => [String(k + 1), shakes(m.share, m.down, m.turns), num(m.period, 2), `${num(100 * m.share, 1)}%`, `${num(100 * m.down, 1)}%`]), [2, 3, 4])
+    const how = doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(90).splitTextToSize(`Put together by the CQC rule with 5% damping (Cl. 7.7.5.3). Multiplied by ${num(a.raised ?? 1, 2)} across and ${num(b.raised ?? 1, 2)} down the plan, so that the push is no less than the static method gives (Cl. 7.7.3). The push also acts 5% of the width off centre.`, W - 2 * M)
+    space(4 * how.length + 4)
+    doc.text(how, M, y + 1)
+    y += 4 * how.length + 3
+  }
 
   const { wind } = sway
   const [wx, wy] = [wind.directions.x, wind.directions.y]

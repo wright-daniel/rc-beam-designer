@@ -587,12 +587,16 @@ export interface Sway {
   base: number; share: number; period: number; weight: number; offCentre: number; push: number[]; drift: number; stability: number; twist: number
   /** Share that concrete lift walls take. */
   walls?: number
+  /** The building's own ways of shaking: time of one sway, share of the weight that moves this way, and how much of it is twisting. */
+  modes?: { period: number; share: number; turns: number }[]
+  /** How much the push was raised to reach the one of the static method. */
+  raised?: number
   storeys: { level: number; shear: number; move: number; ratio: number; stability: number }[]
 }
 /** The wind one way (wind.py). total, push: kN; sway: movement of the top over the height; worse: it pushes harder than the earthquake. */
 export interface WindWay { push: number[]; total: number; cf: number; ka: number; kd: number; sway: number; worse: boolean; storeys: { level: number; k2: number; speed: number; pressure: number }[] }
 export interface Wind { basic: number; assumed: boolean; site: string; coast: boolean; k1: number; k4: number; height: number; sway: number; directions: { x: WindWay; y: WindWay } }
-export interface FrameAnalysis { sway: { wind: Wind; directions: { x: Sway; y: Sway }; limit: number; drift: number; stability: number; twist: number; moves: boolean } }
+export interface FrameAnalysis { sway: { wind: Wind; directions: { x: Sway; y: Sway }; limit: number; drift: number; stability: number; twist: number; moves: boolean; exact: boolean } }
 
 export interface Described { changes: Partial<BuildingInput>; understood: string[] }
 
