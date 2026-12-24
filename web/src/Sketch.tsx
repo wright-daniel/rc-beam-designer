@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
 import type { Frame } from './api'
 import { inBox, useKeys } from './keys'
-import { addJoined, addWalls, connected, extendWall, inside, isDown, joinWalls, lengthOf, moveEnd, moveWalls, NEAR, nearest, resizeWall, textOf, trimWall, wallsOf } from './walls'
+import { addJoined, addWalls, connected, extendWall, inside, isDown, isSlant, joinWalls, lengthOf, moveEnd, moveWalls, NEAR, nearest, resizeWall, textOf, trimWall, wallsOf } from './walls'
 import type { Wall } from './walls'
 import { attachRoom, catchPoint, reachOf } from './snap'
 import type { Caught } from './snap'
@@ -121,6 +121,8 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
   /** Close small gaps to other walls as they are drawn? Ask for the exact length after each line? */
   const [joining, setJoining] = useState(true)
   const [asking, setAsking] = useState(false)
+  /** May walls run at a slant? */
+  const [slanted, setSlanted] = useState(false)
   const [ask, setAsk] = useState<{ shape: Wall; at: number[] } | null>(null)
   /** A length typed for the next wall of a row. */
   const [long, setLong] = useState('')
@@ -172,6 +174,10 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
   /** The other end of a wall or a room: a wall is caught along its own line. */
   const snapTo = (from: number[], p: number[]) => {
     if (tool === 'room') return snap(p)
+    if (slanted) {
+      const to = snap(p), [dx, dy] = [Math.abs(to[0] - from[0]), Math.abs(to[1] - from[1])]
+      if (Math.min(dx, dy) > 0.08 * Math.max(dx, dy)) return to // else it was meant to be straight
+    }
     const flat = Math.abs(p[0] - from[0]) >= Math.abs(p[1] - from[1])
     const to = snap(flat ? [p[0], from[1]] : [from[0], p[1]])
     return flat ? [to[0], from[1]] : [from[0], to[1]]
@@ -183,12 +189,13 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
     if (!last) return [snap(p)]
     if (row.length > 2 && Math.hypot(p[0] - first[0], p[1] - first[1]) < Math.max(reach, 0.3)) {
       if (last[0] === first[0] || last[1] === first[1]) return [first]
+      if (slanted) return [first]
       const across = row[row.length - 2][1] === last[1]
       return [across ? [last[0], first[1]] : [first[0], last[1]], first]
     }
     const to = catching(p)
     // To a corner that is not straight ahead the row takes a turn.
-    if (to.by === 'corner' && [0, 1].every((k) => Math.abs(to.at[k] - last[k]) > NEAR)) {
+    if (!slanted && to.by === 'corner' && [0, 1].every((k) => Math.abs(to.at[k] - last[k]) > NEAR)) {
       const flat = row.length > 1 ? row[row.length - 2][1] !== last[1] : Math.abs(to.at[0] - last[0]) >= Math.abs(to.at[1] - last[1])
       return [flat ? [to.at[0], last[1]] : [last[0], to.at[1]], to.at]
     }
@@ -203,7 +210,7 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
   const attached = (room: Wall) => (joining && tool === 'room' ? attachRoom(all, room).room : room)
   const draw = ([x1, y1, x2, y2]: Wall) => {
     const [a, b] = [Math.abs(x2 - x1), Math.abs(y2 - y1)].map((v) => Math.round(v * 100) / 100)
-    if (tool === 'wall') add([[x1, y1, x2, y2]], `Drew a wall, ${a + b} m`)
+    if (tool === 'wall') add([[x1, y1, x2, y2]], `Drew a wall, ${lengthOf([x1, y1, x2, y2])} m`)
     else add([[x1, y1, x2, y1], [x2, y1, x2, y2], [x1, y2, x2, y2], [x1, y1, x1, y2]], `Drew a room, ${a} × ${b} m`)
   }
   /** The next wall of a row, with a typed length. */
@@ -233,7 +240,7 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
     setRow([])
     setLong('')
     setAt(null)
-    const bends = points.filter((p, n) => !n || n === points.length - 1 || [0, 1].every((k) => points[n - 1][k] !== p[k] || p[k] !== points[n + 1][k]))
+    const bends = points.filter((p, n) => !n || n === points.length - 1 || ![0, 1].some((k) => points[n - 1][k] === p[k] && p[k] === points[n + 1][k]))
     const fresh = bends.slice(1).map((p, n) => [...bends[n], ...p]).filter((w) => lengthOf(w) > 0)
     if (fresh.length) add(fresh, `Drew ${fresh.length} wall${fresh.length > 1 ? 's' : ''} in a row`)
   }
@@ -249,7 +256,7 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
   }
   const setLength = (n: number, v: number, end: 0 | 1) => { if (v !== lengthOf(walls[n])) fit(resizeWall(walls, n, v, end), `Made a wall ${v} m long`, [n]) }
   /** Does the wall from `b` to `a` run along one that is drawn? */
-  const lies = (a: number[], b: number[]) => walls.some((w) => isDown(w) === (a[0] === b[0]) && nearest([w], a[0], a[1], 0.005) !== null && Math.abs(w[isDown(w) ? 0 : 1] - b[isDown(w) ? 0 : 1]) < 0.005)
+  const lies = (a: number[], b: number[]) => walls.some((w) => !isSlant(w) && (a[0] === b[0] || a[1] === b[1]) && isDown(w) === (a[0] === b[0]) && nearest([w], a[0], a[1], 0.005) !== null && Math.abs(w[isDown(w) ? 0 : 1] - b[isDown(w) ? 0 : 1]) < 0.005)
   /** What a tap at a point does, for the tools that work by tapping. */
   function tap(p: number[]) {
     if (tool === 'row') {
@@ -273,18 +280,19 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
     setAt(null)
   }
   /** A wall keeps to the direction it is dragged furthest in. */
-  const straight = ([x1, y1]: number[], [x2, y2]: number[]): Wall => (tool === 'room' ? [x1, y1, x2, y2] : Math.abs(x2 - x1) >= Math.abs(y2 - y1) ? [x1, y1, x2, y1] : [x1, y1, x1, y2])
+  const straight = ([x1, y1]: number[], [x2, y2]: number[]): Wall => (tool === 'room' || (slanted && x1 !== x2 && y1 !== y2) ? [x1, y1, x2, y2] : Math.abs(x2 - x1) >= Math.abs(y2 - y1) ? [x1, y1, x2, y1] : [x1, y1, x1, y2])
   /** How far chosen walls have been dragged. One wall, or walls that run the same way, move sideways only. */
   function shift(d: { from: number[]; to: number[] }, picked: number[]) {
+    const free = picked.some((n) => isSlant(walls[n]))
     const down = picked.map((n) => isDown(walls[n])), others = all.filter((_, n) => !picked.includes(n))
     const by = [0, 1].map((k) => {
-      const v = d.to[k] - d.from[k], line = down.every((x) => x === !k) ? walls[picked[0]][k] : null
+      const v = d.to[k] - d.from[k], line = !free && down.every((x) => x === !k) ? walls[picked[0]][k] : null
       // One wall lines up with the others. Others that end on it stretch along, so their ends there do not count.
       const near = line === null || Math.abs(v) < 0.1 ? [] : others.flatMap((w) => [w[k], w[k + 2]]).filter((l) => Math.abs(l - line) > 0.005 && Math.abs(l - line - v) <= Math.min(grip, 0.6 * step + 0.02)).sort((a, b) => Math.abs(a - line - v) - Math.abs(b - line - v))
       return near.length ? near[0] - line! : Math.round(v / step) * step
     })
-    if (down.every((v) => v)) by[1] = 0
-    if (down.every((v) => !v)) by[0] = 0
+    if (!free && down.every((v) => v)) by[1] = 0
+    if (!free && down.every((v) => !v)) by[0] = 0
     return by.map((v, k) => {
       const at = picked.flatMap((n) => [walls[n][k], walls[n][k + 2]])
       return Math.min(Math.max(v, -Math.min(...at)), [W, H][k] - Math.max(...at))
@@ -294,7 +302,13 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
   /** The walls while an end is being dragged. */
   const stretched = (() => {
     if (drag?.kind !== 'end') return null
-    const w = walls[drag.n], k = isDown(w) ? 1 : 0, ends = [Math.min(w[k], w[k + 2]), Math.max(w[k], w[k + 2])]
+    const w = walls[drag.n]
+    if (isSlant(w)) { // either end goes anywhere
+      const q = (w[0] < w[2]) === (drag.end === 0) ? 0 : 2, to = [...w]
+      to[q] = drag.to[0]; to[q + 1] = drag.to[1]
+      return lengthOf(to) < 0.5 ? null : walls.map((o, n) => (n === drag.n ? to : o))
+    }
+    const k = isDown(w) ? 1 : 0, ends = [Math.min(w[k], w[k + 2]), Math.max(w[k], w[k + 2])]
     const to = drag.end ? Math.max(drag.to[k], ends[0] + 0.5) : Math.min(drag.to[k], ends[1] - 0.5)
     return to === ends[drag.end] || to < 0 ? null : moveEnd(walls, drag.n, drag.end, to)
   })()
@@ -317,7 +331,7 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
     if (tool === 'room' || tool === 'wall') return setDrag({ kind: 'draw', from: start ?? snap(p), to: start ? snapTo(start, p) : snap(p), picked: [] })
     if (tool !== 'select' && tool !== 'erase') { setAt(p); return setDrag({ kind: 'tap' }) }
     if (tool === 'select' && picked.length === 1) {
-      const [x1, y1, x2, y2] = walls[picked[0]], ends = [[Math.min(x1, x2), Math.min(y1, y2)], [Math.max(x1, x2), Math.max(y1, y2)]]
+      const [x1, y1, x2, y2] = walls[picked[0]], ends = isSlant(walls[picked[0]]) ? (x1 < x2 ? [[x1, y1], [x2, y2]] : [[x2, y2], [x1, y1]]) : [[Math.min(x1, x2), Math.min(y1, y2)], [Math.max(x1, x2), Math.max(y1, y2)]]
       const end = ends.findIndex(([x, y]) => Math.hypot(x - p[0], y - p[1]) < reach)
       if (end >= 0 && lengthOf(walls[picked[0]]) > 2 * reach) return setDrag({ kind: 'end', n: picked[0], end: end as 0 | 1, to: ends[end] })
     }
@@ -365,7 +379,8 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
       return
     }
     if (drag.kind !== 'draw') return
-    const drawn = straight(drag.from, drag.to), [a, b] = [drawn[2] - drawn[0], drawn[3] - drawn[1]]
+    const drawn = straight(drag.from, snapTo(drag.from, point(e))) // where it was let go: the last move may not be drawn yet
+    const [a, b] = [drawn[2] - drawn[0], drawn[3] - drawn[1]]
     if (!a && !b) {
       if (!start && onLabel.current !== null) return typeOn(onLabel.current)
       return setStart(start ? null : drag.from) // the first of two taps
@@ -513,14 +528,14 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
         {one && tool === 'select' && [[0, 1], [2, 3]].map(([a, b]) => <circle key={a} className="corner" cx={one[a]} cy={one[b]} r={letter * 0.4} />)}
         {drag?.kind === 'box' && <rect className="box" x={Math.min(drag.from[0], drag.to[0])} y={Math.min(drag.from[1], drag.to[1])} width={Math.abs(drag.to[0] - drag.from[0])} height={Math.abs(drag.to[1] - drag.from[1])} />}
         {marks.map(({ at: [x, y], bad }, n) => <circle key={n} className={`mark ${bad ? 'bad' : ''}`} cx={x} cy={y} r={0.55} />)}
-        {now && size![0] + size![1] > 0 && label(tool === 'room' ? `${size![0]} × ${size![1]} m` : `${size![0] + size![1]} m`, (now[0] + now[2]) / 2, Math.min(now[1], now[3]) - letter * 0.5)}
+        {now && size![0] + size![1] > 0 && label(tool === 'room' ? `${size![0]} × ${size![1]} m` : `${lengthOf(now)} m`, (now[0] + now[2]) / 2, Math.min(now[1], now[3]) - letter * 0.5)}
         {leg && lengthOf(leg) > 0 && label(long ? `${long} m` : `${lengthOf(leg)} m`, (leg[0] + leg[2]) / 2 + (isDown(leg) ? letter * 2 : 0), (leg[1] + leg[3]) / 2 - letter * 0.5)}
         {!frame && shown.map((a, n) => {
           const mine = picked.length === 1 && picked[0] === n, long = lengthOf(a)
           if (typing?.n === n || (!mine && (!dims || long < letter * 2.2))) return null
           const x = (a[0] + a[2]) / 2, y = (a[1] + a[3]) / 2, side = letter * (mine ? 0.5 : 0.35)
           return (
-            <text key={n} data-length={n} className={`length ${mine ? '' : 'quiet'}`} x={x} y={y - side} textAnchor="middle" fontSize={letter * (mine ? 1 : 0.72)} transform={isDown(a) ? `rotate(-90 ${x} ${y})` : undefined}
+            <text key={n} data-length={n} className={`length ${mine ? '' : 'quiet'}`} x={x} y={y - side} textAnchor="middle" fontSize={letter * (mine ? 1 : 0.72)} transform={isDown(a) ? `rotate(-90 ${x} ${y})` : isSlant(a) ? `rotate(${(Math.atan((a[3] - a[1]) / (a[2] - a[0])) * 180) / Math.PI} ${x} ${y})` : undefined}
               style={{ pointerEvents: ['select', 'room', 'wall'].includes(tool) || (tool === 'row' && !row.length) ? 'auto' : 'none' }} onPointerDown={(e) => {
                 if (tool !== 'select' || space || e.button || e.shiftKey) return // with the drawing tools a tap opens it, and a drag still draws
                 e.stopPropagation()
@@ -542,8 +557,8 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
       })()}
       {typing && walls[typing.n] && <OnPaper key={typing.n} at={typing.at} value={lengthOf(walls[typing.n])} onDone={(v) => { const { n } = typing; setTyping(null); if (v !== null) setLength(n, v, still ? 0 : 1) }} />}
       {ask && (
-        <Exact key={ask.shape.join()} at={ask.at} names={tool === 'room' ? ['Across, m', 'Down, m'] : ['Length, m']}
-          sizes={(tool === 'room' ? [ask.shape[2] - ask.shape[0], ask.shape[3] - ask.shape[1]] : [lengthOf(ask.shape)]).map((v) => Math.round(Math.abs(v) * 100) / 100)}
+        <Exact key={ask.shape.join()} at={ask.at} names={tool === 'room' || isSlant(ask.shape) ? ['Across, m', 'Down, m'] : ['Length, m']}
+          sizes={(tool === 'room' || isSlant(ask.shape) ? [ask.shape[2] - ask.shape[0], ask.shape[3] - ask.shape[1]] : [lengthOf(ask.shape)]).map((v) => Math.round(Math.abs(v) * 100) / 100)}
           onDone={(v) => {
             const [x1, y1, x2, y2] = ask.shape, by = (d: number, size: number) => Math.round(Math.sign(d) * size * 100) / 100
             setAsk(null)
@@ -575,6 +590,7 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
                 </select>
               </label>
               {(() => {
+                if (isSlant(walls[picked[0]])) return null
                 const n = picked[0], k = isDown(walls[n]) ? 0 : 1, from = Math.round((walls[n][k] - corner[k]) * 100) / 100
                 return from > 0 && <SizeBox key={`f${n}`} label={k ? 'From the top wall' : 'From the left wall'} value={from} low={0.1} high={WIDEST} onChange={(v) => fit(moveWalls(walls, [n], k ? 0 : v - from, k ? v - from : 0), `Moved a wall to ${v} m`, [n])} />
               })()}
@@ -601,6 +617,7 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
           </select>
         </label>
         <label className="check"><input type="checkbox" checked={joining} onChange={(e) => setJoining(e.target.checked)} /> Join to walls beside it</label>
+        <label className="check"><input type="checkbox" checked={slanted} onChange={(e) => setSlanted(e.target.checked)} /> Slanted walls</label>
         <label className="check"><input type="checkbox" checked={dims} onChange={(e) => setDims(e.target.checked)} /> Show lengths</label>
         {!walls.length && <button type="button" className="secondary" onClick={() => put(EXAMPLE, 'Example drawing')}>Show an example</button>}
         {paper < PAPERS.length - 1 && <button type="button" className="secondary" onClick={() => setPaper(paper + 1)}>Bigger paper</button>}

@@ -56,7 +56,7 @@ def test_small_misses_at_corners_are_closed():
 
 
 @pytest.mark.parametrize("walls,said", [([], "outside walls"), ([[0, 0, 9, 0], [9, 0, 9, 9], [0, 9, 0, 0], [0, 9, 2, 9]], "do not close"),
-                                        ([[0, 0, 4, 3]], "straight"), (box(0, 0, 90, 4), "paper")])
+                                        ([[0, 0, 4, 3]], "outside walls"), (box(0, 0, 90, 4), "paper")])
 def test_what_cannot_be_built_is_explained(walls, said):
     with pytest.raises(SketchError, match=said):
         structure([walls])
@@ -153,3 +153,41 @@ def test_every_part_that_was_drawn_gets_a_floor(spacing):
     assert len(rows) == len(c["bumps"]) and {x["bump"] for x in r["balconies"]} == {"wall", "roof"}
     wall = next(x for x in r["balconies"] if x["bump"] == "wall")
     assert wall["send"]["edgeLoad"] > building.wall_weights(b)[0] * 3 > 10
+
+
+# ---- Slanted walls ----
+
+def test_a_slanted_inner_wall_is_weight():
+    c, r, _ = build(box(0, 0, 8, 8) + [[2, 2, 5, 6]])
+    assert c["bumps"] == [] and c["inner"] == pytest.approx(5 / 64, abs=0.001)
+    assert c["xs"] == [4, 4] and c["ys"] == [4, 4]
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_a_cut_corner_keeps_its_columns_inside(flip):
+    """2 m off the corner of an 8 m square: no column in the corner, and the slab carries as much as the triangle weighs."""
+    walls = [[0, 0, 6, 0], [6, 0, 8, 2], [8, 2, 8, 8], [8, 8, 0, 8], [0, 8, 0, 0]]
+    if flip:
+        walls = [[8 - x if k % 2 == 0 else x for k, x in enumerate(w)] for w in walls]
+    c, r, out = build(walls)
+    line = (lambda x, y: (8 - x) - y) if flip else (lambda x, y: x - y)
+    assert all(line(x, y) <= 6 + 1e-6 for x, y in out["frame"]["columns"])
+    assert {b[4] for b in c["bumps"]} == {1.0}  # 2 x 2 / (2 + 2)
+    assert any("slanted" in w for w in out["why"])
+
+
+def test_a_wall_that_hardly_slants_gets_one_straight_beam():
+    c, r, out = build([[0, 0, 8, 0.8], [8, 0.8, 8, 8], [8, 8, 0, 8], [0, 8, 0, 0]])
+    assert sum(c["ys"]) == pytest.approx(7.2)
+    assert {b[4] for b in c["bumps"]} == {round(8 * 0.8 / 8.8, 3)}
+
+
+def test_a_long_slant_steps_back_at_least_a_metre_at_a_time():
+    c, r, out = build([[0, 0, 9, 3], [9, 3, 9, 9], [9, 9, 0, 9], [0, 9, 0, 0]])
+    assert max(b[4] for b in c["bumps"]) <= 1.3 and min(c["ys"]) >= 1
+    assert all(y >= x / 3 - 1e-6 for x, y in out["frame"]["columns"])
+
+
+def test_eight_sides():
+    c, r, out = build([[2, 0, 6, 0], [6, 0, 8, 2], [8, 2, 8, 6], [8, 6, 6, 8], [6, 8, 2, 8], [2, 8, 0, 6], [0, 6, 0, 2], [0, 2, 2, 0]])
+    assert len(c["off"]) == 4 and len({(x, y) for x, y in out["frame"]["columns"]} & {(0, 0), (8, 0), (0, 8), (8, 8)}) == 0

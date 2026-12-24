@@ -602,8 +602,9 @@ def _sideways(b, r, beams, plinths, on_ground, cols, side, top, held, e, tall, x
             else:
                 rows = cores.setdefault(name, {}).setdefault(d, {}).setdefault(own, [])
                 while len(rows) <= k:
-                    rows.append([0.0, 0.0])
-                rows[k][kind == "shear"] = max(rows[k][kind == "shear"], f)
+                    rows.append([0.0, 0.0, 0.0])
+                n = ("moment", "shear", "push").index(kind)
+                rows[k][n] = max(rows[k][n], f)
     for key in {key for one in each.values() for key in one}:
         one, two = each["x"].get(key, [0.0, 0.0]), each["y"].get(key, [0.0, 0.0])
         gusts = [each[d].get(key, [0.0, 0.0]) for d in ("xWind", "yWind")]
@@ -694,16 +695,16 @@ def _cores(one, plan, tall, e, sbc, rocking) -> list[tuple[str, float, core_wall
 
 
 def _together(got) -> list[list[dict[str, float]]]:
-    """For every storey the forces of the lift walls that act at the same time: moment and shear along x and along y."""
+    """For every storey the forces of the lift walls that act at the same time: moment, shear and push of the floor along x and along y."""
     storeys = len(next(iter(next(iter(got.values())).values())))
-    none = {"x": [[0.0, 0.0]] * storeys, "y": [[0.0, 0.0]] * storeys}
+    none = {"x": [[0.0] * 3] * storeys, "y": [[0.0] * 3] * storeys}
     out = []
     for k in range(storeys):
         rows = []
         for main, other in (("x", "y"), ("y", "x")):
             a, z = got.get(main, none), got.get(other, none)
-            rows.append({f"{w}{d}": a[d][k][n] + quake.OTHER_WAY * z[d][k][n] for n, w in enumerate("mv") for d in "xy"})
-        rows += [{f"{w}{d}": got[g][d][k][n] for n, w in enumerate("mv") for d in "xy"} for g in ("xWind", "yWind") if g in got]
+            rows.append({f"{w}{d}": a[d][k][n] + quake.OTHER_WAY * z[d][k][n] for n, w in enumerate("mvp") for d in "xy"})
+        rows += [{f"{w}{d}": got[g][d][k][n] for n, w in enumerate("mvp") for d in "xy"} for g in ("xWind", "yWind") if g in got]
         out.append(rows)
     return out
 

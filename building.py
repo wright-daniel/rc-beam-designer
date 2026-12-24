@@ -112,7 +112,7 @@ FINISH, ROOF_FINISH, ROOF_LIVE = 1.5, 2.0, 1.5  # kN/m2; the roof has waterproof
 PARAPET = 1.0  # m
 BALCONY_LIVE, RAILING = 3.0, 1.0  # kN/m2 (IS 875-2) and kN/m along the edge
 BALCONY = (0.5, 2.5)  # m; each one may have a lower limit, see _balcony_limit
-BUMP = (0.3, 1.2)  # m, as above, for a slab that carries a wall at its edge
+BUMP = (0.3, 2.0)  # m, as above, for a slab that carries a wall at its edge
 SPLIT = (0.08, 0.92)
 LONGEST, WIDEST = 9.0, 6.0  # m: beam past a grid point without a column, short side of a slab over several cells
 EARTH = 20.0  # kN/m3, footing and backfill together
@@ -1594,7 +1594,7 @@ def _assumptions(b, slab, cores=()) -> list[str]:
             "pushed by the earthquake both ways, with twisting (IS 1893), or by the wind (IS 875-3), whichever is worse for each part. Concrete is taken as cracked then, and walls as weight only, not as strength.",
             "Plinth beams hold the columns at the ground, and share in the earthquake. Foundation tie beams lie just above the footings. Both are designed for a pull and a push of at least 5% of the larger column load where the zone or the soil asks for ties (IS 1893 Cl. 7.12.1).",
             *(["The concrete walls of the lift stand on a raft and share the earthquake and the wind with the frames, once held firmly at the foot and once rocking on the soil. "
-               "The frames alone can take a quarter of the earthquake as well (IS 1893 Cl. 7.2.7). How the beams that meet the walls are pulled along is not worked out."] if cores else []),
+               "The frames alone can take a quarter of the earthquake as well (IS 1893 Cl. 7.2.7). The share of the push that goes through the beam over the lift door is an estimate."] if cores else []),
             "The loads listed for each part give half of a beam to each of its columns; the design adds what the stiffness of the frame moves. "
             "Of what stands on a roof, only the water tanks on the plan are counted, full of water.",
             f"Wind {b.get('wind') or wind.ASSUMED:g} m/s{'' if b.get('wind') else ', assumed because no place was given'}, {wind.SITES[b.get('site') or 'few'].lower()}"
