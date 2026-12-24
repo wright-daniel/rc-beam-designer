@@ -456,6 +456,8 @@ export interface Part {
   wallThick?: number; upright?: [number, number]; ends?: [number, number]; level?: [number, number]; zone?: number; ties?: number
   /** Sized by the user. */
   mine: boolean
+  /** Worked out on something a test still has to prove, so it never counts as passing. */
+  estimate?: boolean
   state: 'ok' | 'check' | 'fail'; big: boolean; verdict: Status; reason: string; size: string; use: number | null
   bars: { label: string; text: string }[]
   /** Columns: bars along the width and the depth, then the tie legs that hold each of them. */
@@ -513,7 +515,9 @@ export interface GroundBeam {
 
 /** A change that was tried on the whole building. left: parts that would still need attention.
  *  more: cost against now, in rupees. rows: [what, now, then]. open: what the change does not settle. */
-interface Tried { set: Partial<BuildingInput>; left: number; change: string; cost: number; more: number; rows: [string, string, string][]; open: string[] }
+interface Tried { set: Partial<BuildingInput>; left: number; change: string; cost: number; more: number; rows: [string, string, string][]; open: string[]
+  /** What has to be proven before it holds, where that is so. */
+  estimate: string | null }
 export interface FixOption extends Tried { title: string; why: string }
 /** Changes that together leave the fewest problems. */
 export interface FixPlan extends Tried { steps: string[]; whys: string[]; still: string[] }
@@ -563,9 +567,9 @@ export interface BuildingLoads {
   /** Footings that touch: gap in mm, negative for an overlap. */
   clashes?: { a: string; b: string; gap: number }[]
   /** One slab under everything: chosen by the user, or because other footings would not do. */
-  raft?: 'asked' | 'needed' | 'walls' | 'impossible' | null
-  /** The piles under the building: mm, m, safe load of one in kN, and if that comes from a soil report. */
-  piles?: { dia: number; length: number; safe: number; count: number; given: boolean; bad: number } | null
+  raft?: 'asked' | 'needed' | 'walls' | 'piles' | 'impossible' | null
+  /** The piles under the building: mm, m, safe load of one in kN, and if that comes from a soil report. slab: they stand under one slab. aim: kN that a test must prove, where known is what the soil gives now. */
+  piles?: { dia: number; length: number; safe: number; count: number; given: boolean; bad: number; slab?: boolean; aim?: number; known?: number } | null
 }
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */

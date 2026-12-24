@@ -14,6 +14,11 @@ cannot be dug and cast on their own. "foot" of the building says what to do:
 - "single": never join, only report.
 - "raft": one slab under everything (raft.py). "auto" takes it too when
   shared footings still touch or do not pass.
+- "pile": piles (piles.py), under one slab where their caps would touch
+  (pile_raft.py).
+- "aim": an estimate for soil that carries none of these as it is known now. The
+  piles are sized for the building, and the load a pile test must prove is
+  given. It is never shown as passing.
 
 A shared footing that comes too close to a neighbour is tried narrower and
 longer first, then joined with the next column in its line. What still
@@ -29,7 +34,7 @@ CLEAR = 0.1  # m between two footings, for the formwork
 BED, BED_LIP = 0.1, 0.1  # m, plain levelling concrete under a footing: its thickness, and how far it reaches past
 MOST = 12  # columns on one footing
 ASIDE = 0.8  # m that columns on one footing may stand out of line
-FEET = ("auto", "single", "x", "y", "raft", "pile")
+FEET = ("auto", "single", "x", "y", "raft", "pile", "aim")
 
 Rect = tuple[float, float, float, float]
 

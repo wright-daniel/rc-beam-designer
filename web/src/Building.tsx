@@ -48,7 +48,7 @@ const INNER: Record<string, string> = { usual: 'Not decided yet (usual amount)',
 const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own figure' }
 /** Free ground up to the plot line, in the order the engine wants. */
 const EDGES = [['edgeLeft', 'Left side'], ['edgeTop', 'Top side'], ['edgeRight', 'Right side'], ['edgeBottom', 'Bottom side']] as const
-const FEET: Record<string, string> = { auto: 'Automatic: join them, or a raft if needed', raft: 'Raft: one slab under everything', pile: 'Piles: deep posts, for very weak soil', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
+const FEET: Record<string, string> = { auto: 'Automatic: join them, or a raft if needed', raft: 'Raft: one slab under everything', pile: 'Piles: deep posts, for very weak soil', aim: 'Piles to firmer ground: an estimate to prove', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
 const TIES: Record<string, string> = { auto: 'Where they are needed', all: 'Between all columns', own: 'Only the ones I place' }
 const WINDS = [33, 39, 44, 47, 50, 55].map(String)
 const MODES: Record<string, string> = { guided: 'Guided', pro: 'Professional' }
@@ -560,7 +560,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const levels = Array.from({ length: grid.floors }, (_, k) => k + 1)
   const unseen = useMemo(() => hidden.filter((n) => n <= grid.floors), [hidden, grid.floors])
   const only = (keep: (n: number) => boolean) => setHidden(levels.filter((n) => !keep(n)))
-  const bad = design?.parts.filter((x) => x.state !== 'ok').length ?? 0
+  const bad = design?.parts.filter((x) => x.state !== 'ok' && !x.estimate).length ?? 0
+  const unproven = design?.parts.find((x) => x.estimate)
   const own = Object.keys(grid.sizes).length
   const usualWalls = USUAL_WALLS[form.walls]
   const innerOptions = [...Object.keys(INNER), ...(form.inner in INNER ? [] : [form.inner])]
@@ -742,7 +743,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               )}
             </div>
             <Legend looks={['ok', 'mine', 'check', 'fail', 'wait']} />
-            {(level === 1 || ground) && <p className="row-note">{loads?.raft === 'needed' || loads?.raft === 'asked' || loads?.raft === 'walls' ? 'The dotted outline is the raft, one slab under the whole building.' : loads?.piles ? 'The dotted squares are the caps, and the circles in them are the piles.' : 'The dotted squares are the footings.'}{EDGES.some(([k]) => form[k]) && ' The long dashes are your plot line.'} Tap a column to see why its footing stands where it does.</p>}
+            {(level === 1 || ground) && <p className="row-note">{loads?.raft === 'piles' ? 'The dotted outline is one slab under the whole building, and the circles are the piles it stands on.' : loads?.raft === 'needed' || loads?.raft === 'asked' || loads?.raft === 'walls' ? 'The dotted outline is the raft, one slab under the whole building.' : loads?.piles ? 'The dotted squares are the caps, and the circles in them are the piles.' : 'The dotted squares are the footings.'}{EDGES.some(([k]) => form[k]) && ' The long dashes are your plot line.'} Tap a column to see why its footing stands where it does.</p>}
           </section>
           <div className="card form">
             <SaveRow meta={meta} setMeta={setMeta} onSave={onSave} note={note} />
@@ -771,10 +772,10 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <SelectField name="soilKind" label="Kind of soil" options={Object.keys(SOIL_KINDS)} render={(o) => SOIL_KINDS[o]} {...p} {...(form.soilKind ? {} : { allowBlank: 'Not given' })} />
               <NumberField name="sbc" label="Safe bearing capacity" unit="kN/m²" optional hint="Empty: a careful value is assumed" error={errors.sbc} {...p} />
               <SelectField name="foot" label="Footings" options={Object.keys(FEET)} render={(o) => FEET[o]} {...p} />
-              {form.foot === 'pile' && <>
+              {(form.foot === 'pile' || form.foot === 'aim') && <>
                 <NumberField name="pileDia" label="Pile width" unit="mm" optional hint="Empty: chosen for you" error={errors.pileDia} {...p} />
                 <NumberField name="pileLength" label="Pile length" unit="m" optional hint="Below the cap. Empty: chosen" error={errors.pileLength} {...p} />
-                <NumberField name="pileSafe" label="Safe load of one pile" unit="kN" optional hint="From the soil report, for this size" error={errors.pileSafe} {...p} />
+                {form.foot === 'pile' && <NumberField name="pileSafe" label="Safe load of one pile" unit="kN" optional hint="From the soil report, for this size" error={errors.pileSafe} {...p} />}
               </>}
               <SelectField name="sbcSource" label="That figure is from" options={Object.keys(SOURCES)} render={(o) => SOURCES[o]} {...p} />
               {loads && loads.ground.source !== 'report' && (
@@ -812,6 +813,18 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
         <div className="output">
           {design && bad > 0 && <Fixes key={key} bad={bad} find={findFor} onApply={(set, label) => { commit(label, fromEngine(set)); setPicked(null); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }}
             onPick={(kind, id) => show({ kind, id })} />}
+          {design && unproven && loads?.piles?.aim && (
+            <section className="card estimate" role="status">
+              <h2>The foundation is an estimate</h2>
+              <p>The soil as it is known now cannot carry this building, so the piles are sized for firmer ground further down. It holds only once this is confirmed:</p>
+              <ul className="notes">
+                <li>A soil engineer bores deep enough, finds the firm ground and sets the length of the piles.</li>
+                <li>A test on one pile shows that it safely carries {fmt(loads.piles.aim, 0)} kN. The soil known now gives about {fmt(loads.piles.known ?? 0, 0)} kN.</li>
+                <li>A structural engineer checks the design with those results.</li>
+              </ul>
+              <p className="row-note">Then choose “Piles” under Ground and weather and type the tested load, and the building is checked with it. <button type="button" className="link" onClick={() => show({ kind: 'footing', id: unproven.id })}>Show it</button></p>
+            </section>
+          )}
           <section className="card view-card">
             <div className="project-head">
               <h2>3D view</h2>

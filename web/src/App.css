@@ -201,7 +201,7 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
   /* One column: the chosen part sits between the plan and the 3D view, next to where it was tapped. */
   main.building > .output { display: contents; }
   main.building .plan-card { order: 1; }
-  main.building .fixes { order: 1; }
+  main.building .fixes, main.building .card.estimate { order: 1; }
   main.building .part { order: 2; }
   main.building .part.empty { display: none; }
   main.building .view-card { order: 3; }
@@ -282,25 +282,30 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .paper.erase { cursor: pointer; }
 .paper.select { cursor: default; }
 .paper.pan { cursor: grab; }
-.paper .square { stroke: var(--line); stroke-width: 0.02; }
-.paper .square.five { stroke-width: 0.06; }
-.paper .wall { stroke: var(--text); stroke-width: 0.18; stroke-linecap: square; }
-.paper .wall.faint { opacity: 0.35; }
-.paper .wall.picked { stroke: var(--accent); stroke-width: 0.26; opacity: 1; }
-.paper .below { stroke: var(--muted); stroke-width: 0.12; opacity: 0.5; stroke-dasharray: 0.3 0.25; }
-.paper .fresh { fill: color-mix(in srgb, var(--accent) 18%, transparent); stroke: var(--accent); stroke-width: 0.14; }
-.paper .guide { stroke: #0a9d6c; stroke-dasharray: 0.25 0.15; pointer-events: none; }
-.paper .guide-end { fill: #0a9d6c; pointer-events: none; }
+.ink .square { stroke: var(--line); stroke-width: 0.02; }
+.ink .square.five { stroke-width: 0.06; }
+.ink .wall { stroke: var(--text); stroke-width: 0.18; stroke-linecap: square; }
+.ink .wall.faint { opacity: 0.35; }
+.ink .wall.picked { stroke: var(--accent); stroke-width: 0.26; opacity: 1; }
+.ink .below { stroke: var(--muted); stroke-width: 0.12; opacity: 0.5; stroke-dasharray: 0.3 0.25; }
+.ink .fresh { fill: color-mix(in srgb, var(--accent) 18%, transparent); stroke: var(--accent); stroke-width: 0.14; }
+.ink .guide { stroke: #0a9d6c; stroke-dasharray: 0.25 0.15; pointer-events: none; }
+.ink .caught { fill: none; stroke: #0a9d6c; pointer-events: none; }
+.lens { position: absolute; left: 8px; top: 18px; width: 132px; pointer-events: none; }
+.lens.right { left: auto; right: 8px; }
+.lens svg { display: block; width: 132px; height: 132px; border: 2px solid var(--accent); border-radius: 50%; background: var(--field); box-shadow: 0 2px 10px rgb(0 0 0 / 25%); }
+.lens span { display: block; width: fit-content; margin: 4px auto 0; padding: 2px 8px; border-radius: 8px; font-size: 13px; font-weight: 700; color: #fff; background: #077a53; }
+.ink .guide-end { fill: #0a9d6c; pointer-events: none; }
 .exact { position: absolute; transform: translate(-50%, -50%); display: flex; gap: 8px; align-items: flex-end; padding: 8px; background: var(--card, var(--field)); border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); z-index: 3; }
 .exact label { font-size: 0.8rem; }
 .exact input { width: 72px; display: block; }
-.paper .box { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: var(--accent); stroke-width: 0.05; stroke-dasharray: 0.2 0.15; }
-.paper .new-floor { fill: color-mix(in srgb, var(--accent) 9%, transparent); }
-.paper .new-beam { stroke: var(--accent); stroke-width: 0.13; stroke-linecap: square; }
-.paper .new-column { fill: var(--accent); }
-.paper .mark { fill: color-mix(in srgb, #d99a00 18%, transparent); stroke: #d99a00; stroke-width: 0.1; pointer-events: none; }
-.paper .mark.bad { fill: color-mix(in srgb, #d93a2f 18%, transparent); stroke: #d93a2f; }
-.paper .length { fill: var(--accent); font-weight: 700; paint-order: stroke; stroke: var(--field); stroke-width: 0.12; }
+.ink .box { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: var(--accent); stroke-width: 0.05; stroke-dasharray: 0.2 0.15; }
+.ink .new-floor { fill: color-mix(in srgb, var(--accent) 9%, transparent); }
+.ink .new-beam { stroke: var(--accent); stroke-width: 0.13; stroke-linecap: square; }
+.ink .new-column { fill: var(--accent); }
+.ink .mark { fill: color-mix(in srgb, #d99a00 18%, transparent); stroke: #d99a00; stroke-width: 0.1; pointer-events: none; }
+.ink .mark.bad { fill: color-mix(in srgb, #d93a2f 18%, transparent); stroke: #d93a2f; }
+.ink .length { fill: var(--accent); font-weight: 700; paint-order: stroke; stroke: var(--field); stroke-width: 0.12; }
 .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .tools button { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 8px 12px; font-size: 0.88rem; color: var(--text); background: transparent; border: 1px solid var(--line); }
 .tools button[aria-pressed='true'] { color: #fff; background: var(--accent); border-color: var(--accent); }
@@ -309,10 +314,10 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 @media (hover: none), (max-width: 600px) { .tools kbd { display: none; } }
 .paper-place { position: relative; }
 .on-paper { position: absolute; width: 96px; padding: 6px 8px; font: inherit; font-size: 16px; font-weight: 700; text-align: center; color: var(--text); background: var(--card); border: 2px solid var(--accent); border-radius: 8px; transform: translate(-50%, -50%); }
-.paper .wall.cut { stroke: #d93a2f; stroke-width: 0.3; }
-.paper .row { fill: none; stroke: var(--accent); stroke-width: 0.18; stroke-linecap: square; }
-.paper .corner { fill: var(--field); stroke: var(--accent); stroke-width: 0.08; }
-.paper .length.quiet { fill: var(--muted); font-weight: 600; }
+.ink .wall.cut { stroke: #d93a2f; stroke-width: 0.3; }
+.ink .row { fill: none; stroke: var(--accent); stroke-width: 0.18; stroke-linecap: square; }
+.ink .corner { fill: var(--field); stroke: var(--accent); stroke-width: 0.08; }
+.ink .length.quiet { fill: var(--muted); font-weight: 600; }
 .paper.select .length { cursor: text; }
 .changed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 10px 0; padding: 10px 14px; font-size: 0.92rem; border: 1px solid var(--warn-line); border-radius: 8px; }
 .changed button { width: auto; padding: 8px 16px; }
@@ -419,7 +424,10 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .small-button { width: auto; padding: 8px 14px; }
 
 .tag { display: inline-block; margin-left: 8px; padding: 1px 8px; font-size: 0.75rem; font-weight: 600; color: var(--ok); background: var(--ok-bg); border: 1px solid var(--ok-line); border-radius: 999px; }
-.fixes { border-color: var(--warn-line); }
+.tag.estimate { margin-left: 0; color: var(--warn); background: var(--warn-bg); border-color: var(--warn-line); }
+.plan .tag.estimate, .fix-option .tag.estimate { margin-left: 8px; }
+.fixes, .card.estimate { border-color: var(--warn-line); }
+.card.estimate h2 { margin-top: 0; }
 .fixes h2 { margin-top: 0; }
 .searching { display: grid; gap: 8px; justify-items: start; margin-top: 12px; }
 .searching p { margin: 0; }

@@ -434,8 +434,8 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
         {level === 1 && tool === 'loads' && footingsOf(columns, parts, (c) => [X[c.at[0]], Y[c.at[1]]]).map((f) => (
           <rect key={`foot${f.key}`} className={`footing ${lookOf(f.part)}${f.part?.shape ? ' slab' : ''}`} x={x(f.x)} y={y(f.y)} width={f.w * k} height={f.h * k} />
         ))}
-        {level === 1 && tool === 'loads' && loads?.piles && columns.flatMap((c) => { const f = parts?.get(partKey('footing', `${c.id}/f`)); return f?.piles?.map(([u, v], n) => (
-          <circle key={`pile${c.id}${n}`} className={`footing ${lookOf(f)}`} cx={x(u)} cy={y(v)} r={(f.pile!.dia / 2000) * k} />)) ?? [] })}
+        {level === 1 && tool === 'loads' && loads?.piles && [...(parts?.values() ?? [])].flatMap((f) => f.piles?.map(([u, v], n) => (
+          <circle key={`pile${f.id}${n}`} className={`footing ${lookOf(f)}`} cx={x(u)} cy={y(v)} r={(f.pile!.dia / 2000) * k} />)) ?? [])}
         {level === 1 && tool === 'loads' && raft?.shape && edgeOf(raft.shape).map((e) => (
           <line key={`raft${e}`} className={`raft-edge ${lookOf(raft)}`} x1={x(e[0])} y1={y(e[1])} x2={x(e[2])} y2={y(e[3])} />
         ))}

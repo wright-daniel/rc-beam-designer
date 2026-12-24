@@ -28,10 +28,18 @@ Method
   loads and pressure of each are brought to their mean, and never the load
   below its real value where it is the larger. Between the columns and at them
   the bending is never taken below w L2 / 10 (IS 2950 Cl. 5.1.3).
+- Column lines that stand close together, up to GROUPS m, may share one strip, as
+  the columns of an uneven plan rarely line up. Every way of grouping them is
+  worked out and the one with the least bending is kept. A stretch of a strip
+  that holds no column, or runs on more than FAR m past its last one, is carried
+  by the strips that cross it.
 - Bars: 75% of the bending at the columns and 60% of that between them belongs
   to the half of the strip along the columns (IS 456 Cl. 31.5.5).
 - Punching around every column, also where the zone reaches the edge
   (Cl. 31.6). One-way shear at d from the column faces, without stirrups.
+- On piles (pile_raft.py) the piles press up instead of the soil: the plane gives
+  the load of every pile, each pile pushes on its strip where it stands, and no
+  relief is taken for punching.
 - Water under the raft must not lift it: 0.9 of the dead load against 1.2 of
   the push (IS 456 Cl. 20.1).
 """
@@ -56,6 +64,9 @@ WATER = 9.81
 STATION = 0.1  # m between the sections that are looked at
 AT_COLUMNS, BETWEEN = 0.75 / 0.5, 0.60 / 0.5  # bending per metre along the columns, against the mean of the strip
 ELSEWHERE = 0.25 / 0.5
+FAR, STAYS = 3.0, 2.0  # m of strip past its last column, and how much of a longer one stays with it
+NECK = 0.6
+GROUPS = (0.0, 0.6, 1.1, 1.6, 2.1, 2.6)  # m, column lines this close together may share a strip
 
 _GROUPS = [
     ("Bending", ("bottomX", "bottomY", "topX", "topY")),
@@ -149,14 +160,15 @@ def _to_edge(shape, at, way: int, side: int) -> float:
 # ---- The loads ----
 
 def _cases(cols, middle) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(cases for the soil, factored cases). Each has p, mx and my of every column, with their signs."""
+    """(cases for the soil, factored cases). Each has p, mx and my of every column, with their signs, and the sideways push of all together."""
     side = [[(c["place"][k] > middle[k] + 0.05) - (c["place"][k] < middle[k] - 0.05) for k in (0, 1)] for c in cols]
     shakes = any(c["eqAxial"] or c["eqX"] or c["eqY"] for c in cols)
     out = []
     for steady, moving in (((("DL + LL", 1.0, 1.0),), (("DL + LL ± EL", 1.0, 1.0, 1.0), ("DL ± EL", 1.0, 0.0, 1.0))), ((("1.5 (DL + LL)", 1.5, 1.5),), quake.COMBINATIONS)):
         rows = []
         for name, fd, fl in steady:
-            rows.append({"name": name, "p": [fd * c["pDead"] + fl * c["pLive"] for c in cols], "mx": [fd * c["xDead"] + fl * c["xLive"] for c in cols], "my": [fd * c["yDead"] + fl * c["yLive"] for c in cols]})
+            rows.append({"name": name, "p": [fd * c["pDead"] + fl * c["pLive"] for c in cols], "mx": [fd * c["xDead"] + fl * c["xLive"] for c in cols], "my": [fd * c["yDead"] + fl * c["yLive"] for c in cols],
+                         "push": [sum(fd * c.get(f"h{k}Dead", 0.0) + fl * c.get(f"h{k}Live", 0.0) for c in cols) for k in "xy"]})
         for name, fd, fl, fe in moving if shakes else ():
             for a, b in ((1, quake.OTHER_WAY), (1, -quake.OTHER_WAY), (quake.OTHER_WAY, 1), (-quake.OTHER_WAY, 1)):
                 for sign in (1, -1):
@@ -164,7 +176,8 @@ def _cases(cols, middle) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
                     rows.append({"name": f"{name}, mainly {'across' if abs(a) > abs(b) else 'down'} the plan",
                                  "p": [fd * c["pDead"] + fl * c["pLive"] + c["eqAxial"] * (ex * s[0] + ey * s[1]) for c, s in zip(cols, side)],
                                  "mx": [fd * c["xDead"] + fl * c["xLive"] + ex * c["eqX"] for c in cols],
-                                 "my": [fd * c["yDead"] + fl * c["yLive"] + ey * c["eqY"] for c in cols]})
+                                 "my": [fd * c["yDead"] + fl * c["yLive"] + ey * c["eqY"] for c in cols],
+                                 "push": [sum(fd * c.get(f"h{k}Dead", 0.0) + fl * c.get(f"h{k}Live", 0.0) + e * c.get(f"h{k}Eq", 0.0) for c in cols) for k, e in (("x", ex), ("y", ey))]})
         out.append(rows)
     return out[0], out[1]
 
@@ -180,7 +193,7 @@ def _plane(case, cols, s) -> tuple[float, float, float]:
 
 def _press(cols, cases, shape, s) -> dict[str, Any]:
     """Largest and smallest pressure of the columns' loads at the corners, and where they come from."""
-    corners = {(r[a] - s["x"], r[b] - s["y"]) for r in shape for a in (0, 2) for b in (1, 3)}
+    corners = {(x - s["x"], y - s["y"]) for x, y in s.get("piles") or {(r[a], r[b]) for r in shape for a in (0, 2) for b in (1, 3)}}
     high, low = (-math.inf, ""), (math.inf, "")
     for case in cases:
         a, bx, by = _plane(case, cols, s)
@@ -191,39 +204,93 @@ def _press(cols, cases, shape, s) -> dict[str, Any]:
 
 # ---- Strips along the column lines ----
 
-def _strips(i, cols, shape) -> list[dict[str, Any]] | None:
-    """A strip along every column line, both ways, cut where the slab ends. None if one has no column."""
+def _grouped(lines, near: float) -> list[list[int]]:
+    """Column lines in strips, each no wider than `near` from its first line to its last."""
+    out: list[list[int]] = []
+    for n, at in lines:
+        if out and at - first <= near + 1e-9:
+            out[-1].append(n)
+        else:
+            out.append([n])
+            first = at
+    return out
+
+
+def _hold(s: dict[str, float], strip) -> list[list[tuple[float, float]]]:
+    """The piles of a strip, by station: place along and across."""
+    way, out = strip["way"], [[] for _ in strip["spots"]]
+    for at in s["piles"]:
+        k = int((at[way] - strip["from"]) / strip["step"])
+        if 0 <= k < len(out) and any(p <= at[way] < q and abs(at[1 - way] - y) <= w / 2 + 1e-9 for p, q, w, y in strip["pieces"]):
+            out[k].append((at[way], at[1 - way]))
+    return out
+
+
+def _necks(runs, pieces) -> list[tuple[float, float]]:
+    """The runs of a strip, also cut in the middle of a neck: where a notch leaves less than NECK of its usual width. The strips that cross it carry on there."""
     out = []
+    for a, z in runs:
+        cuts = sorted({v for p, q, *_ in pieces if a <= p and q <= z for v in (p, q)})
+        wide = [sum(w for p, q, w, _ in pieces if p <= u + 1e-9 and q >= v - 1e-9) for u, v in zip(cuts, cuts[1:])]
+        usual = sum(w * (v - u) for w, u, v in zip(wide, cuts, cuts[1:])) / (z - a)
+        thin: list[list[float]] = []
+        for w, u, v in zip(wide, cuts, cuts[1:]):
+            if w < NECK * usual:
+                if thin and thin[-1][1] == u:
+                    thin[-1][1] = v
+                else:
+                    thin.append([u, v])
+        at = [a, *((u + v) / 2 for u, v in thin if u > a and v < z), z]
+        out += list(zip(at, at[1:]))
+    return out
+
+
+def _strips(i, cols, shape, near: float = 0.0) -> list[dict[str, Any]] | None:
+    """A strip along every column line or group of them, both ways, cut where the slab ends. None if a part of the slab hangs on no strip."""
+    out, empty = [], []
     for way in (0, 1):
         lines = [i["xs"], i["ys"]][1 - way]
-        used = sorted({c["at"][1 - way] for c in cols})
-        for n, line in enumerate(used):
-            low = (lines[used[n - 1]] + lines[line]) / 2 if n else -math.inf
-            high = (lines[line] + lines[used[n + 1]]) / 2 if n + 1 < len(used) else math.inf
+        groups = _grouped([(n, lines[n]) for n in sorted({c["at"][1 - way] for c in cols})], near)
+        middle = [(lines[g[0]] + lines[g[-1]]) / 2 for g in groups]
+        for n, group in enumerate(groups):
+            low = (middle[n - 1] + middle[n]) / 2 if n else -math.inf
+            high = (middle[n] + middle[n + 1]) / 2 if n + 1 < len(groups) else math.inf
             pieces = []
             for r in shape:
-                near, far = max(r[1 - way], low), min(r[3 - way], high)
-                if far - near > 1e-6:
-                    pieces.append((r[way], r[way + 2], far - near, (near + far) / 2))
+                from_, far = max(r[1 - way], low), min(r[3 - way], high)
+                if far - from_ > 1e-6:
+                    pieces.append((r[way], r[way + 2], far - from_, (from_ + far) / 2))
             runs: list[list[float]] = []
             for a, z, *_ in sorted(pieces):
                 if runs and a <= runs[-1][1] + 1e-9:
                     runs[-1][1] = max(runs[-1][1], z)
                 else:
                     runs.append([a, z])
-            for a, z in runs:
-                on = sorted((k for k, c in enumerate(cols) if c["at"][1 - way] == line and a <= c["place"][way] <= z), key=lambda k: cols[k]["place"][way])
+            for a, z in _necks(runs, pieces):
+                on = sorted((k for k, c in enumerate(cols) if c["at"][1 - way] in group and a <= c["place"][way] <= z), key=lambda k: cols[k]["place"][way])
                 if not on:
-                    return None
+                    empty += [(way, max(p, a), min(q, z), y - w / 2, y + w / 2) for p, q, w, y in pieces if min(q, z) > max(p, a)]
+                    continue
+                first, last = cols[on[0]]["place"][way], cols[on[-1]]["place"][way]
+                for p, q in ((a, first - STAYS), (last + STAYS, z)):
+                    if q - p > FAR - STAYS:
+                        empty += [(way, max(p, u), min(q, v), y - w / 2, y + w / 2) for u, v, w, y in pieces if min(q, v) > max(p, u)]
+                        a, z = (q, z) if p == a else (a, p)
+                mine = [(max(p, a), min(q, z), w, y) for p, q, w, y in pieces if min(q, z) - max(p, a) > 1e-6]
                 count = max(math.ceil((z - a) / STATION), 10)
                 step = (z - a) / count
                 mids = [a + (k + 0.5) * step for k in range(count)]
                 spots = []  # the slab at every station: position, area per station, moment of that area across
                 for x in mids:
-                    here = [(w, y) for p, q, w, y in pieces if p <= x < q]
+                    here = [(w, y) for p, q, w, y in mine if p <= x < q]
                     wide = sum(w for w, _ in here)
                     spots.append((x, wide, sum(w * y for w, y in here) / wide if wide else 0.0))
-                out.append({"way": way, "cols": on, "from": a, "to": z, "step": step, "spots": spots})
+                out.append({"way": way, "cols": on, "from": a, "to": z, "step": step, "spots": spots, "pieces": mine})
+    # A stretch with no column hangs on the strips that cross it, so none of those may be empty there.
+    for n, (way, p, q, u, v) in enumerate(empty):
+        for way2, p2, q2, u2, v2 in empty[n + 1:]:
+            if way2 != way and min(q, v2) - max(p, u2) > 1e-6 and min(v, q2) - max(u, p2) > 1e-6:
+                return None
     return out
 
 
@@ -234,26 +301,40 @@ def _forces(strip, cols, cases, s) -> list[dict[str, Any]]:
     at = [c["place"][way] for c in here]
     half = [c[("colB", "colD")[way]] / 2000 for c in here]
     sections = []
+    # Where the slab steps, the bending spreads into the full width at 45 degrees.
+    side = max(round(sum(w for _, w, _ in spots) / len(spots) / 4 / step), 1)
+    run = [0.0]
+    for _, w, _ in spots:
+        run.append(run[-1] + w)
     for k in range(1, len(spots)):
         x = strip["from"] + k * step
-        wide = min(spots[k - 1][1], spots[k][1])
+        a, z = max(k - side, 0), min(k + side, len(spots))
+        wide = (run[z] - run[a]) / (z - a)
         gap = min(abs(x - a) - h for a, h in zip(at, half))
         sections.append({"x": x, "wide": wide, "face": gap, "bottom": 0.0, "top": 0.0, "shear": 0.0, "bottomCase": "", "topCase": "", "shearCase": "", "k": k})
-    area = sum(w for _, w, _ in spots) * step
-    mean = sum(w * x for x, w, _ in spots) * step / area
-    turn = sum(w * (x - mean) ** 2 for x, w, _ in spots) * step
     held = {n: k for k, n in enumerate(strip["cols"])}
+    piles = _hold(s, strip) if s.get("piles") else None
+    # What presses up at every station: the slab's width, or the piles that stand there.
+    press = [w for _, w, _ in spots]
+    if piles and len({k for k, some in enumerate(piles) if some}) > 1:
+        press = [len(some) / step for some in piles]
+    area = sum(press) * step
+    mean = sum(w * x for w, (x, _, _) in zip(press, spots)) * step / area
+    turn = sum(w * (x - mean) ** 2 for w, (x, _, _) in zip(press, spots)) * step
     for case in cases:
         a, bx, by = _plane(case, cols, s)
         along, across, m0, m1 = (bx, by, s["x"], s["y"]) if way == 0 else (by, bx, s["y"], s["x"])
-        soil = [w * (a + along * (x - m0) + across * (y - m1)) for x, w, y in spots]
+        if piles:
+            soil = [sum(a + along * (x - m0) + across * (y - m1) for x, y in some) / step for some in piles]
+        else:
+            soil = [w * (a + along * (x - m0) + across * (y - m1)) for x, w, y in spots]
         load = [case["p"][n] for n in held]
         bend = [case["mx" if way == 0 else "my"][n] for n in held]
         total, up = sum(load), sum(soil) * step
         target = (total + up) / 2 if up > total > 0.3 * up else total
         if total and target != total:
             load, bend = [p * target / total for p in load], [m * target / total for m in bend]
-        # What is missing for balance is added to the pressure in a straight line.
+        # What is missing for balance is added in a straight line.
         level = (target - up) / area
         wrong = sum(p * (x - mean) + m for p, x, m in zip(load, at, bend)) - sum(q * (x - mean) for q, (x, _, _) in zip(soil, spots)) * step
         slope = wrong / turn
@@ -261,7 +342,7 @@ def _forces(strip, cols, cases, s) -> list[dict[str, Any]]:
         waiting = sorted(zip(at, load, bend))
         n = 0
         for sec in sections:
-            x0, w, _ = spots[sec["k"] - 1]
+            x0, w = spots[sec["k"] - 1][0], press[sec["k"] - 1]
             q = (soil[sec["k"] - 1] + w * (level + slope * (x0 - mean))) * step
             m += v * step + q * step / 2
             v += q
@@ -327,7 +408,7 @@ def _punching(i, cols, cases, planes, s, edges, d) -> dict[str, Any]:
             share = [1 - 1 / (1 + 2 / 3 * math.sqrt(p / q)) for p, q in ((u, w), (w, u))]
             for case, (a, bx, by) in zip(cases, planes):
                 q = a + bx * (c["place"][0] - s["x"]) + by * (c["place"][1] - s["y"])
-                v = case["p"][n] - max(q, 0.0) * z["area"] / 1e6
+                v = case["p"][n] - (0.0 if s.get("piles") else max(q, 0.0) * z["area"] / 1e6)
                 if v <= 0:
                     continue
                 tau = v * 1000 / (z["length"] * d)
@@ -362,43 +443,44 @@ def _needs(g, cols, way) -> dict[str, Any]:
             continue
         for p, z in zip(at, at[1:]):
             mid = [(p[k] + z[k]) / 2 for k in (0, 1)]
-            least = max(least, (z[way] - p[way]) ** 2 / 10 * max(a + bx * (mid[0] - s["x"]) + by * (mid[1] - s["y"]) for a, bx, by in g["planes"]))
+            least = max(least, (z[way] - p[way]) ** 2 / 10 * g["spread"] * max(a + bx * (mid[0] - s["x"]) + by * (mid[1] - s["y"]) for a, bx, by in g["planes"]))
     return {"bottom": max(bottom["bottom"], least), "top": max(top["top"], least), "least": least, "bottomCase": bottom["bottomCase"], "topCase": top["topCase"],
             "shear": lambda d: max((x["shear"] for x in mine if x["face"] >= d / 1000 - 1e-6), default=0.0)}
 
 
-def _length(i, cols, D) -> tuple[float, float]:
-    """(widest spacing of columns on a line, on average; 1.75 / lambda), m."""
+def _length(i, cols, strips, D) -> tuple[float, float]:
+    """(widest spacing of columns on a strip, on average; 1.75 / lambda), m."""
     e = 5000 * math.sqrt(i["fck"]) * 1000
     lam = (STIFF * i["sbc"] * 12 / (4 * e * (D / 1000) ** 3)) ** 0.25
     apart = 0.0
-    for way in (0, 1):
-        for line in {c["at"][1 - way] for c in cols}:
-            on = sorted(c["place"][way] for c in cols if c["at"][1 - way] == line and not c.get("walls"))
-            if len(on) > 1:
-                apart = max(apart, (on[-1] - on[0]) / (len(on) - 1))
+    for strip in strips:
+        on = sorted(cols[k]["place"][strip["way"]] for k in strip["cols"] if not cols[k].get("walls"))
+        if len(on) > 1:
+            apart = max(apart, (on[-1] - on[0]) / (len(on) - 1))
     return apart, 1.75 / lam
 
 
 def _try(i, cols, g, D, dia) -> dict[str, Any]:
-    s = g["section"]
+    s, slab = g["section"], g["slab"]["area"]
     sets = {k: _bar_set(i, g["needs"][k], D, dia, n) for n, k in enumerate("xy")}
     cover = _cover_weight(i, D)
     kg = 0.0
     for one in sets.values():
-        kg += 7850e-6 * s["area"] * ((one["columns"]["astProvided"] + one["between"]["astProvided"]) / 2 + one["top"]["astProvided"])
-    r = {"D": D, "barDia": dia, "reach": g["reach"], "shape": g["shape"], "area": s["area"], "sets": sets, "needs": g["needs"], "steel": kg, "cost": s["area"] * D / 1000 * CONCRETE_COST + kg * STEEL_COST,
-         "soil": {"cover": cover, "high": g["press"]["high"] + cover, "low": g["press"]["low"] + cover, "case": g["press"]["case"], "lowCase": g["press"]["lowCase"]},
+        kg += 7850e-6 * slab * ((one["columns"]["astProvided"] + one["between"]["astProvided"]) / 2 + one["top"]["astProvided"])
+    r = {"D": D, "barDia": dia, "reach": g["reach"], "shape": g["shape"], "area": slab, "sets": sets, "needs": g["needs"], "steel": kg, "cost": slab * D / 1000 * CONCRETE_COST + kg * STEEL_COST,
+         "soil": {"cover": cover, "high": g["press"]["high"] + cover / g["spread"], "low": g["press"]["low"] + cover / g["spread"], "case": g["press"]["case"], "lowCase": g["press"]["lowCase"]},
          "punching": _punching(i, cols, g["strength"], g["planes"], s, g["edges"], D - i["cover"] - dia)}
-    r["stiff"] = _length(i, cols, D)
-    push = WATER * max(i["depth"] - i["water"], 0.0) * s["area"] if i.get("water") is not None else 0.0
-    r["water"] = {"push": push, "hold": sum(c["pDead"] for c in cols) + cover * s["area"]}
+    r["stiff"] = _length(i, cols, g["strips"], D)
+    push = WATER * max(i["depth"] - i["water"], 0.0) * slab if i.get("water") is not None else 0.0
+    r["water"] = {"push": push, "hold": sum(c["pDead"] for c in cols) + cover * slab}
     d2 = D - i["cover"] - 1.5 * dia
     r["transfers"] = [_transfer({**i, **c}, [{"p": case["p"][n], "mx": case["mx"][n], "my": case["my"][n]} for case in g["strength"]], 2 * min(e[2:]), 2 * min(e[:2]), c["colB"], c["colD"], D, d2)
                       for n, (c, e) in enumerate(zip(cols, g["edges"])) if not c.get("walls")]  # the walls' bars are in core_wall.py
     r["checks"] = _checks(i, cols, g, r)
-    r["verdictBreakdown"] = breakdown(r["checks"], _GROUPS)
-    r["verdict"], r["verdictReason"] = verdict(r["verdictBreakdown"], "raft")
+    if g.get("more"):
+        g["more"](g, r)
+    r["verdictBreakdown"] = breakdown(r["checks"], g.get("groups") or _GROUPS)
+    r["verdict"], r["verdictReason"] = verdict(r["verdictBreakdown"], g.get("name") or "raft")
     return r
 
 
@@ -452,19 +534,64 @@ def _checks(i, cols, g, r) -> dict[str, dict[str, Any]]:
     return c
 
 
-def _ground(i, cols, reach) -> dict[str, Any] | None:
-    """Everything that does not depend on the thickness, for one reach."""
+def _ground(i, cols, reach, on=None) -> dict[str, Any] | None:
+    """Everything that does not depend on the thickness, for one reach. on: from the outline to the piles under it, as _section() gives the soil."""
     shape = outline(i, reach)
     if not all(_covered(shape, c["place"][0] + a * c["colB"] / 2000, c["place"][1] + b * c["colD"] / 2000) for c in cols for a in (-1, 1) for b in (-1, 1)):
         return None
-    s = _section(shape)
-    soil, strength = _cases(cols, (s["x"], s["y"]))
-    strips = _strips(i, cols, shape)
-    if strips is None:
+    slab = _section(shape)
+    s = on(shape) if on else slab
+    if s is None:
         return None
-    return {"reach": reach, "shape": shape, "section": s, "soil": soil, "strength": strength, "strips": strips, "press": _press(cols, soil, shape, s),
+    soil, strength = _cases(cols, (s["x"], s["y"]))
+    return {"reach": reach, "shape": shape, "section": s, "slab": slab, "spread": s["area"] / slab["area"], "soil": soil, "strength": strength, "press": _press(cols, soil, shape, s),
             "planes": [_plane(case, cols, s) for case in strength],
             "edges": [[1000 * _to_edge(shape, c["place"], way, side) for way in (0, 1) for side in (-1, 1)] for c in cols]}
+
+
+def _carried(i, cols, g) -> bool:
+    """Fill in the strips with the least bending and what they need. False if no grouping carries the whole slab."""
+    best = None
+    seen = []
+    for near in GROUPS:
+        strips = _strips(i, cols, g["shape"], near)
+        if strips is None or [x["cols"] for x in strips] in seen:
+            continue
+        seen.append([x["cols"] for x in strips])
+        for strip in strips:
+            strip["sections"] = _forces(strip, cols, g["strength"], g["section"])
+        tried = {**g, "strips": strips}
+        needs = {k: _needs(tried, cols, n) for n, k in enumerate("xy")}
+        score = sum(n[k] for n in needs.values() for k in ("bottom", "top"))
+        if best is None or score < best[0] - 1e-6:
+            best = (score, strips, needs)
+    if best:
+        g["strips"], g["needs"] = best[1:]
+    return best is not None
+
+
+def _bad(r) -> tuple[int, float]:
+    return sum(x["status"] == "UNSAFE" for x in r["checks"].values()), r["cost"]
+
+
+def _thinnest(i, cols, g, deepest, best, failed):
+    """The cheapest slab that passes on this ground, and the nearest that does not, against those found before."""
+    found = None
+    for D in range(THIN, deepest + 1, STEP):
+        if found and D > found + 3 * STEP:
+            break
+        apart, most = _length(i, cols, g["strips"], D)
+        if D < deepest and (apart > most or _punching(i, cols, g["strength"], g["planes"], g["section"], g["edges"], D - i["cover"] - 12)["tau"] > 0.25 * math.sqrt(i["fck"])):
+            continue
+        for dia in BARS:
+            r = _try(i, cols, g, D, dia)
+            if r["verdict"] == "SAFE":
+                found = found or D
+                if best is None or r["cost"] < best["cost"] - 1:
+                    best = r
+            elif failed is None or _bad(r) < _bad(failed):
+                failed = r
+    return best, failed
 
 
 def design(inputs: dict[str, Any]) -> dict[str, Any] | None:
@@ -484,22 +611,7 @@ def design(inputs: dict[str, Any]) -> dict[str, Any] | None:
         if tuple(g["shape"]) in seen:
             continue
         seen.add(tuple(g["shape"]))
-        for strip in g["strips"]:
-            strip["sections"] = _forces(strip, cols, g["strength"], g["section"])
-        g["needs"] = {k: _needs(g, cols, n) for n, k in enumerate("xy")}
-        found = None
-        for D in range(THIN, deepest + 1, STEP):
-            if found and D > found + 3 * STEP:
-                break
-            apart, most = _length(i, cols, D)
-            if D < deepest and (apart > most or _punching(i, cols, g["strength"], g["planes"], g["section"], g["edges"], D - i["cover"] - 12)["tau"] > 0.25 * math.sqrt(i["fck"])):
-                continue
-            for dia in BARS:
-                r = _try(i, cols, g, D, dia)
-                if r["verdict"] == "SAFE":
-                    found = found or D
-                    if best is None or r["cost"] < best["cost"] - 1:
-                        best = r
-                elif failed is None or (sum(x["status"] == "UNSAFE" for x in r["checks"].values()), r["cost"]) < failed[0]:
-                    failed = ((sum(x["status"] == "UNSAFE" for x in r["checks"].values()), r["cost"]), r)
-    return best or failed[1]
+        if not _carried(i, cols, g):
+            continue
+        best, failed = _thinnest(i, cols, g, deepest, best, failed)
+    return best or failed

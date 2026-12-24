@@ -43,7 +43,12 @@ function acrossRaft(part: Part, on: BuildingLoads['columns'], xs: number[], ys: 
   let to = met[0][axis + 2]
   for (const r of met) if (r[axis] <= to + 1e-6) to = Math.max(to, r[axis + 2])
   const { top, bottom, bed } = part.levels!
+  // The piles in the row nearest to the cut.
+  const inside = (part.piles ?? []).filter((p) => p[axis] > from && p[axis] < to)
+  const near = Math.min(...inside.map((p) => Math.abs(p[1 - axis] - place)))
+  const rows = [...new Set(inside.filter((p) => Math.abs(p[1 - axis] - place) < near + 0.3).map((p) => Math.round((p[axis] - from) * 1000)))].sort((a, b) => a - b)
   return {
+    ...(part.pile ? { piles: { at: rows.filter((v, k) => !k || v - rows[k - 1] >= 2 * part.pile!.dia), dia: part.pile.dia, length: part.pile.length } } : {}),
     wide: Math.round((to - from) * 1000), thick: part.thick!, top: top * 1000, bottom: bottom * 1000, bed: bed * 1000, raft: true,
     columns: cols.map((c) => ({ id: c.id, at: (gridAt(gaps, c.at[axis]) - from) * 1000, size: c.size })).filter((c) => c.at <= (to - from) * 1000),
   }
@@ -101,7 +106,7 @@ export function draw(cut: FootingCut, bars: { top: boolean }): Picture {
 
   // Heights on the left, moved apart where they would overlap.
   let last = -Infinity
-  for (const [name, mm] of [['Ground', 0], [cut.raft ? 'Top of raft' : cut.piles ? 'Top of cap' : 'Top of footing', cut.top], ['Underside', cut.bottom], ['Levelling layer', cut.bed]] as const) {
+  for (const [name, mm] of [['Ground', 0], [cut.raft ? (cut.piles ? 'Top of slab' : 'Top of raft') : cut.piles ? 'Top of cap' : 'Top of footing', cut.top], ['Underside', cut.bottom], ['Levelling layer', cut.bed]] as const) {
     const at = Y(mm), y = Math.max(at, last + 12)
     last = y
     text(2, y + 3.5, `${name} ${level(mm)}`)
