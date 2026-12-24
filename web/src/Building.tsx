@@ -11,7 +11,7 @@ import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, pi
 import type { Dir, Grid, LiftWish, Pick, Room, StairWish, TankWish } from './grid'
 import { Borehole } from './Borehole'
 import { Foundations } from './Foundations'
-import { layersInput } from './layers'
+import { boresInput, layersInput } from './layers'
 import { Inspector } from './Inspector'
 import { litOf, route } from './loadPath'
 import { PartCard } from './PartCard'
@@ -40,7 +40,7 @@ const ShakeView = lazy(() => import('./ShakeView'))
 
 const DEFAULTS: Form = {
   text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', bumps: '', slants: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
-  heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', tieSet: '', foot: 'auto', pileDia: '', pileLength: '', pileSafe: '', pilePull: '', pilePush: '', layers: '', layersOk: '', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
+  heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', tieSet: '', foot: 'auto', pileDia: '', pileLength: '', pileSafe: '', pilePull: '', pilePush: '', layers: '', bores: '', boreName: '', borePlace: '', boreDate: '', layersOk: '', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   edgeLeft: '', edgeTop: '', edgeRight: '', edgeBottom: '',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
   rateConcrete: '', rateSteel: '', rateForm: '', rateSpill: '', rateLaps: '',
@@ -73,7 +73,7 @@ function toInput(f: Form): BuildingInput {
     xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'), bumps: listOf(t, 'bumps'), slants: listOf(t, 'slants'),
     footDepth: n('footDepth'), floors: n('floors'), storeyHeight: n('storeyHeight'), use: f.use, walls: f.walls, zone: f.zone, soil: f.soil,
     sbc: maybe('sbc'), sbcSource: f.sbcSource || null, soilKind: f.soilKind || null, water: maybe('water'), settlement: maybe('settlement'), salts: f.salts || null, slope: f.slope || null,
-    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), lifts: listOf(t, 'lifts'), tanks: listOf(t, 'tanks'), wind: maybe('wind'), site: f.site || null, cyclone: f.cyclone || null, ties: f.ties || 'auto', tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', pileDia: maybe('pileDia'), pileLength: maybe('pileLength'), pileSafe: maybe('pileSafe'), pilePull: maybe('pilePull'), pilePush: maybe('pilePush'), layers: f.layersOk === 'yes' ? layersInput(f.layers) : [], edges: EDGES.map(([k]) => maybe(k)),
+    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), lifts: listOf(t, 'lifts'), tanks: listOf(t, 'tanks'), wind: maybe('wind'), site: f.site || null, cyclone: f.cyclone || null, ties: f.ties || 'auto', tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', pileDia: maybe('pileDia'), pileLength: maybe('pileLength'), pileSafe: maybe('pileSafe'), pilePull: maybe('pilePull'), pilePush: maybe('pilePush'), layers: f.layersOk === 'yes' ? layersInput(f.layers) : [], boreName: f.layersOk === 'yes' ? f.boreName || null : null, borePlace: f.layersOk === 'yes' ? f.borePlace || null : null, bores: f.layersOk === 'yes' ? boresInput(f) : [], edges: EDGES.map(([k]) => maybe(k)),
   }
 }
 
@@ -182,7 +182,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const turn = useRef(0)
   useEffect(() => { onChange({ form, meta }) }, [form, meta, onChange])
 
-  const { text: words, sketch: _sketch, sketchFloors: _own, sketchAt: _at, sketchUsed: _used, mode, soilRef: _ref, soilNotes: _notes, ...rest } = form
+  const { text: words, sketch: _sketch, sketchFloors: _own, sketchAt: _at, sketchUsed: _used, mode, soilRef: _ref, soilNotes: _notes, boreDate: _date, ...rest } = form
   const shape = Object.fromEntries(Object.entries(rest).filter(([k]) => !COST_FIELDS.includes(k)))
   const pro = mode === 'pro'
   const key = JSON.stringify(shape)
@@ -346,7 +346,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const priced = (d: BuildingDesign) => estimate(d.loads.quantities!, form, todayText()).total
   const drawnPlans = () => Array.from({ length: grid.floors }, (_, k) => wallsOf(planFor(k + 1)))
   // Everything but the layout that decides how the choices compare.
-  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.wind, form.site, form.cyclone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.foot, form.pileDia, form.pileLength, form.pileSafe, form.pilePull, form.pilePush, form.layersOk && form.layers, ...EDGES.map(([k]) => form[k])])
+  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.wind, form.site, form.cyclone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.foot, form.pileDia, form.pileLength, form.pileSafe, form.pilePull, form.pilePush, form.layersOk && [form.layers, form.bores], ...EDGES.map(([k]) => form[k])])
   async function make(spacing: Spacing) {
     setSpacing(spacing)
     try {
@@ -912,7 +912,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <div className="idea" id="foundations">
                 <h3>Compare kinds of foundation</h3>
                 <p>{loads?.raft === 'needed' ? 'Separate footings would touch or not pass here, so the app chose a raft. ' : loads?.piles ? 'Shallow footings may not suit this soil. ' : design?.parts.some((x) => x.kind === 'footing' && x.state !== 'ok') ? 'Some footings do not pass, so another kind may help. ' : ''}Separate, shared, raft and pile foundations side by side, each designed with the whole building. Kinds that make no sense here are left out, with the reason.</p>
-                <Foundations key={key} now={design} chosen={form.foot} settlement={form.settlement} rock={form.soilKind === 'rock'} cost={priced} design={(foot, live) => designBuilding(toInput({ ...form, foot }), live, 'ahead')}
+                <Foundations key={key} now={design} chosen={form.foot} settlement={form.settlement} cost={priced} design={(foot, live) => designBuilding(toInput({ ...form, foot }), live, 'ahead')}
                   onChoose={(foot) => { commit(`Foundation: ${FEET[foot]}`, { foot }); toast('Foundation changed. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }} />
               </div>
               <div className="idea" id="range">

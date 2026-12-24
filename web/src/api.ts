@@ -1,4 +1,4 @@
-import type { LayerInput } from './layers'
+import type { BoreInput, LayerInput } from './layers'
 import type { Lane } from './engine'
 
 export type Status = 'SAFE' | 'UNSAFE' | 'DETAILING REQUIRED' | 'NOT EVALUATED'
@@ -428,7 +428,7 @@ export interface BeamResponse extends DesignResponse {
 
 /** A regular building on a column grid (building.py). Gaps in m; `off` lists rooms with fewer storeys ([i, j, storeys]), `sizes` the members sized by hand (mm). */
 export interface BuildingInput {
-  xs: number[]; ys: number[]; off: number[][]; footDepth: number; pileDia: number | null; pileLength: number | null; pileSafe: number | null; pilePull: number | null; pilePush: number | null; layers: LayerInput[]
+  xs: number[]; ys: number[]; off: number[][]; footDepth: number; pileDia: number | null; pileLength: number | null; pileSafe: number | null; pilePull: number | null; pilePush: number | null; layers: LayerInput[]; boreName: string | null; borePlace: string | null; bores: BoreInput[]
   open: number[][]; splits: (number | string)[][]; partitions: number[][]; balconies: (number | string)[][]; bumps: (number | string)[][]; slants: (number | string)[][]
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
@@ -591,7 +591,24 @@ export interface BuildingLoads {
   /** The piles under the building: mm, m, safe load of one in kN, and if that comes from a soil report. slab: they stand under one slab. aim: kN that a test must prove, where known is what the soil gives now. */
   piles?: { dia: number; length: number; safe: number; count: number; given: boolean; bad: number; slab?: boolean; aim?: number; known?: number
     /** From the layers of a borehole (borehole.py): kN at failure on the side in each and under the end, why it cannot count on it, and what the report leaves out. */
-    bored?: { layers: { kind: string; top: number; bottom: number; by: 'cu' | 'phi' | 'n' | null; skin: number }[]; end: number; stop: 'rock' | 'depth' | null; missing: string[] } } | null
+    bored?: { name: string; of: number; layers: { kind: string; top: number; bottom: number; by: 'cu' | 'phi' | 'n' | null; skin: number }[]; end: number; stop: 'rock' | 'depth' | null; missing: string[] } } | null
+  settle?: Settle
+  groundView?: GroundView
+}
+
+/** How much every footing sinks, estimated from the layers (settle.py), in mm. */
+export interface Settle {
+  state: 'none' | 'over' | 'open' | 'ok'; text: string; given: number | null; missing: string[]; /** Part of the ground is not counted. */ short: boolean
+  low?: number; high?: number; limit?: number; bore?: string; worst?: string
+  feet: { id: string; low: number; high: number; limit: number; bore: string }[]
+  apart: { a: string; b: string; mm: number; limit: number; ok: boolean; sure: boolean } | null
+}
+
+/** What the boreholes say (ground_view.py). n: corrected N. */
+export interface GroundView {
+  lines: string[]; differ: string[]; site: { soil: string | null; n: number | null; why: string }
+  options: { kind: 'single' | 'shared' | 'raft' | 'pile'; look: boolean; why: string }[]
+  derived: { name: string; layers: { n: number | null; nq: number | null; ny: number | null }[] }[]
 }
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */
