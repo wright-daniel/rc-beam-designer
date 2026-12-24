@@ -3,15 +3,14 @@ import type { ComponentProps } from 'react'
 import type { BuildingDesign, Impact, Impacts } from './api'
 import { Motion, enlarge } from './bend'
 import { floorName } from './grid'
-import { BANDS, FLOW, bandOf, css, flowColour, pushDown, ranked, usedOn } from './impact'
+import { BANDS, FLOW, bandOf, css, flowColour, pushDown, ranked, standOn, titleOf, usedOn } from './impact'
 import type { Band, Order } from './impact'
 import type { Pick } from './grid'
 import Scene from './Scene'
 import { fmt } from './shared'
 
 const SPEEDS: [number, string][] = [[0.125, 'Very slow'], [0.25, 'Slow'], [0.5, 'Half speed'], [1, 'Real time']]
-const NAMES: Record<Impact['kind'], string> = { beam: 'Beam', column: 'Column', footing: 'Footing', core: 'Lift walls' }
-const MANY: Record<Impact['kind'], string> = { beam: 'Beams', column: 'Columns', core: 'Lift walls', footing: 'Footings' }
+const MANY: Record<Impact['kind'], string> = { beam: 'Beams', column: 'Columns', core: 'Lift walls', footing: 'Foundations' }
 type Mode = 'move' | 'use' | 'flow' | 'storey'
 const MODES: Record<Mode, string> = { move: 'Movement', use: 'Most affected parts', flow: 'Where the push goes', storey: 'Most bent floor' }
 type Way = 'x' | 'y'
@@ -26,7 +25,7 @@ export default function ShakeView({ design, impact, onShow, ...view }: Component
   const [chosen, setDir] = useState<Way | null>(null)
   const dir = chosen ?? (both && both.y.drift > both.x.drift ? 'y' : 'x')
   const worst = both?.[dir].storeys.reduce((a, b) => (b.ratio > a.ratio ? b : a)).level
-  const known = useMemo(() => new Map(impact?.parts.map((x) => [`${x.kind} ${x.id.replace(/\/.*/, '')}`, x])), [impact])
+  const known = useMemo(() => new Map<string, Impact>(impact?.parts.flatMap((x) => (x.kind === 'footing' ? standOn(x) : [x.id.replace(/\/.*/, '')]).map((id) => [`${x.kind} ${id}`, x] as const))), [impact])
   /** Footings of one column are found by that column, as a tap on them is. */
   const heat = useMemo(() => {
     if (!both || !impact || mode === 'move') return null
@@ -87,7 +86,7 @@ function Panel({ design, impact, mode, onMode, dir, onDir, onShow, picked, heigh
   function pick(x: Impact, storey: number) {
     setPlaying(false)
     onDir(x.way)
-    const id = x.id.replace(/\/.*/, '')
+    const id = x.kind === 'footing' ? standOn(x)[0] : x.id.replace(/\/.*/, '')
     onShow(x.kind === 'core' ? { kind: 'lift', id: id.replace(/w$/, 'e') } : { kind: x.kind === 'footing' ? 'column' : x.kind, id }, storey)
   }
   return (
@@ -148,12 +147,12 @@ function Ranking({ impact, storey, picked, onPick }: { impact: Impacts; storey?:
       </div>
       <ol className="ranking">
         {rows.slice(0, count).map((x) => {
-          const use = storey === undefined ? x.quake : usedOn(x, storey)!, on = storey ?? x.storey, id = x.id.replace(/\/.*/, '')
+          const use = storey === undefined ? x.quake : usedOn(x, storey)!, on = storey ?? x.storey, id = x.kind === 'footing' ? standOn(x)[0] : x.id.replace(/\/.*/, '')
           const open = picked?.id === (x.kind === 'core' ? id.replace(/w$/, 'e') : id) && picked.kind === (x.kind === 'core' ? 'lift' : x.kind === 'footing' ? 'column' : x.kind)
           return (
             <li key={`${x.kind} ${x.id}`}>
               <button type="button" aria-pressed={open} style={{ borderLeftColor: css(BANDS[bandOf(use, x.state === 'fail')].colour) }} onClick={() => onPick(x, on)}>
-                <strong>{NAMES[x.kind]} {id}</strong> <span className="ranking-use">{fmt(100 * use, 0)}%</span>
+                <strong>{titleOf(x)}</strong> <span className="ranking-use">{fmt(100 * use, 0)}%</span>
                 <small>{x.kind === 'footing' ? '' : `${floorName(on)} floor. `}{storey === undefined ? `${x.governs}, shaking ${ALONG[x.way]}. ` : ''}Without an earthquake: {fmt(100 * x.steady, 0)}%.{x.state === 'ok' ? '' : ' A check needs attention.'}</small>
               </button>
             </li>

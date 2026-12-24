@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { BuildingDesign, BuildingLoads, Demand, Impacts, Part } from './api'
 import { Compare } from './Compare'
 import { floorName } from './grid'
-import { BANDS, bandOf, css } from './impact'
+import { BANDS, bandOf, css, standOn, titleOf } from './impact'
 import type { Pick } from './grid'
 import type { Route, Stage } from './loadPath'
 import { nearby } from './nearby'
@@ -118,11 +118,11 @@ function Way({ way, onPick }: { way: Route; onPick: (p: Pick, level?: number) =>
   )
 }
 
-const amount = (d: Demand, unit: string) => (d.need === undefined ? `${fmt(d.pu!, 0)} kN with ${fmt(d.mx!, 0)} and ${fmt(d.my!, 0)} kN·m` : `${fmt(d.need, 0)} ${unit}`)
+const amount = (d: Demand, unit: string) => (d.need === undefined ? `${fmt(d.pu!, 0)} kN with ${fmt(d.mx!, 0)} and ${fmt(d.my!, 0)} kN·m` : unit ? `${fmt(d.need, 0)} ${unit}` : '')
 /** What the earthquake asks of the part, next to the building's own loads. */
 function InQuake({ impact, picked }: { impact: Impacts; picked: Pick }) {
   const id = picked.kind === 'lift' ? picked.id.replace(/e$/, 'w') : picked.id
-  const rows = impact.parts.filter((x) => (x.kind === 'footing' ? picked.kind === 'column' && x.id === `${id}/f` : x.id === id && (x.kind === picked.kind || (x.kind === 'core' && picked.kind === 'lift'))))
+  const rows = impact.parts.filter((x) => (x.kind === 'footing' ? picked.kind === 'column' && standOn(x).includes(id) : x.id === id && (x.kind === picked.kind || (x.kind === 'core' && picked.kind === 'lift'))))
   const left = impact.left.find((x) => x.id === id && x.kind === picked.kind)
   if (!rows.length) return left ? <p className="row-note"><strong>In an earthquake:</strong> {left.why}</p> : null
   return (
@@ -130,19 +130,19 @@ function InQuake({ impact, picked }: { impact: Impacts; picked: Pick }) {
       <h4>In an earthquake</h4>
       {rows.map((x) => (
         <div key={x.kind}>
-          <p>{rows.length > 1 && <strong>{x.kind === 'footing' ? 'Its footing: ' : 'The column: '}</strong>}{x.why}</p>
+          <p>{rows.length > 1 && <strong>{x.kind === 'footing' ? `${titleOf(x)}: ` : 'The column: '}</strong>}{x.why}</p>
           <div className="table-scroll"><table>
             <thead><tr><th>What it must resist</th><th>Own loads only</th><th>With the earthquake</th><th>It can take</th></tr></thead>
             <tbody>{x.actions.map((a) => (
               <tr key={a.name}><td>{a.name}</td>
                 <td>{fmt(100 * a.steady.use, 0)}%<small>{amount(a.steady, a.unit)}</small></td>
                 <td><b style={{ borderBottomColor: css(BANDS[bandOf(a.quake.use)].colour) }}>{fmt(100 * a.quake.use, 0)}%</b><small>{amount(a.quake, a.unit)}</small></td>
-                <td>{a.quake.can === undefined ? `${fmt(a.quake.canX!, 0)} or ${fmt(a.quake.canY!, 0)} kN·m` : `${fmt(a.quake.can, 0)} ${a.unit}`}</td></tr>
+                <td>{a.quake.can === undefined ? `${fmt(a.quake.canX!, 0)} or ${fmt(a.quake.canY!, 0)} kN·m` : a.unit ? `${fmt(a.quake.can, 0)} ${a.unit}` : '100%'}</td></tr>
             ))}</tbody>
           </table></div>
         </div>
       ))}
-      <p className="row-note">With the load factors of IS 456, except the soil. Each figure is the worst floor and direction, with 30% of the other direction at the same time.{picked.kind === 'beam' || picked.kind === 'column' ? ' The stirrups and ties are designed for more shear than this: what comes when the beams reach their full strength (IS 13920), in zones III to V.' : ''}{rows.some((x) => x.quake >= 0.75) && (picked.kind === 'beam' || picked.kind === 'column') ? ' For more reserve, tap Other sizes. Each one is checked on the whole building first.' : ''}</p>
+      <p className="row-note">With the load factors of IS 456, except the pressure on the soil and the loads on piles. Each figure is the worst floor and direction, with 30% of the other direction at the same time.{picked.kind === 'beam' || picked.kind === 'column' ? ' The stirrups and ties are designed for more shear than this: what comes when the beams reach their full strength (IS 13920), in zones III to V.' : ''}{rows.some((x) => x.quake >= 0.75) && (picked.kind === 'beam' || picked.kind === 'column') ? ' For more reserve, tap Other sizes. Each one is checked on the whole building first.' : ''}</p>
     </div>
   )
 }

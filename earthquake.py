@@ -45,6 +45,40 @@ def direction(axis: str, other: float) -> str:
     return f"{axis} + 30% {'y' if axis == 'x' else 'x'}" if other else axis
 
 
+def way_of(case: str) -> str:
+    """Which way the ground mainly shakes in a load case, from its name: "x", "y", or "steady" without an earthquake."""
+    if "EL" not in case:
+        return "steady"
+    return "x" if case.endswith("mainly across the plan") or ", x" in case else "y"
+
+
+OTHER = {"x": "y", "y": "x"}
+
+
+def turned(case: str) -> str:
+    """The name of a load case with x and y in each other's place."""
+    name, comma, way = case.partition(", ")
+    return name + comma + way.translate(str.maketrans("xy", "yx"))
+
+
+def by_way(cases, need) -> dict[str, dict]:
+    """The largest need(case) without an earthquake and for each way of it: {way: {need, case}}. cases have a name."""
+    out: dict[str, dict] = {}
+    for c in cases:
+        way, n = way_of(c["name"]), need(c)
+        if way not in out or n > out[way]["need"]:
+            out[way] = {"need": n, "case": c["name"]}
+    return out
+
+
+def ask(name: str, unit: str, of: str, can: float, ways: dict[str, dict]) -> dict:
+    """What a foundation is asked for, by_way(), next to what it can take. For impact.py."""
+    return {"name": name, "unit": unit, "of": of, "can": can, "ways": ways}
+
+
+PRESSURE = ("Pressure on the soil", "kN/m\u00b2", "what the soil may carry")
+
+
 def at_once(eq: dict, axis: str, other: float) -> dict[str, float]:
     """The two moments of an earthquake mainly along `axis`. A frame analysis gives the second one as mxWith or myWith, because
     a building that also twists can bend a column the other way by more than 30% of that way's own moment."""

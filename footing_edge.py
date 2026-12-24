@@ -34,6 +34,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import earthquake as quake
 import tie_beams
 from code_limits import _check
 from database import get_development_length, interpolate_tau_c
@@ -197,4 +198,7 @@ def design(i: dict[str, Any]) -> dict[str, Any] | None:
                 if done:
                     break
             break
-    return best or failed
+    r = best or failed
+    if r:
+        r["asks"] = [quake.ask(*quake.PRESSURE, i["sbc"], quake.by_way(i["soil"], lambda row: _pressure(row, ways, r["size"])[0] + _cover_weight(i, r["thick"])))]
+    return r

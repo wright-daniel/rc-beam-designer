@@ -654,6 +654,8 @@ export interface Impact {
   id: string; kind: 'beam' | 'column' | 'core' | 'footing'; state: Part['state']
   actions: { name: string; unit: string; steady: Demand; quake: Demand & { way: 'x' | 'y' }; ways: { x: number; y: number } }[]
   governs: string; way: 'x' | 'y'; storey: number; case: string
+  /** Foundations only: what it is, and the columns that stand on it. */
+  form?: 'pad' | 'shared' | 'strap' | 'raft' | 'piles' | 'pileRaft'; columns?: string[]
   steady: number; quake: number; overall: number; adds: number; why: string
   /** Use on each storey, and for a column the push that goes down through it, kN. */
   levels?: Record<string, number>; carries?: { x: number[]; y: number[] }

@@ -21,6 +21,17 @@ export function ranked(parts: Impact[], order: Order, kind: Impact['kind'] | 'al
   return parts.filter((x) => (kind === 'all' || x.kind === kind) && use(x) >= 0)
     .sort((a, b) => (order === 'adds' ? b.adds - a.adds : use(b) - use(a)) || a.id.localeCompare(b.id, undefined, { numeric: true }))
 }
+const FORMS = { pad: 'Footing', shared: 'Shared footing', strap: 'Footing with strap beam', raft: 'Raft', piles: 'Piles under', pileRaft: 'Slab on piles' }
+const NAMES = { beam: 'Beam', column: 'Column', footing: 'Footing', core: 'Lift walls' }
+/** The name of a part as the lists show it. A slab under the whole building needs no column names. */
+export function titleOf(x: Impact): string {
+  const id = x.id.replace(/\/.*/, '')
+  if (x.kind !== 'footing' || !x.form) return `${NAMES[x.kind]} ${id}`
+  return x.form === 'raft' || x.form === 'pileRaft' ? FORMS[x.form] : `${FORMS[x.form]} ${id}`
+}
+/** The columns on a foundation; the first is the one to show for it. */
+export const standOn = (x: Impact): string[] => x.columns ?? [x.id.replace(/\/.*/, '')]
+
 /** Use on one storey. Lift walls and footings have one figure for all of them. */
 export const usedOn = (x: Impact, storey: number): number | undefined => (x.levels ? x.levels[storey] : x.kind === 'footing' ? undefined : x.quake)
 
