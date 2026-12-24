@@ -36,7 +36,7 @@ LEAST = 0.05  # of the larger column load, whatever the earthquake
 SOFT = ("softClay", "blackCotton", "fill", "looseSand")
 BARS = [(n, dia) for dia in (12, 16, 20, 25) for n in range(2, 8)]
 LINKS = [(legs, dia) for legs in (2, 4) for dia in (8, 10)]
-NAMES = {"plinth": "Plinth beam", "tie": "Foundation tie beam"}
+NAMES = {"plinth": "Plinth beam", "tie": "Foundation tie beam", "strap": "Strap beam"}
 
 
 def suggest(zone: str, soil_kind: str | None, wall: bool) -> tuple[str | None, str]:
@@ -74,10 +74,9 @@ def design(i: dict[str, Any]) -> dict[str, Any]:
     with factor 1.2), axial (kN with load factor), fck, fy, ductile.
     """
     first = None
-    for n, dia in sorted(BARS, key=lambda x: (x[0] * x[1] ** 2, x[1])):
-        inner = i["b"] - 2 * COVER - 2 * 8
-        if n * dia + (n - 1) * max(dia, 25) > inner:
-            continue
+    choices = _choices(i)
+    # Look at bars that are too weak in bending only if none passes, to show the nearest.
+    for n, dia in _strong_enough(i, choices) or choices:
         for legs, link in LINKS:
             r = _try(i, n, dia, legs, link)
             if r["verdict"] == "SAFE":
@@ -85,6 +84,22 @@ def design(i: dict[str, Any]) -> dict[str, Any]:
             if first is None or len(r["bad"]) < len(first["bad"]):
                 first = r
     return first or _try(i, 2, 12, 2, 8)
+
+
+def _choices(i: dict[str, Any]) -> list[tuple[int, int]]:
+    """Bars that fit the width, the least steel first."""
+    inner = i["b"] - 2 * COVER - 2 * 8
+    return [(n, dia) for n, dia in sorted(BARS, key=lambda x: (x[0] * x[1] ** 2, x[1])) if n * dia + (n - 1) * max(dia, 25) <= inner]
+
+
+def _strong_enough(i: dict[str, Any], choices: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    m = max(i["sag"], i["hog"])
+    return [(n, dia) for n, dia in choices if _strength(n * math.pi / 4 * dia ** 2, i["b"], i["D"] - COVER - 8 - dia / 2, i["fck"], i["fy"]) >= m]
+
+
+def hopeless(i: dict[str, Any]) -> bool:
+    """No bars or stirrups can make this size pass, found without a full design."""
+    return i["shear"] * 1000 > get_tau_c_max(i["fck"]) * i["b"] * (i["D"] - COVER - 8 - 6) or not _strong_enough(i, _choices(i))
 
 
 def _try(i: dict[str, Any], n: int, dia: int, legs: int, link: int) -> dict[str, Any]:
@@ -159,6 +174,7 @@ def _try(i: dict[str, Any], n: int, dia: int, legs: int, link: int) -> dict[str,
     stirrups = f"{legs}-legged {link} mm @ {wide} mm c/c" + (f", and @ {close} mm over {_up(2 * d, 50):.0f} mm at both ends" if close < wide else "")
     use = max(c["pull"]["provided"], c["push"]["provided"]) if t else m / strong
     return {"verdict": verdict, "reason": reason, "checks": c, "bad": bad, "use": use, "strength": strong, "n": n, "dia": dia, "leg": leg, "bend": flat + 4 * dia + leg,
+            "detail": {"over": None, "ld": _up(ld, 10), "legs": legs, "link": link, "usual": wide, "close": [_up(2 * d, 50), close] if close < wide else None, "leg": leg},
             "bars": [("Bottom bars", f"{n}-{dia} mm"), ("Top bars in the middle", f"{n}-{dia} mm"), ("Stirrups", stirrups),
                      ("At an end column", f"bend every bar into the column, with a {leg:.0f} mm leg")],
             "kg": _steel(i, n, dia, legs, link, wide, close, d, flat + 4 * dia + leg)}

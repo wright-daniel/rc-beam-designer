@@ -12,12 +12,13 @@ const input = {
   stairs: [[1, 0, 1, 'dog', 'top', 0, 0, 0], [1, 0, 2, 'dog', 'top', 0, 0, 0]], ties: 'auto',
 }
 const X = [0, 4, 7.5, 11.5], Y = [0, 5, 9.5]
-let vite, design, shape, dxf
+let vite, design, shape, dxf, bars
 
 before(async () => {
   design = JSON.parse(execFileSync('python3', ['-c', 'import json, sys, building_design as d; print(json.dumps(d.design(json.load(sys.stdin))))'], { cwd: root, input: JSON.stringify(input), maxBuffer: 1e8 }))
   vite = await createServer({ configFile: false, root: `${root}/web`, server: { middlewareMode: true, watch: null }, logLevel: 'error', appType: 'custom' })
   shape = await vite.ssrLoadModule('/src/stairShape.ts')
+  bars = await vite.ssrLoadModule('/src/barDrawing.ts')
   dxf = (await vite.ssrLoadModule('/src/dxf.ts')).buildingDxf(design, input, { project: '', member: 'Test', preparedBy: '' })
 })
 after(() => vite?.close())
@@ -46,4 +47,29 @@ test('the drawing has every ground beam and stair, at the designed size', () => 
   assert.equal(lines.filter((l) => /^ST\d+ UP$/.test(l)).length, 1)
   assert.ok(lines.includes('GROUND BEAM SCHEDULE') && lines.some((l) => l.startsWith('STAIR SECTIONS')))
   assert.ok(!dxf.includes('NaN') && !dxf.includes('undefined'))
+})
+
+test('the side view of a beam stops its extra bars and spreads its stirrups as designed', () => {
+  const p = design.parts.find((q) => q.id === 'A1-B1' && q.kind === 'beam')
+  const s = bars.beamSide(p, bars.placeOf(p, design.loads))
+  const [left, right] = [s.ends[0].width / 2, s.span - s.ends[1].width / 2]
+  assert.deepEqual(s.ends.map((e) => [e.name, e.on]), [['A1', false], ['B1', true]])
+  const extra = s.bars.filter((b) => b.role === 'extra' && b.at[1] === b.at[3])
+  assert.equal(extra[0].at[2], left + p.detail.over)
+  assert.equal(extra[1].at[0], right - p.detail.over)
+  assert.equal(s.zones[0].to - s.zones[0].from, p.detail.close[0])
+  assert.ok(Math.abs(s.zones.at(-1).to - right) < 1e-6)
+  const gaps = s.links.slice(1).map((v, k) => v - s.links[k])
+  assert.ok(Math.max(...gaps) <= p.detail.usual + 1e-6, 'no gap wider than designed')
+  assert.ok(s.links[0] === left + 50 && Math.abs(s.links[1] - s.links[0] - p.detail.close[1]) < 1e-6)
+})
+
+test('a cut shows every bar of the design, inside the stirrup', () => {
+  const count = (t) => bars.layersOf(t).reduce((n, [k]) => n + k, 0)
+  for (const p of design.parts.filter((q) => q.kind === 'beam')) {
+    const c = bars.beamCross(p, true)
+    assert.equal(c.dots.length, ['Bottom bars', 'Top bars in the middle', 'Top bars at the columns'].reduce((n, l) => n + count(bars.barText(p, l)), 0))
+    assert.ok(c.dots.every((d) => d.x - d.dia / 2 >= c.cover + c.link - 1e-6 && d.x + d.dia / 2 <= c.b - c.cover - c.link + 1e-6))
+  }
+  for (const p of design.parts.filter((q) => q.kind === 'column')) assert.equal(bars.columnCross(p).dots.length, count(bars.barText(p, 'Bars')))
 })

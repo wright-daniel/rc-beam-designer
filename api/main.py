@@ -229,6 +229,8 @@ class FootingInput(AxialLoads):
     L: Optional[float] = Field(None, gt=0, description="Length, along the column depth (mm)")
     B: Optional[float] = Field(None, gt=0, description="Width (mm)")
     D: Optional[float] = Field(None, gt=0, description="Thickness (mm)")
+    offL: float = Field(0, ge=0, le=2000, description="Middle of the footing to the column, along L (mm). Moments are then about the middle.")
+    offB: float = Field(0, ge=0, le=2000, description="The same along B (mm)")
 
 
 class ReportMeta(BaseModel):
@@ -354,6 +356,7 @@ class BuildingInput(BaseModel):
     use: str = "home"
     walls: str = "brick"
     zone: str = "III"
+    edges: Optional[list[Optional[float]]] = Field(None, description="[left, top, right, bottom]: free ground outside the columns' faces up to the plot line (m), None where there is plenty")
     foot: Optional[str] = Field(None, description="Footings that would touch: auto (join), single, or join along x or y only")
     soil: str = "medium"
     sbc: Optional[float] = Field(None, description="kN/m². Left out: a careful value for soilKind is assumed")

@@ -194,8 +194,8 @@ export interface ColumnResult {
   use?: number
   slenderness: { slender: boolean; le: number }
   governing?: { name: string; pu: number; mux: number; muy: number }
-  bars?: { notation: string; pt: number; area: number }
-  ties?: { notation: string; confining?: { notation: string; length: number } }
+  bars?: { notation: string; pt: number; area: number; nx?: number; ny?: number }
+  ties?: { notation: string; legsX?: number; legsY?: number; confining?: { notation: string; length: number } }
   earthquake: { source: string; zone?: string; axial: number; mx: number; my: number } | null
   checks: Record<string, Check>
 }
@@ -215,6 +215,8 @@ export interface FootingInput extends AxialLoads {
   exposure?: BeamInput['exposure']
   earthquake?: { axial: number; mx: number; my: number; both?: boolean }
   L?: number
+  offL?: number
+  offB?: number
   B?: number
   D?: number
 }
@@ -306,6 +308,7 @@ export interface DesignResponse {
   economy?: EconomyData | null
   passOn?: PassOn | null
   svg: string | null
+  detail?: Detail | null
 }
 
 export interface SlabResponse extends DesignResponse {
@@ -338,10 +341,12 @@ export interface BuildingInput {
   heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
   stairs: (number | string)[][]; ties: string; tieSet: (number | string)[][]
   wallOut: number | null; wallIn: number | null; inner: string; fck: number; fy: number; foot: string
+  /** Free ground outside the faces of the outermost columns, up to the plot line, in m: left, top, right, bottom. null: plenty. */
+  edges: (number | null)[]
 }
 
 interface Load { dead: number; live: number }
-type Spot = [number, number]
+export type Spot = [number, number]
 
 interface BeamFacts {
   id: string; span: number; b: number; D: number; auto: [number, number]; mine: boolean; small: boolean
@@ -360,6 +365,10 @@ export interface Frame { xs: number[]; ys: number[]; tall: [number, number, numb
 export interface Sketched { changes: Partial<BuildingInput>; origin: [number, number]; why: string[]; marks: { storey: number; at: number[] }[]; frame: Frame }
 export type Spacing = 'usual' | 'fewer' | 'closer'
 
+/** Bars of a beam or a column for the drawings (bar_detail.py), in mm. over: how far the extra top bars run past a column's face. ld: length in which a bar grips.
+    usual and close: spacing of the stirrups or ties, and [length, spacing] of the close ones at both ends. */
+export type Detail = { over?: number | null; ld?: number; legs?: number; link: number; usual: number | null; close: [number, number] | null; leg?: number; lap?: number | null }
+
 /** One part of the building after its full design. A footing has the id of its column and "/f". */
 export interface Part {
   id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing' | 'tie' | 'stair'; storey?: number
@@ -369,11 +378,15 @@ export interface Part {
   bars: { label: string; text: string }[]
   /** Columns: bars along the width and the depth, then the tie legs that hold each of them. */
   grid?: [number, number, number, number]
+  /** Beams and columns, for the bar drawings. */
+  detail?: Detail
   fails: { name: string; status: Status; required: number | null; provided: number | null; unit: string }[]
   send: Changes
   /** Footings: the columns on it, and its edges on the plan in m (left, top, right, bottom). */
   columns?: string[]; rect?: [number, number, number, number]
   /** Footings: designed thickness in mm, and heights in m from the ground, which is 0. bed: underside of the levelling concrete. */
+  /** Footings of one column: middle of the footing from the column in mm (x, y), how far the steady load leans in mm, and what the shape is for. */
+  off?: [number, number]; lean?: [number, number]; line?: 'lean' | 'narrow' | 'strap' | 'stuck'
   thick?: number; levels?: { top: number; bottom: number; bed: number }
   /** Beams in the ground and stairs: what they are, and why a beam is there. */
   title?: string; why?: string
@@ -394,7 +407,7 @@ export interface Stair {
 }
 /** A beam between columns in the ground. at: direction and first grid point. */
 export interface GroundBeam {
-  id: string; kind: 'plinth' | 'tie'; name: string; why: string; at: ['x' | 'y', number, number]; from: Spot; to: Spot; span: number; b: number; D: number; auto: [number, number]; mine: boolean
+  id: string; kind: 'plinth' | 'tie' | 'strap'; name: string; why: string; at?: ['x' | 'y', number, number]; from: Spot; to: Spot; span: number; b: number; D: number; auto: [number, number]; mine: boolean
   wall: number; dead: number
 }
 
@@ -434,6 +447,8 @@ export interface BuildingLoads {
   untied: { from: Spot; to: Spot; at: ['x' | 'y', number, number]; want: string | null; why: string; possible: boolean }[]
   warnings: string[]
   assumptions: string[]
+  /** Where footings have to stop: left, top, right, bottom of the plan in m. */
+  plot?: (number | null)[]
   tall: number[]; footDepth: number
   /** Only with the full design. */
   frame?: FrameAnalysis

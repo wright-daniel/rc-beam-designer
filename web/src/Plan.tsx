@@ -334,8 +334,8 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
         const line = between(t.from, t.to)
         const state = lookOf(parts.get(partKey('tie', t.id)))
         return (
-          <g key={t.id} {...press(() => onPick({ kind: 'tie', id: t.id }))} aria-label={`${t.name} ${t.id.replace('/t', '')}`}>
-            <line {...line} className="hit" /><line {...line} className={`beam ${t.kind === 'tie' ? 'deep' : ''} ${state} ${is('tie', t.id) ? 'picked' : ''}`} strokeWidth={2 + t.D / 130} />
+          <g key={t.id} {...press(() => onPick({ kind: 'tie', id: t.id }))} aria-label={`${t.name} ${t.id.replace(/\/[te]$/, '')}`}>
+            <line {...line} className="hit" /><line {...line} className={`beam ${t.kind !== 'plinth' ? 'deep' : ''} ${state} ${is('tie', t.id) ? 'picked' : ''}`} strokeWidth={2 + t.D / 130} />
             {flag((line.x1 + line.x2) / 2, (line.y1 + line.y2) / 2, state)}
           </g>
         )
@@ -377,6 +377,8 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
         {level === 1 && tool === 'loads' && footingsOf(columns, parts, (c) => [X[c.at[0]], Y[c.at[1]]]).map((f) => (
           <rect key={`foot${f.id}`} className={`footing ${lookOf(f.part)}`} x={x(f.x)} y={y(f.y)} width={f.w * k} height={f.h * k} />
         ))}
+        {(ground || level === 1) && tool === 'loads' && loads?.plot?.map((at, side) => at === null ? null : side % 2
+          ? <line key={`plot${side}`} className="plot-line" x1={2} x2={width - 2} y1={y(at)} y2={y(at)} /> : <line key={`plot${side}`} className="plot-line" y1={2} y2={height - 2} x1={x(at)} x2={x(at)} />)}
         {buried}
         {columns.map((c) => {
           const state = lookOf(parts.get(partKey('column', c.id)))

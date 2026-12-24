@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
 import type { Frame } from './api'
 import { inBox, useKeys } from './keys'
-import { addWalls, connected, extendWall, inside, isDown, joinWalls, lengthOf, moveEnd, moveWalls, nearest, resizeWall, textOf, trimWall, wallsOf } from './walls'
+import { addJoined, addWalls, connected, extendWall, inside, isDown, joinWalls, lengthOf, moveEnd, moveWalls, nearest, resizeWall, textOf, trimWall, wallsOf } from './walls'
 import type { Wall } from './walls'
 import { toast } from './toast'
 
@@ -19,7 +19,7 @@ const TOOLS: Record<SketchTool, { name: string; key: string; icon: ReactNode; he
   select: { name: 'Select', key: 'V', icon: <path d="M5 3l12 9-5.5 1L9 18.5z" />, help: 'Tap a wall to move it, delete it or type its length. Drag a box round several.' },
   room: { name: 'Room', key: 'R', icon: <rect x="4" y="5" width="14" height="12" />, help: 'Drag from one corner of a room to the other. Rooms can share walls.' },
   wall: { name: 'Wall', key: 'W', icon: <path d="M4 17L18 5" />, help: 'Drag along a wall. Draw straight through doors and windows.' },
-  row: { name: 'Wall by wall', key: 'P', icon: <path d="M4 17V8h8v9h6V5" />, help: 'Tap each corner in turn. To stop, right-click, press End or tap End here. What you drew stays.' },
+  row: { name: 'Wall by wall', key: 'P', icon: <path d="M4 17V8h8v9h6V5" />, help: 'Tap each corner in turn, or type a length and press Enter. To stop, right-click, press End or tap End here. What you drew stays.' },
   move: { name: 'Move', key: 'H', icon: <path d="M11 3v16M3 11h16M8.5 5.5L11 3l2.5 2.5M8.5 16.5L11 19l2.5-2.5M5.5 8.5L3 11l2.5 2.5M16.5 8.5L19 11l-2.5 2.5" />, help: 'Drag the sheet to where you want it. Your walls stay where they are on it.' },
   erase: { name: 'Erase', key: 'E', icon: <path d="M8 18h10M4 13l8-8 6 6-7 7H8z" />, help: 'Tap a wall to rub it out.' },
   join: { name: 'Join', key: 'J', icon: <path d="M4 16h13V4M13 12l4 4M9 12l4 4" />, help: 'Tap two walls. In one line they become one wall; otherwise they meet in a corner.' },
@@ -63,6 +63,25 @@ function OnPaper({ at, value, onDone }: { at: number[]; value: number; onDone: (
   )
 }
 
+/** The exact size of what was just drawn. Enter goes on, Esc keeps it as drawn. */
+function Exact({ at, names, sizes, onDone }: { at: number[]; names: string[]; sizes: number[]; onDone: (v: number[]) => void }) {
+  const [draft, setDraft] = useState(sizes.map(String))
+  const done = () => onDone(draft.map((v, k) => (Number(v) >= 0.1 && Number(v) <= WIDEST ? Number(v) : sizes[k])))
+  return (
+    <form className="exact" style={{ left: at[0], top: at[1] }} onSubmit={(e) => { e.preventDefault(); done() }} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onDone(sizes) } }}>
+      {names.map((name, k) => (
+        <label key={name}>{name}
+          <input type="number" inputMode="decimal" step="any" autoFocus={!k} value={draft[k]} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setDraft(draft.map((v, n) => (n === k ? e.target.value.replace('-', '') : v)))}
+            onKeyDown={(e) => { const next = e.currentTarget.closest('label')?.nextElementSibling?.querySelector('input'); if (e.key === 'Enter' && next) { e.preventDefault(); next.focus() } }} />
+        </label>
+      ))}
+      <button type="submit">OK</button>
+    </form>
+  )
+}
+
+const WAYS = [['Left', -1, 0], ['Right', 1, 0], ['Up', 0, -1], ['Down', 0, 1]] as const
+
 /** Squared paper, 1 m to the square, for drawing the walls of a floor. */
 export function Sketch({ value, below, marks, frame, storey, active, onChange }: {
   value: string
@@ -97,6 +116,13 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
   const [dims, setDims] = useState(true)
   const [still, setStill] = useState<0 | 1>(0) // the end of a wall that stays when its length is typed
   const [typing, setTyping] = useState<{ n: number; at: number[] } | null>(null)
+  /** Close small gaps to other walls as they are drawn? Ask for the exact length after each line? */
+  const [joining, setJoining] = useState(true)
+  const [asking, setAsking] = useState(false)
+  const [ask, setAsk] = useState<{ shape: Wall; at: number[] } | null>(null)
+  /** A length typed for the next wall of a row. */
+  const [long, setLong] = useState('')
+  const onLabel = useRef<number | null>(null)
   const svg = useRef<SVGSVGElement>(null)
   const fingers = useRef(new Map<number, number[]>())
 
@@ -147,12 +173,47 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
     const [, , x, y] = straight(last, snap(p))
     return [[x, y]]
   }
+  /** Take new walls, joined to what stands near them. */
+  function add(fresh: Wall[], label: string) {
+    const r = joining ? addJoined(walls, fresh) : { walls: addWalls(walls, fresh), closed: 0 }
+    put(r.walls, label)
+    if (r.closed) toast(r.closed > 1 ? `Joined it to the walls beside it, ${r.closed} gaps closed.` : 'Joined it to the wall beside it.')
+  }
+  const draw = ([x1, y1, x2, y2]: Wall) => {
+    const [a, b] = [Math.abs(x2 - x1), Math.abs(y2 - y1)].map((v) => Math.round(v * 100) / 100)
+    if (tool === 'wall') add([[x1, y1, x2, y2]], `Drew a wall, ${a + b} m`)
+    else add([[x1, y1, x2, y1], [x2, y1, x2, y2], [x1, y2, x2, y2], [x1, y1, x1, y2]], `Drew a room, ${a} × ${b} m`)
+  }
+  /** The next wall of a row, with a typed length. */
+  function next(dx: number, dy: number) {
+    const last = row[row.length - 1], v = Number(long)
+    if (!last || !(v >= 0.1)) return toast('Type the length of the next wall first.')
+    const p = [last[0] + dx * v, last[1] + dy * v].map((n) => Math.round(n * 100) / 100)
+    if (Math.min(...p) < 0 || p[0] > WIDEST || p[1] > DEEPEST) return toast(`That would run off the paper, which goes up to ${WIDEST} × ${DEEPEST} m.`)
+    setRow([...row, p])
+    setLong('')
+  }
+  /** Towards the pointer, or on in the same direction. */
+  function ahead() {
+    const last = row[row.length - 1], [a, b] = at ? [last, at] : [row[row.length - 2], last]
+    if (!a) return toast('Tap Left, Right, Up or Down for the direction.')
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
+    if (Math.abs(dx) >= Math.abs(dy)) next(Math.sign(dx) || 1, 0)
+    else next(0, Math.sign(dy))
+  }
+  /** Type the length of a wall on the drawing. */
+  function typeOn(n: number) {
+    const a = shown[n], box = svg.current!.getBoundingClientRect(), spot = new DOMPoint((a[0] + a[2]) / 2, (a[1] + a[3]) / 2).matrixTransform(svg.current!.getScreenCTM()!)
+    pick([n])
+    setTyping({ n, at: [Math.min(Math.max(spot.x - box.left, 50), box.width - 50), Math.min(Math.max(spot.y - box.top, 24), box.height - 24)] })
+  }
   function finish(points: number[][]) {
     setRow([])
+    setLong('')
     setAt(null)
     const bends = points.filter((p, n) => !n || n === points.length - 1 || [0, 1].every((k) => points[n - 1][k] !== p[k] || p[k] !== points[n + 1][k]))
     const fresh = bends.slice(1).map((p, n) => [...bends[n], ...p]).filter((w) => lengthOf(w) > 0)
-    if (fresh.length) put(addWalls(walls, fresh), `Drew ${fresh.length} wall${fresh.length > 1 ? 's' : ''} in a row`)
+    if (fresh.length) add(fresh, `Drew ${fresh.length} wall${fresh.length > 1 ? 's' : ''} in a row`)
   }
   /** Take a change that may not fit the paper. */
   function fit(next: Wall[], label: string, ids: number[]) {
@@ -168,6 +229,7 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
   /** What a tap at a point does, for the tools that work by tapping. */
   function tap(p: number[]) {
     if (tool === 'row') {
+      if (!row.length && onLabel.current !== null) return typeOn(onLabel.current)
       const more = corners(p), last = row[row.length - 1], next = more[more.length - 1]
       if (last && next[0] === last[0] && next[1] === last[1]) return finish(row)
       if (row.length && next === row[0]) return finish([...row, ...more])
@@ -212,6 +274,9 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
     svg.current!.setPointerCapture(e.pointerId)
     fingers.current.set(e.pointerId, [e.clientX, e.clientY])
     if (fingers.current.size > 1) return setDrag(null) // two fingers zoom
+    const label = (e.target as Element).getAttribute('data-length')
+    onLabel.current = label === null ? null : Number(label)
+    setAsk(null)
     if (e.button === 2) return row.length ? finish(row) : choose('select')
     if (space || e.button === 1 || tool === 'move') return setDrag({ kind: 'pan', at: [e.clientX, e.clientY], centre: [cx, cy] })
     if (e.button) return
@@ -241,7 +306,7 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
       setView((v) => ({ zoom: Math.min(Math.max((v.zoom * gap(now)) / Math.max(gap(was), 1), 1), 8), centre: [cx - ((now[0] - was[0]) / 2) * perPx, cy - ((now[1] - was[1]) / 2) * perPx] }))
       return
     }
-    if ((!drag || drag.kind === 'tap') && (tool === 'row' || CORRECTING.includes(tool))) setAt(point(e))
+    if ((!drag || drag.kind === 'tap') && e.pointerType === 'mouse' ? tool !== 'select' && tool !== 'erase' && tool !== 'move' : tool === 'row' || CORRECTING.includes(tool)) setAt(point(e))
     if (!drag || drag.kind === 'tap') return
     if (drag.kind === 'pan') {
       const perPx = w / svg.current!.getBoundingClientRect().width
@@ -263,10 +328,12 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
       return
     }
     if (drag.kind !== 'draw') return
-    const [x1, y1, x2, y2] = straight(drag.from, drag.to)
-    const [a, b] = [Math.abs(x2 - x1), Math.abs(y2 - y1)].map((v) => Math.round(v * 100) / 100)
+    const shape = straight(drag.from, drag.to), [a, b] = [shape[2] - shape[0], shape[3] - shape[1]]
+    if (!a && !b && onLabel.current !== null) return typeOn(onLabel.current)
     if (tool === 'room' ? !a || !b : !a && !b) return
-    put(addWalls(walls, tool === 'wall' ? [[x1, y1, x2, y2]] : [[x1, y1, x2, y1], [x2, y1, x2, y2], [x1, y2, x2, y2], [x1, y1, x1, y2]]), tool === 'wall' ? `Drew a wall, ${a + b} m` : `Drew a room, ${a} × ${b} m`)
+    if (!asking) return draw(shape)
+    const box = svg.current!.getBoundingClientRect()
+    setAsk({ shape, at: [Math.min(Math.max(e.clientX - box.left, 90), box.width - 90), Math.min(Math.max(e.clientY - box.top, 40), box.height - 40)] })
   }
 
   // Ctrl with the wheel, or two fingers on a touchpad. The wheel alone still scrolls the page.
@@ -293,7 +360,10 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
     if (e.ctrlKey || e.metaKey) { if (k === 'a' && walls.length) act(() => { setTool('select'); pick(walls.map((_, n) => n)) }); return }
     const arrow = { arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] }[k]
     const next = (Object.keys(TOOLS) as SketchTool[]).find((t) => TOOLS[t].key.toLowerCase() === k)
-    if (row.length && ['enter', 'end', 'backspace'].includes(k)) act(() => (k === 'backspace' ? setRow(row.slice(0, -1)) : finish(row)))
+    if (row.length && /^[0-9.]$/.test(k)) act(() => setLong(long + k))
+    else if (row.length && long && k === 'enter') act(ahead)
+    else if (row.length && long && k === 'backspace') act(() => setLong(long.slice(0, -1)))
+    else if (row.length && ['enter', 'end', 'backspace'].includes(k)) act(() => (k === 'backspace' ? setRow(row.slice(0, -1)) : finish(row)))
     else if ((k === 'delete' || k === 'backspace') && picked.length) act(() => erase(picked))
     else if (arrow && picked.length) act(() => {
       const at = [0, 1].map((n) => picked.flatMap((id) => [walls[id][n] + arrow[n], walls[id][n + 2] + arrow[n]]))
@@ -330,6 +400,15 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
   const now = drag?.kind === 'draw' ? straight(drag.from, drag.to) : null
   const size = now && [Math.abs(now[2] - now[0]), Math.abs(now[3] - now[1])].map((v) => Math.round(v * 100) / 100)
   const letter = w / 26
+  // The point that is being placed, and the ends of other walls it stands exactly in line with.
+  const spot = drag?.kind === 'draw' ? [now![2], now![3]] : drag?.kind === 'end' ? drag.to : drag?.kind === 'move' && drag.picked.length === 1 ? [0, 1].map((k) => Math.min(shown[drag.picked[0]][k], shown[drag.picked[0]][k + 2]))
+    : coming && coming.length > row.length ? coming[row.length] : at && ['room', 'wall', 'row'].includes(tool) ? snap(at) : null
+  const others = all.filter((_, n) => !(drag?.kind === 'move' ? drag.picked : drag?.kind === 'end' ? [drag.n] : []).includes(n)).flatMap((a) => [[a[0], a[1]], [a[2], a[3]]]).concat(row)
+  const guides = spot ? [0, 1].flatMap((k) => {
+    const far = (p: number[]) => Math.abs(p[1 - k] - spot[1 - k])
+    const best = others.filter((p) => Math.abs(p[k] - spot[k]) < 0.005 && far(p) > 0.05).sort((a, b) => far(a) - far(b))[0]
+    return best ? [best] : []
+  }) : []
   const one = picked.length === 1 ? shown[picked[0]] : null
   const corner = walls.length ? [0, 1].map((k) => Math.min(...walls.flatMap((a) => [a[k], a[k + 2]]))) : [0, 0]
   const label = (text: string, x: number, y: number) => (
@@ -366,8 +445,10 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
         {frame && beams.map(([d, i, j]) => <line key={`${d}${i},${j}`} className="new-beam" x1={frame.xs[i]} y1={frame.ys[j]} x2={frame.xs[d === 'x' ? i + 1 : i]} y2={frame.ys[d === 'y' ? j + 1 : j]} />)}
         {shown.map(([x1, y1, x2, y2], n) => <line key={n} className={`wall ${picked.includes(n) ? 'picked' : ''} ${frame ? 'faint' : ''}`} x1={x1} y1={y1} x2={x2} y2={y2} />)}
         {columns.map(([x, y]) => <rect key={`${x},${y}`} className="new-column" x={x - 0.22} y={y - 0.22} width={0.44} height={0.44} />)}
-        {now && [now[2], now[3]].map((v, k) => lines[k].some((l) => Math.abs(l - v) < 0.005) && (tool === 'room' || isDown(now) === (k === 1))
-          && <line key={k} className="guide" {...(k ? { x1: 0, x2: W, y1: v, y2: v } : { x1: v, x2: v, y1: 0, y2: H })} />)}
+        {spot && guides.map(([x, y], n) => <g key={n}><line className="guide" x1={x} y1={y} x2={spot[0]} y2={spot[1]} strokeWidth={letter * 0.08} /><circle className="guide-end" cx={x} cy={y} r={letter * 0.24} /></g>)}
+        {spot && !drag && !row.length && <circle className="guide-end" cx={spot[0]} cy={spot[1]} r={letter * 0.18} />}
+        {ask && (tool === 'room' ? <rect className="fresh" x={Math.min(ask.shape[0], ask.shape[2])} y={Math.min(ask.shape[1], ask.shape[3])} width={Math.abs(ask.shape[2] - ask.shape[0])} height={Math.abs(ask.shape[3] - ask.shape[1])} />
+          : <line className="wall fresh" x1={ask.shape[0]} y1={ask.shape[1]} x2={ask.shape[2]} y2={ask.shape[3]} />)}
         {now && (tool === 'room' ? <rect className="fresh" x={Math.min(now[0], now[2])} y={Math.min(now[1], now[3])} width={size![0]} height={size![1]} />
           : <line className="wall fresh" x1={now[0]} y1={now[1]} x2={now[2]} y2={now[3]} />)}
         {cut && <line className="wall cut" x1={cut[0]} y1={cut[1]} x2={cut[2]} y2={cut[3]} />}
@@ -379,29 +460,42 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
         {drag?.kind === 'box' && <rect className="box" x={Math.min(drag.from[0], drag.to[0])} y={Math.min(drag.from[1], drag.to[1])} width={Math.abs(drag.to[0] - drag.from[0])} height={Math.abs(drag.to[1] - drag.from[1])} />}
         {marks.map(({ at: [x, y], bad }, n) => <circle key={n} className={`mark ${bad ? 'bad' : ''}`} cx={x} cy={y} r={0.55} />)}
         {now && size![0] + size![1] > 0 && label(tool === 'room' ? `${size![0]} × ${size![1]} m` : `${size![0] + size![1]} m`, (now[0] + now[2]) / 2, Math.min(now[1], now[3]) - letter * 0.5)}
-        {leg && lengthOf(leg) > 0 && label(`${lengthOf(leg)} m`, (leg[0] + leg[2]) / 2 + (isDown(leg) ? letter * 2 : 0), (leg[1] + leg[3]) / 2 - letter * 0.5)}
+        {leg && lengthOf(leg) > 0 && label(long ? `${long} m` : `${lengthOf(leg)} m`, (leg[0] + leg[2]) / 2 + (isDown(leg) ? letter * 2 : 0), (leg[1] + leg[3]) / 2 - letter * 0.5)}
         {!frame && shown.map((a, n) => {
           const mine = picked.length === 1 && picked[0] === n, long = lengthOf(a)
           if (typing?.n === n || (!mine && (!dims || long < letter * 2.2))) return null
           const x = (a[0] + a[2]) / 2, y = (a[1] + a[3]) / 2, side = letter * (mine ? 0.5 : 0.35)
           return (
-            <text key={n} className={`length ${mine ? '' : 'quiet'}`} x={x} y={y - side} textAnchor="middle" fontSize={letter * (mine ? 1 : 0.72)} transform={isDown(a) ? `rotate(-90 ${x} ${y})` : undefined}
-              style={{ pointerEvents: tool === 'select' ? 'auto' : 'none' }} onPointerDown={(e) => {
-                if (space || e.button || e.shiftKey) return
+            <text key={n} data-length={n} className={`length ${mine ? '' : 'quiet'}`} x={x} y={y - side} textAnchor="middle" fontSize={letter * (mine ? 1 : 0.72)} transform={isDown(a) ? `rotate(-90 ${x} ${y})` : undefined}
+              style={{ pointerEvents: ['select', 'room', 'wall'].includes(tool) || (tool === 'row' && !row.length) ? 'auto' : 'none' }} onPointerDown={(e) => {
+                if (tool !== 'select' || space || e.button || e.shiftKey) return // with the drawing tools a tap opens it, and a drag still draws
                 e.stopPropagation()
                 e.preventDefault() // or the box loses the cursor at once
-                pick([n])
-                const box = svg.current!.getBoundingClientRect(), spot = new DOMPoint(x, y).matrixTransform(svg.current!.getScreenCTM()!)
-                setTyping({ n, at: [Math.min(Math.max(spot.x - box.left, 50), box.width - 50), Math.min(Math.max(spot.y - box.top, 24), box.height - 24)] })
+                typeOn(n)
               }}>{long} m</text>
           )
         })}
       </svg>
       {typing && walls[typing.n] && <OnPaper key={typing.n} at={typing.at} value={lengthOf(walls[typing.n])} onDone={(v) => { const { n } = typing; setTyping(null); if (v !== null) setLength(n, v, still ? 0 : 1) }} />}
+      {ask && (
+        <Exact key={ask.shape.join()} at={ask.at} names={tool === 'room' ? ['Across, m', 'Down, m'] : ['Length, m']}
+          sizes={(tool === 'room' ? [ask.shape[2] - ask.shape[0], ask.shape[3] - ask.shape[1]] : [lengthOf(ask.shape)]).map((v) => Math.round(Math.abs(v) * 100) / 100)}
+          onDone={(v) => {
+            const [x1, y1, x2, y2] = ask.shape, by = (d: number, size: number) => Math.round(Math.sign(d) * size * 100) / 100
+            setAsk(null)
+            const to = [x1 + by(x2 - x1, v[0]), y1 + by(y2 - y1, v[v.length - 1])]
+            if (Math.min(...to) < 0 || to[0] > WIDEST || to[1] > DEEPEST) return toast(`That would run off the paper, which goes up to ${WIDEST} × ${DEEPEST} m.`)
+            draw([x1, y1, ...to])
+          }} />
+      )}
       </div>
       <p className="row-note">{tool === 'join' && picked.length ? 'Now tap the wall to join it to.' : TOOLS[tool].help} One small square is 1 m.{whole && ` Your drawing is ${whole[0]} × ${whole[1]} m.`}</p>
       {row.length > 0 && (
         <div className="size-boxes chosen">
+          <label className="number-box">Next wall
+            <span className="field-input"><input type="number" inputMode="decimal" step="any" min={0} value={long} placeholder="type a length" onChange={(e) => setLong(e.target.value.replace('-', ''))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); ahead() } }} /><span className="unit">m</span></span>
+          </label>
+          {long && WAYS.map(([name, dx, dy]) => <button key={name} type="button" className="secondary" onClick={() => next(dx, dy)}>{name}</button>)}
           <button type="button" disabled={row.length < 2} onClick={() => finish(row)}>End here</button>
           <button type="button" className="secondary" onClick={() => setRow(row.slice(0, -1))}>Back one corner</button>
         </div>
@@ -437,6 +531,12 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
             <option value={1}>1 m</option><option value={0.5}>half metre</option><option value={0.1}>10 cm</option>
           </select>
         </label>
+        <label>Lengths
+          <select value={asking ? 'ask' : 'tap'} onChange={(e) => setAsking(e.target.value === 'ask')}>
+            <option value="tap">as drawn, tap one to change it</option><option value="ask">ask me after each line</option>
+          </select>
+        </label>
+        <label className="check"><input type="checkbox" checked={joining} onChange={(e) => setJoining(e.target.checked)} /> Close small gaps</label>
         <label className="check"><input type="checkbox" checked={dims} onChange={(e) => setDims(e.target.checked)} /> Show lengths</label>
         {!walls.length && <button type="button" className="secondary" onClick={() => put(EXAMPLE, 'Example drawing')}>Show an example</button>}
         {paper < PAPERS.length - 1 && <button type="button" className="secondary" onClick={() => setPaper(paper + 1)}>Bigger paper</button>}

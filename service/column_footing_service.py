@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from bar_detail import column_detail
 from column_design_rc import design_column, validate as validate_column
 from drawing.column_footing import render_column, render_footing
 from footing_pad import design_footing, validate as validate_footing
@@ -68,9 +69,9 @@ def column_response(request: dict[str, Any]) -> dict[str, Any]:
     if i.get("ductile"):
         notes.append(("Detailing", "Carry the closer ties through the beam joint and at least 300 mm into the footing. Lap bars only in the middle half of the height."))
     notes.append(("Not covered", "Walls joined to the column, fire rating, and the beam-column joint itself."))
-    return _response(i, r, build_column_calc_steps(i, r), build_column_bbs(i, r), notes, suggest_column(request, i, r, run_column), economy_column(request, i, r, run_column),
-                     render_column(i, r),
-                     from_column(i, r))
+    return {"detail": clean(column_detail(i, r)),
+            **_response(i, r, build_column_calc_steps(i, r), build_column_bbs(i, r), notes, suggest_column(request, i, r, run_column), economy_column(request, i, r, run_column),
+                        render_column(i, r), from_column(i, r))}
 
 
 def footing_response(request: dict[str, Any]) -> dict[str, Any]:

@@ -5,8 +5,10 @@
 import type { BuildingDesign, BuildingInput, Part, ReportMeta } from './api'
 import { LIBS, footer, g, lastY, loadScript, memberName, num, pdfText, today } from './browserExports'
 import type { AnyLib } from './browserExports'
+import { drawingOf } from './barDrawing'
+import { typesOf } from './dxf'
 import { cutOf, draw, level } from './footingSection'
-import type { Ink } from './footingSection'
+import type { Ink, Picture } from './footingSection'
 import { floorName } from './grid'
 import { SOIL_KINDS, USES, WALLS } from './names'
 import { pieces, planLines } from './stairShape'
@@ -57,7 +59,7 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
   }
   if (storey === 0) {
     for (const t of design.loads.ties) {
-      doc.setDrawColor(...colour(`tie ${t.id}`)).setLineWidth(0.6).setLineDashPattern(t.kind === 'tie' ? [1.5, 1] : [], 0)
+      doc.setDrawColor(...colour(`tie ${t.id}`)).setLineWidth(0.6).setLineDashPattern(t.kind !== 'plinth' ? [1.5, 1] : [], 0)
       const [x1, y1, x2, y2] = [X(at(input.xs, t.from[0])), Y(at(input.ys, t.from[1])), X(at(input.xs, t.to[0])), Y(at(input.ys, t.to[1]))]
       doc.line(x1, y1, x2, y2)
       doc.setFontSize(Math.min(6, Math.max(4, scale * 0.6))).setTextColor(90)
@@ -150,6 +152,27 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     y = lastY(doc) + 5
   }
 
+  /** A drawing with its top left at (ox, oy), s mm for each of its points. */
+  const picture = (p: Picture, ox: number, oy: number, s: number) => {
+    const fill: Partial<Record<Ink, Rgb>> = { earth: [240, 233, 222], bed: [226, 224, 218], concrete: [226, 229, 233] }
+    const ink: Partial<Record<Ink, Rgb>> = { bar: STATE.fail[1], extra: [31, 111, 208], link: [43, 138, 90] }
+    doc.setLineWidth(0.2)
+    for (const b of p.boxes) doc.setFillColor(...fill[b.ink]!).setDrawColor(...(b.ink === 'earth' ? fill.earth! : NAVY)).rect(ox + b.x * s, oy + b.y * s, b.w * s, b.h * s, 'FD')
+    for (const l of p.lines) {
+      doc.setLineWidth(l.ink === 'bar' || l.ink === 'extra' ? 0.4 : 0.15).setDrawColor(...(ink[l.ink] ?? [120, 120, 120] as Rgb))
+      doc.line(ox + l.at[0] * s, oy + l.at[1] * s, ox + l.at[2] * s, oy + l.at[3] * s)
+    }
+    for (const d of p.dots ?? []) doc.setFillColor(...(ink[d.ink] ?? NAVY)).circle(ox + d.x * s, oy + d.y * s, d.r * s, 'F')
+    // Text of 9.5 points of the picture, in points of paper.
+    const size = Math.min(7, 9.5 * s * 2.83)
+    doc.setFont('helvetica', 'normal').setFontSize(size).setTextColor(40)
+    for (const t of p.texts) doc.text(pdfText(t.text), ox + t.x * s, oy + t.y * s, { align: t.align })
+    for (const m of p.marks ?? []) {
+      doc.setLineWidth(0.15).setDrawColor(40).setFillColor(255, 255, 255).circle(ox + m.x * s, oy + m.y * s, 6.5 * s, 'FD')
+      doc.setFont('helvetica', 'bold').text(String(m.n), ox + m.x * s, oy + (m.y + 3.2) * s, { align: 'center' })
+    }
+  }
+
   doc.setFont('helvetica', 'bold').setFontSize(17).setTextColor(...NAVY).text('Building design report', M, y + 5)
   doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90)
   doc.text('IS 456:2000, IS 1893 (Part 1):2016, IS 13920:2016, IS 875. Made with RC Design Suite.', M, y + 11)
@@ -232,7 +255,7 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`, `${num(n(p, 'eqMx'), 0)}, ${num(n(p, 'eqMy'), 0)}`, barsOf(p, 'Bars'), barsOf(p, 'Ties'), used(p), STATE[p.state][0]]), [3, 7], columns)
 
   const footings = kind('footing')
-  heading('8. Footings', `Heights are from the ground, which is 0. The underside is at ${level(-1000 * loads.footDepth)}, on 100 mm of plain levelling concrete. A footing under two names, such as A1-C1, is shared by all columns between them on that line.`)
+  heading('8. Footings', `Heights are from the ground, which is 0. The underside is at ${level(-1000 * loads.footDepth)}, on 100 mm of plain levelling concrete. A footing under two names, such as A1-C1, is shared by all columns between them on that line.${footings.some((p) => p.line === 'strap') ? ' Footings at the plot line are held level by a strap beam, listed with the beams in the ground.' : ''}`)
   table(['Under', 'Size', 'Top at', 'Dead / live (kN)', 'Bars', 'Soil used', 'Result'], footings.map((p) => [p.id.split('/')[0], barsOf(p, 'Size'), p.levels ? level(1000 * p.levels.top) : '-', `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`,
     p.bars.filter((x) => x.label !== 'Size').map((x) => `${x.label}: ${x.text}`).join('\n'), used(p), STATE[p.state][0]]), [3, 5], footings)
   const typical = footings.filter((p) => p.thick).sort((p, q) => q.thick! - p.thick!)[0]
@@ -242,24 +265,39 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     const s = 0.36 // mm for each point of the picture
     space(p.h * s + 12)
     doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(pdfText(`Cut through the thickest footing, under ${typical.id.split('/')[0]}${p.stretched ? '. Heights are drawn larger than widths' : ''}`), M, y + 3)
-    const [ox, oy] = [M, y + 5]
-    const fill: Partial<Record<Ink, Rgb>> = { earth: [240, 233, 222], bed: [226, 224, 218], concrete: [203, 208, 215] }
-    doc.setLineWidth(0.2)
-    for (const b of p.boxes) doc.setFillColor(...fill[b.ink]!).setDrawColor(...(b.ink === 'earth' ? fill.earth! : NAVY)).rect(ox + b.x * s, oy + b.y * s, b.w * s, b.h * s, 'FD')
-    for (const l of p.lines) {
-      doc.setLineWidth(l.ink === 'bar' ? 0.4 : 0.15).setDrawColor(...(l.ink === 'bar' ? STATE.fail[1] : [120, 120, 120] as Rgb))
-      doc.line(ox + l.at[0] * s, oy + l.at[1] * s, ox + l.at[2] * s, oy + l.at[3] * s)
-    }
-    doc.setFont('helvetica', 'normal').setFontSize(7).setTextColor(40)
-    for (const t of p.texts) doc.text(t.text, ox + t.x * s, oy + t.y * s, { align: t.align })
+    picture(p, M, y + 5, s)
     y += p.h * s + 9
   }
 
   let next = 9
+  // Beams and columns that are built alike share one drawing. Two side by side.
+  const drawn = typesOf(design.parts).filter((t) => /^(BM|CL|GB)/.test(t.mark)).flatMap((t) => { const d = drawingOf(t.parts[0], loads); return d ? [{ d, of: t.parts.map((p) => p.id.replace(/\/.*/, '')) }] : [] })
+  if (drawn.length) {
+    heading(`${next++}. Drawings of the bars`, 'Beams and columns with the same size and bars share a drawing, made for the first one named. The spans of the others can differ. Red: main bars. Blue: extra top bars at the columns, and laps. Green: stirrups and ties.')
+    const wide = (W - 2 * M - 8) / 2, s = wide / 360
+    for (let k = 0; k < drawn.length; k += 2) {
+      const pair = drawn.slice(k, k + 2).map((x) => {
+        doc.setFont('helvetica', 'normal').setFontSize(7)
+        const names = doc.splitTextToSize(pdfText(`${x.d.name.split(' ')[0]} ${x.of.join(', ')}`), wide) as string[]
+        const list = x.d.list.flatMap((t, n) => doc.splitTextToSize(pdfText(`${n + 1}  ${t}`), wide) as string[])
+        return { ...x, names, list, high: names.length * 3.2 + x.d.picture.h * s + list.length * 3.2 + 8 }
+      })
+      space(Math.max(...pair.map((x) => x.high)))
+      pair.forEach((x, n) => {
+        const ox = M + n * (wide + 8)
+        doc.setFont('helvetica', 'bold').setFontSize(7).setTextColor(40).text(x.names, ox, y + 3)
+        picture(x.d.picture, ox, y + 3 + x.names.length * 3.2, s)
+        doc.setFont('helvetica', 'normal').setFontSize(7).setTextColor(40).text(x.list, ox, y + 6 + x.names.length * 3.2 + x.d.picture.h * s)
+      })
+      y += Math.max(...pair.map((x) => x.high))
+    }
+    y += 4
+  }
+
   const buried = kind('tie')
   if (buried.length) {
-    heading(`${next++}. Beams in the ground`, 'Plinth beams have their top at ground level and carry the ground floor walls. Foundation tie beams lie just above the footings and hold them together in an earthquake. Forces are with load factors.')
-    table(['Beam', 'Kind', 'Size', 'Mu span / column (kN.m)', 'Vu (kN)', 'Pull or push (kN)', 'Bars, top and bottom', 'Stirrups', 'Used', 'Result'], buried.map((p) => [p.id.replace('/t', ''), p.title ?? '', p.size.replace(' mm', ''),
+    heading(`${next++}. Beams in the ground`, 'Plinth beams have their top at ground level and carry the ground floor walls. Foundation tie beams lie just above the footings and hold them together in an earthquake. A strap beam holds a footing level at the plot line and must not rest on the ground. Forces are with load factors.')
+    table(['Beam', 'Kind', 'Size', 'Mu span / column (kN.m)', 'Vu (kN)', 'Pull or push (kN)', 'Bars, top and bottom', 'Stirrups', 'Used', 'Result'], buried.map((p) => [p.id.replace(/\/[te]$/, ''), p.title ?? '', p.size.replace(' mm', ''),
       `${num(p.forces?.sag ?? 0, 0)} / ${num(p.forces?.hog ?? 0, 0)}`, num(p.forces?.shear ?? 0, 0), num(p.forces?.axial ?? 0, 0), barsOf(p, 'Bottom bars'), barsOf(p, 'Stirrups'), used(p), STATE[p.state][0]]), [3, 4, 5, 8], buried)
   }
   const stairs = kind('stair')

@@ -303,6 +303,8 @@ def analyse(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
             lively = sum(x["live"] for x in gravity[at][k - 1:])
             storeys.append({"level": k, "dead": max(load["dead"] + deadly, 0.0), "live": max(load["live"] + lively, 0.0),
                             **{name: max(abs(v) for v in g[name]) for name in ("xDead", "xLive", "yDead", "yLive")},
+                            # The moment of the dead load with its sign: positive leans the foot towards smaller x or y.
+                            "leanX": max(g["xDead"], key=abs), "leanY": max(g["yDead"], key=abs),
                             "eqAxial": q["axial"], "eqX": q["x"], "eqY": q["y"], "baseX": q["baseX"], "baseY": q["baseY"]})
         result["columns"][c["id"]] = storeys
     return {**result, "sway": lateral["sway"]}

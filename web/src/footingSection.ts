@@ -17,7 +17,8 @@ export interface FootingCut {
 export function cutOf(part: Part, loads: BuildingLoads, xs: number[], ys: number[]): FootingCut | null {
   if (!part.rect || !part.levels || !part.thick) return null
   const on = loads.columns.filter((c) => part.columns?.includes(c.id))
-  const axis = new Set(on.map((c) => c.at[1])).size > new Set(on.map((c) => c.at[0])).size ? 1 : 0
+  const [across, down] = part.off ?? [0, 0]
+  const axis = new Set(on.map((c) => c.at[1])).size > new Set(on.map((c) => c.at[0])).size || Math.abs(down) > Math.abs(across) ? 1 : 0
   const from = part.rect[axis]
   const { top, bottom, bed } = part.levels
   return {
@@ -26,11 +27,15 @@ export function cutOf(part: Part, loads: BuildingLoads, xs: number[], ys: number
   }
 }
 
-export type Ink = 'earth' | 'concrete' | 'bed' | 'bar' | 'size'
+export type Ink = 'earth' | 'concrete' | 'bed' | 'bar' | 'extra' | 'link' | 'size'
 export interface Picture {
   w: number; h: number
   boxes: { ink: Ink; x: number; y: number; w: number; h: number }[]
   lines: { ink: Ink; at: [number, number, number, number] }[]
+  /** Bars seen end on. */
+  dots?: { ink: Ink; x: number; y: number; r: number }[]
+  /** Numbered marks that the list under the drawing explains. */
+  marks?: { x: number; y: number; n: number }[]
   texts: { x: number; y: number; text: string; align: 'left' | 'center' | 'right' }[]
   /** Heights and widths have their own scale when a long footing would be too flat to read. */
   stretched: boolean
@@ -87,6 +92,13 @@ export function draw(cut: FootingCut, bars: { top: boolean }): Picture {
   line('size', X(0), under, X(cut.wide), under)
   for (const x of [X(0), X(cut.wide)]) line('size', x, under - 3, x, under + 3)
   text(mid, under + 13, `${num(cut.wide)} mm`, 'center')
+  const [only] = cut.columns
+  if (cut.columns.length === 1 && Math.abs(only.at - cut.wide / 2) > 5) { // the two sides of a column off the middle
+    p.h += 14
+    line('size', X(only.at), under - 3, X(only.at), under + 17)
+    text((X(0) + X(only.at)) / 2, under + 25, num(only.at), 'center')
+    text((X(only.at) + X(cut.wide)) / 2, under + 25, num(cut.wide - only.at), 'center')
+  }
   return p
 }
 

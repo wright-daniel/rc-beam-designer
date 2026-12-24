@@ -1,6 +1,6 @@
 {
   "building": {
-    "gap": [0.3, 10, "m"], "footDepth": [0.5, 5, "m"], "floors": [1, 10, "floors"], "storeyHeight": [2.4, 6, "m"], "sbc": [50, 1000, "kN/m²"],
+    "gap": [0.3, 10, "m"], "footDepth": [0.5, 5, "m"], "edgeLeft": [0, 5, "m"], "edgeTop": [0, 5, "m"], "edgeRight": [0, 5, "m"], "edgeBottom": [0, 5, "m"], "floors": [1, 10, "floors"], "storeyHeight": [2.4, 6, "m"], "sbc": [50, 1000, "kN/m²"],
     "beamB": [200, 600, "mm"], "beamD": [200, 1500, "mm"], "columnSide": [230, 1500, "mm"], "slab": [100, 300, "mm"],
     "wallOut": [75, 450, "mm"], "wallIn": [50, 300, "mm"], "water": [0, 50, "m"], "settlement": [0, 300, "mm"], "fck": [20, 40, "N/mm²"], "fy": [415, 550, "N/mm²"]
   },
@@ -28,7 +28,7 @@
   },
   "footing": {
     "colB": [150, 2000, "mm"], "colD": [150, 2000, "mm"], "colBars": [4, 60, "bars"], "sbc": [50, 1000, "kN/m²"], "depth": [0.3, 5, "m"],
-    "cover": [40, 100, "mm"], "L": [600, 8000, "mm"], "B": [600, 8000, "mm"], "D": [300, 2000, "mm"],
+    "cover": [40, 100, "mm"], "L": [600, 8000, "mm"], "B": [600, 8000, "mm"], "D": [300, 2000, "mm"], "offL": [0, 2000, "mm"], "offB": [0, 2000, "mm"],
     "pDead": [0, 20000, "kN"], "pLive": [0, 20000, "kN"], "mxDead": [0, 3000, "kN·m"], "mxLive": [0, 3000, "kN·m"],
     "myDead": [0, 3000, "kN·m"], "myLive": [0, 3000, "kN·m"], "eqAxial": [0, 10000, "kN"], "eqMx": [0, 5000, "kN·m"], "eqMy": [0, 5000, "kN·m"]
   }

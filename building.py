@@ -26,6 +26,8 @@ are lists of what differs from a plain building, with s the storey from 1:
 - balconies [dir, i, j, s, out]: a slab that sticks `out` m beyond the outer
   beam under storey s.
 - footDepth (m): ground to the underside of the footings.
+- edges [left, top, right, bottom]: m of free ground outside the faces of the
+  outermost columns, None where nothing is in the way. Footings stay inside.
 - heights [s, m]: storeys that are not storeyHeight tall.
 - goneColumns [i, j, s]: the column stops below storey s (1: no column at all).
   The beams in line there run on as one, and beams that cross rest on it.
@@ -145,6 +147,8 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     for name, size in (b.get("sizes") or {}).items():
         rows = range_errors("building", dict(zip(("slab",) if name == "slab" else ("beamB", "beamD") if "-" in name else ("columnSide",), size)))
         e += [{"field": "sizes", "message": f"{name}: {r['message']}"} for r in rows]
+    if b.get("edges") and (len(b["edges"]) != 4 or any(v is not None and not 0 <= v <= 5 for v in b["edges"])):
+        err("edges", "The free ground outside the columns can be 0 to 5 m")
     for o in b.get("splits") or []:
         if o[3] not in ("x", "y") or not SPLIT[0] <= o[4] <= SPLIT[1]:
             err("splits", "A split must be inside the room")

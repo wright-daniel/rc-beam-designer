@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from bar_detail import beam_detail
 from beam_design import design_beam
 from beam_loads import design_beam_from_loads
 from drawing.context_builder import DrawingContextError, build_beam_drawing_context
@@ -147,7 +148,7 @@ def design_response(beam: dict[str, Any]) -> dict[str, Any]:
         svg = render_beam_cross_section(build_beam_drawing_context(inputs, result))
     except DrawingContextError:
         svg = None
-    return clean({
+    return clean({"detail": beam_detail(inputs, result), 
         "meta": {"engine": ENGINE_VERSION, "code": DESIGN_CODE},
         "input": inputs,
         "result": result,
