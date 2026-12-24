@@ -7,9 +7,9 @@ export type PageName = Member | 'building'
 
 export interface Item { member: PageName; form: Form; meta: ReportMeta }
 
-export const PAGE_NAMES: PageName[] = ['building', 'beam', 'slab', 'column', 'footing']
+export const PAGE_NAMES: PageName[] = ['building', 'beam', 'slab', 'column', 'footing', 'wall']
 export const FILE_KIND = 'rc-design-suite'
-export const title = (m: string) => m[0].toUpperCase() + m.slice(1)
+export const title = (m: string) => m === 'wall' ? 'Retaining wall' : m[0].toUpperCase() + m.slice(1)
 export const sameItem = (a: Item, member: PageName, mark?: string) => a.member === member && a.meta.member === mark
 
 /** Only text goes into a form, whatever the file holds. */

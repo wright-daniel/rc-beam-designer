@@ -169,7 +169,7 @@ export interface ReportMeta {
   preparedBy?: string
 }
 
-export type Member = 'beam' | 'slab' | 'column' | 'footing'
+export type Member = 'beam' | 'slab' | 'column' | 'footing' | 'wall'
 
 interface AxialLoads { pDead: number; pLive: number; mxDead?: number; mxLive?: number; myDead?: number; myLive?: number }
 
@@ -237,6 +237,55 @@ export interface FootingResult {
   checks: Record<string, Check>
 }
 
+export interface WallInput {
+  height: number
+  depth: number
+  gamma: number
+  phi: number
+  mu: number
+  sbc: number
+  surcharge?: number
+  water?: number
+  zone?: string
+  length?: number
+  fck: number
+  fy: number
+  cover: number
+  exposure?: BeamInput['exposure']
+  stem?: number
+  base?: number
+  B?: number
+  toe?: number
+  key?: number
+}
+
+interface WallBars { notation: string; mu: number; stop?: number | null }
+
+/** One metre of retaining wall; sizes in mm. */
+export interface WallResult {
+  verdict: Status
+  verdictReason: string
+  verdictBreakdown: { label: string; status: Status }[]
+  stem: number
+  top: number
+  base: number
+  B: number
+  toe: number
+  heel: number
+  key: number
+  stemBars: WallBars
+  toeBars: WallBars
+  heelBars: WallBars
+  front: WallBars
+  along: WallBars
+  baseAlong: WallBars
+  pressure: { high: number; low: number }
+  concrete: number
+  steel: number
+  cost: number
+  checks: Record<string, Check>
+}
+
 export interface SlabInput {
   lx: number
   ly?: number
@@ -285,7 +334,7 @@ export interface SlabResult {
   checks: Record<string, Check>
 }
 
-type AnyInput = BeamInput | SlabInput | ColumnInput | FootingInput
+type AnyInput = BeamInput | SlabInput | ColumnInput | FootingInput | WallInput
 
 /** What every design returns, whatever the member. */
 /** What this member hands on to the member that carries it (load_path.py). */
@@ -326,6 +375,11 @@ export interface ColumnResponse extends DesignResponse {
 export interface FootingResponse extends DesignResponse {
   input: FootingInput
   result: FootingResult
+}
+
+export interface WallResponse extends DesignResponse {
+  input: WallInput
+  result: WallResult
 }
 
 export interface BeamResponse extends DesignResponse {
@@ -518,7 +572,7 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_rehouse' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_design_wall' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_rehouse' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
 
 async function inBrowser<T>(lane: Lane, fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
@@ -544,6 +598,7 @@ export const designBeam = (input: BeamInput) => design<BeamResponse>('beam', 'rc
 export const designSlab = (input: SlabInput) => design<SlabResponse>('slab', 'rc_design_slab', input)
 export const designColumn = (input: ColumnInput) => design<ColumnResponse>('column', 'rc_design_column', input)
 export const designFooting = (input: FootingInput) => design<FootingResponse>('footing', 'rc_design_footing', input)
+export const designWall = (input: WallInput) => design<WallResponse>('wall', 'rc_design_wall', input)
 
 export const buildingLoads = (input: BuildingInput) => ask<BuildingLoads>('building/loads', 'rc_building', input)
 export const partAdvice = (kind: Part['kind'], form: Changes) => ask<{ suggestions: Suggestions | null; economy: EconomyData | null }>('building/advice', 'rc_part_advice', { kind, form })

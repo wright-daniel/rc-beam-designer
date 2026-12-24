@@ -148,6 +148,10 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 .load-diagram .turn .arc { fill: none; stroke: var(--text); stroke-width: 2; }
 .load-diagram .earth { fill: color-mix(in srgb, var(--warn) 10%, transparent); }
 .load-diagram .ground { stroke: var(--muted); stroke-dasharray: 5 3; }
+.load-diagram .push { --c: var(--bad); }
+.load-diagram .push line { stroke: var(--c); }
+.load-diagram .push .tip { fill: var(--c); }
+.load-diagram .water { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 6 3; }
 .load-diagram .soil { --c: var(--accent); }
 .load-diagram .soil.over { --c: var(--bad); }
 .load-diagram .soil line { stroke: var(--c); }
@@ -182,7 +186,8 @@ button.secondary { background: var(--card); color: var(--accent); border: 1px so
 .pass-on .export-buttons { margin-top: 12px; }
 
 /* Building page */
-.members { max-width: 620px; }
+.members { max-width: 780px; }
+@media (max-width: 600px) { .members { flex-wrap: wrap; } .members button { flex: 1 1 28%; } }
 .start { margin-bottom: 16px; }
 .start .view-switch { max-width: 340px; margin-bottom: 12px; }
 .start [hidden] { display: none; }
