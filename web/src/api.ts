@@ -435,7 +435,7 @@ export interface BuildingInput {
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
   heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
-  stairs: (number | string)[][]; lifts: (number | string)[][]; tanks: (number | string)[][]; ties: string; tieSet: (number | string)[][]
+  stairs: (number | string)[][]; lifts: (number | string)[][]; tanks: (number | string)[][]; ties: string; feet?: 'soil' | null; tieSet: (number | string)[][]
   wallOut: number | null; wallIn: number | null; inner: string; fck: number; fy: number; foot: string
   /** Wind (wind.py): basic speed in m/s or null, what stands around, and "yes" near a cyclone coast. */
   wind: number | null; site: string | null; cyclone: string | null
@@ -662,6 +662,12 @@ export interface Impact {
 }
 export interface Impacts { parts: Impact[]; left: { id: string; kind: Part['kind']; why: string }[]; zone: string }
 
+/** One look at the building: with the feet held firmly (times is null), or on soil this many times as stiff as is likely. roof: mm; period: s. */
+export interface FootCase { times: number | null; drift: number; stability: number; roof: number; period?: { x: number; y: number } }
+export interface FootPart { id: string; kind: 'beam' | 'column' | 'footing'; state: Part['state']; storey: number; governs: string; held: number; soft: number; over: boolean }
+/** soft_soil.py. why: the reason if it is not worked out. left: what was not checked again. */
+export interface SoftSoil { why: string | null; designed?: boolean; limit?: number; stiff?: number; cases?: FootCase[]; over?: FootPart[]; most?: FootPart[]; count?: number; left?: string[] }
+
 export interface Described { changes: Partial<BuildingInput>; understood: string[] }
 
 /** marks and storey: where in a drawing the problem is. */
@@ -678,7 +684,7 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_design_wall' | 'rc_compare_walls' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_impact' | 'rc_rearrange' | 'rc_rehouse' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_design_wall' | 'rc_compare_walls' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_impact' | 'rc_soft_soil' | 'rc_rearrange' | 'rc_rehouse' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
 
 async function inBrowser<T>(lane: Lane, fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
@@ -730,6 +736,8 @@ export async function designBuilding(input: BuildingInput, live: () => boolean, 
 }
 /** What an earthquake asks of each part. The design it starts from is still in the engine's memory. */
 export const earthquakeImpact = (input: BuildingInput, live: () => boolean) => inSlices<Impacts>('building/impact', 'rc_impact', input, live, 'now')
+/** The earthquake with footings that turn and sink a little. */
+export const softSoil = (input: BuildingInput, live: () => boolean) => inSlices<SoftSoil>('building/soft-soil', 'rc_soft_soil', input, live, 'now')
 /** Whether this building has been designed already. */
 export const isDesigned = (input: BuildingInput) => designs.has(JSON.stringify(input))
 /** How far a search for fixes has got: changes tried, and the best of them, which can be applied as it is. */

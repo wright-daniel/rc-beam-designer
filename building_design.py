@@ -106,6 +106,7 @@ def _building_loads(b: dict[str, Any]) -> dict[str, Any]:
     key = json.dumps(b, sort_keys=True)
     if key not in _loads:
         r = building.loads(b)
+        r["springs"] = b.get("springs")
         r["frame"] = frame.analyse(b, r)
         _loads[key] = r
         while len(_loads) > 40:
@@ -1228,6 +1229,14 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
 def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None = None) -> dict[str, Any]:
     """Every part of the building designed, with the loads that go with it. If the time runs out, the next call goes on from there."""
     clock = clock or Clock(seconds)
+    if b.get("feet") == "soil" and "springs" not in b:
+        held = design({**b, "feet": "held"}, clock=clock)  # its footings tell how far the soil lets the columns turn
+        if not held["done"]:
+            return held
+        import soft_soil  # here, because it needs this file
+
+        springs = soft_soil.springs(b, held)
+        return design({**b, "springs": springs}, clock=clock)
     key = json.dumps(b, sort_keys=True)
     first, least = _grown.pop(key, (0, {}))
     try:

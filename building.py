@@ -161,7 +161,7 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     if b.get("floors") is not None and b["floors"] != int(b["floors"]):
         err("floors", "Use a whole number")
     for k, known in (("use", USES), ("walls", WALLS), ("zone", quake.ZONE_FACTOR), ("soil", (*quake.SOIL, "auto")), ("soilKind", (*GROUND, None)),
-                     ("foot", ("auto", "single", "x", "y", "raft", "pile", "aim", None)), ("ties", ("auto", "all", "own", None)), ("sbcSource", ("report", "own", None)), ("wind", (*wind.SPEEDS, None)), ("site", (*wind.SITES, None)), ("cyclone", ("yes", "no", None)), ("inner", ("beams", "none", *INNER, None))):
+                     ("foot", ("auto", "single", "x", "y", "raft", "pile", "aim", None)), ("ties", ("auto", "all", "own", None)), ("feet", ("held", "soil", None)), ("sbcSource", ("report", "own", None)), ("wind", (*wind.SPEEDS, None)), ("site", (*wind.SITES, None)), ("cyclone", ("yes", "no", None)), ("inner", ("beams", "none", *INNER, None))):
         if b.get(k) not in known and not (k == "inner" and _number(b[k]) is not None):
             err(k, "Choose one from the list")
     if b.get("foot") in ("pile", "aim") and b.get("soilKind") == "rock":
@@ -1815,6 +1815,8 @@ def _assumptions(b, slab, cores=(), slanted=False) -> list[str]:
             "Beams, columns and footings are designed for a frame analysis of the whole building: each floor under its own load (IS 456 Cl. 22.4), and the whole frame "
             "pushed by the earthquake both ways, with twisting (IS 1893), or by the wind (IS 875-3), whichever is worse for each part. Concrete is taken as cracked then, and walls as weight only, not as strength.",
             "Plinth beams hold the columns at the ground, and share in the earthquake. Foundation tie beams lie just above the footings. Both are designed for a pull and a push of at least 5% of the larger column load where the zone or the soil asks for ties (IS 1893 Cl. 7.12.1).",
+            *(["The feet of the columns are held firmly in one look at the earthquake and the wind. In two more the footings turn and sink on soil springs, half and twice as stiff as is likely for the safe pressure. "
+               "The worst of the three counts for each part. The springs are an estimate for a soil engineer to confirm."] if b.get("springs") else []),
             *(["The concrete walls of the lift stand on a raft and share the earthquake and the wind with the frames, once held firmly at the foot and once rocking on the soil. "
                "The frames alone can take a quarter of the earthquake as well (IS 1893 Cl. 7.2.7). The share of the push that goes through the beam over the lift door is an estimate."] if cores else []),
             *(["Slanted beams run from column to column and are part of the frame, designed with their ends held firmly and again free to turn, for the worse of the two. "

@@ -217,10 +217,10 @@ def _reason(p: dict[str, Any]) -> str:
     return SKIPPED.get(p["kind"], "Its bars could not be designed, so there is no strength to compare with.")
 
 
-def impact(b: dict[str, Any], done: dict[str, Any]) -> dict[str, Any]:
-    """done: the finished design of b (building_design.design)."""
+def impact(b: dict[str, Any], done: dict[str, Any], got: dict[str, Any] | None = None) -> dict[str, Any]:
+    """done: the finished design of b (building_design.design). got: another frame analysis than the design's, for soft_soil.py."""
     r, parts = done["loads"], done["parts"]
-    apart = design_all.frame.analyse(b, r, apart=True)["apart"]
+    apart = (got or design_all.frame.analyse(b, r, apart=True))["apart"]
     columns = {c["id"]: c for c in r["columns"]}
     framed = {m["id"] for m in r["beams"] if "from" in m}
     known: dict[tuple, dict[str, Any]] = {}

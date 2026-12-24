@@ -29,8 +29,10 @@ Earthquake (IS 1893 Part 1:2016)
   the same time (Cl. 6.3.2.2).
 - Sideways movement of a storey at most 0.004 of its height (Cl. 7.11.1).
 - Columns are fixed at the footing, so the lowest ones are as long as the
-  ground storey and the footing depth together. Help from the soil is not
-  counted, which is on the safe side.
+  ground storey and the footing depth together. Help from the earth beside
+  them is not counted, which is on the safe side. That the footings themselves
+  turn and sink a little is looked at in soft_soil.py, and is part of the design
+  if the user asks for it.
 - Plinth beams between two columns are part of the frame at ground level: they
   bend with the columns, and share in the earthquake. Foundation tie beams lie
   where the columns are fixed, so they do not change it.
@@ -193,16 +195,21 @@ def floor_line(joints: list[float], spans: list[dict[str, Any]], cases: list[tup
 class Line:
     """A plane frame. columns: {(column, storey): (EI, EA, h)}, storey k ends at level k and starts at k - 1.
     A column with a storey 0 has a joint at the ground, level 0, and that storey stands below it.
-    beams: [(name, level, left column, right column, L, EI)]."""
+    beams: [(name, level, left column, right column, L, EI)].
+    feet: {column: (kN/m, kN.m per turn of 1)}, springs under the feet that sink and turn; the others are held firmly."""
 
-    def __init__(self, columns: dict[tuple[Any, int], tuple[float, float, float]], beams: list[tuple], slants: list[tuple] = ()):
+    def __init__(self, columns: dict[tuple[Any, int], tuple[float, float, float]], beams: list[tuple], slants: list[tuple] = (), feet: dict[Any, tuple[float, float]] | None = None):
         """slants: [(name, level, column, end, part, EI / L, L)], slanted beams that hold a joint of this frame. part: how much of the
         turn of the joint goes along the beam. Both ends of a beam turn alike in a sway, so it holds the joint with 6 EI / L."""
         self.columns, self.beams, self.slants = columns, beams, slants
         self.top = max(k for _, k in columns)
         order = sorted({c for c, _ in columns})
         self.at: dict[Any, int] = {}
+        self.feet = {c: min(k for one, k in columns if one == c) for c in order if feet and c in feet}  # the lowest storey of each column on springs
         n = 0
+        for c in self.feet:
+            self.at[("foot", c)] = n  # sinks; the next number is its turn. It does not slide.
+            n += 2
         for level in range(min(k for _, k in columns), self.top + 1):
             self.at[level] = n
             n += 1
@@ -212,6 +219,7 @@ class Line:
                     n += 2
         self.size = n
         members = [self._column(*key) for key in columns] + [self._beam(b) for b in beams]
+        members += [([self.at[("foot", c)] + n], [[feet[c][n]]]) for c in self.feet for n in (0, 1)]
         self.width = max(max(dofs) - min(dofs) for dofs, _ in members)
         a = [[0.0] * (self.width + 1) for _ in range(n)]
         for dofs, k in members:
@@ -238,6 +246,9 @@ class Line:
         if (c, k - 1) in self.columns:
             low = self.at[(c, k - 1)]
             dofs += [self.at[k - 1], low, low + 1]
+        elif self.feet.get(c) == k:
+            low = self.at[("foot", c)]
+            return [*dofs, low, low + 1], [[v for n, v in enumerate(row) if n != 3] for m, row in enumerate(full) if m != 3]
         return dofs, [row[:len(dofs)] for row in full[:len(dofs)]]
 
     def _beam(self, beam):
@@ -255,7 +266,7 @@ class Line:
     def joints(self, moved: list[float]) -> dict[Any, tuple[float, float]]:
         """How far each joint (column, level) moves sideways, m, and how much it turns, clockwise."""
         _, x = self._all_moves(moved)
-        return {key: (x[self.at[key[1]]], x[n + 1]) for key, n in self.at.items() if isinstance(key, tuple)}
+        return {key: (x[self.at[key[1]]], x[n + 1]) for key, n in self.at.items() if isinstance(key, tuple) and key[0] != "foot"}
 
     def forces(self, moved: list[float]) -> dict[str, Any]:
         """Member forces when level k has moved sideways by moved[k - 1]."""
@@ -265,7 +276,7 @@ class Line:
         for key in self.columns:
             dofs, _ = self._column(*key)
             ei, ea, h = self.columns[key]
-            u1, v1, t1, u0, v0, t0 = (get(dofs) + [0.0] * 3)[:6]
+            u1, v1, t1, u0, v0, t0 = [*get(dofs), 0.0, 0.0, 0.0][:6] if len(dofs) != 5 else [*get(dofs[:3]), 0.0, *get(dofs[3:])]
             slope = 6 * ei / h ** 2 * (u1 - u0)
             columns[key] = {"top": ei / h * (4 * t1 + 2 * t0) - slope, "bottom": ei / h * (4 * t0 + 2 * t1) - slope, "axial": ea / h * (v0 - v1)}
         beams = {}
@@ -291,8 +302,9 @@ def _up(v: float) -> float:
     return math.ceil(v / step - 1e-6) * step
 
 
-def analyse(b: dict[str, Any], r: dict[str, Any], apart: bool = False) -> dict[str, Any]:
-    """b: the building as entered. r: building.loads(b). apart: also the steady loads and each way of the earthquake on their own, for impact.py."""
+def analyse(b: dict[str, Any], r: dict[str, Any], apart: bool = False, feet: list[dict[str, dict[str, tuple[float, float]]]] | None = None) -> dict[str, Any]:
+    """b: the building as entered. r: building.loads(b). apart: also the steady loads and each way of the earthquake on their own, for impact.py.
+    r["springs"]: feet that give way (soft_soil.py), worked out beside the held ones; the larger force counts. feet: only these, for a comparison."""
     tall = [r["tall"][0] + r["footDepth"], *r["tall"][1:]]
     e = 5000 * math.sqrt(b.get("fck") or 25) * 1000  # kN/m2, IS 456 Cl. 6.2.3.1
     x_at = [sum(b["xs"][:i]) for i in range(len(b["xs"]) + 1)]
@@ -344,7 +356,7 @@ def analyse(b: dict[str, Any], r: dict[str, Any], apart: bool = False) -> dict[s
         for line in sorted({t["from"][1 - n] for t in mine}):
             _ground(sorted((t for t in mine if t["from"][1 - n] == line), key=lambda t: t["from"][n]), d, ei_ways[d], e, r, gravity, spans)
 
-    lateral = _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top, held, e, tall, x_at, y_at)
+    lateral = _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top, held, e, tall, x_at, y_at, feet)
     for t in plinths:
         got = _envelope(t, spans[(t["id"], 0)], lateral["beams"].get((t["id"], 0), (0.0, 0.0)), side)
         result["ties"][t["id"]] = {k: _up(v) for k, v in got.items() if k != "reach"}
@@ -536,7 +548,7 @@ def _envelope(m, s, sway, side) -> dict[str, float]:
     return {**out, "sagging": sag, "hogging": hog, "shear": shear, "reach": min(reach + (L - sum(faces)) / STATIONS, L / 2)}
 
 
-def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top, held, e, tall, x_at, y_at) -> dict[str, Any]:
+def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top, held, e, tall, x_at, y_at, feet=None) -> dict[str, Any]:
     """The earthquake both ways on the whole building."""
     floors = max(top.values())
     weight = [0.0] * floors
@@ -567,6 +579,8 @@ def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top,
     importance = r["importance"]
 
     lines: list[tuple[str, float, Line]] = []
+    springs = feet or r.get("springs") or []
+    soft: list[list[tuple[str, float, Line]]] = [[] for _ in springs]
     for d, count in (("x", len(y_at)), ("y", len(x_at))):
         for n in range(count):
             mine = [at for at in cols if at[1 if d == "x" else 0] == n]
@@ -584,7 +598,10 @@ def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top,
                    if (t["from"][1] == t["to"][1]) == (d == "x") and t["from"][1 if d == "x" else 0] == n]
             tilted = [(m["id"], load["level"], tuple(m[end]), end, m["slant"][d], BEAM_CRACKED * e * _inertia(m["b"], m["D"]) / m["span"], m["span"])
                       for m in slants for load in m["levels"] for end in ("from", "to") if tuple(m[end]) in mine]
-            lines.append((d, y_at[n] if d == "x" else x_at[n], Line(columns, on, tilted)))
+            at_line = y_at[n] if d == "x" else x_at[n]
+            lines.append((d, at_line, Line(columns, on, tilted)))
+            for one, under in zip(soft, springs):
+                one.append((d, at_line, Line(columns, on, tilted, {at: under[d][cols[at]["id"]] for at in mine if cols[at]["id"] in under[d]})))
 
     # The frames alone, and with the lift walls held firmly or rocking: the name, all that resists, the share of the push, its stiffness.
     ways: list[tuple[str, list, float, list[list[float]]]] = [("", lines, 1.0, _stiffness(lines, floors))]
@@ -593,6 +610,13 @@ def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top,
         for how in ("rocking", "firm"):
             more = [*lines, *(x for one, plan in walls for x in _cores(one, plan, tall, e, r["ground"]["sbc"], how == "rocking"))]
             ways.append((how, more, 1.0, _stiffness(more, floors)))
+    if feet:
+        ways = []
+    for k, (one, under) in enumerate(zip(soft, springs)):  # the walls rock on the same soil
+        if walls:
+            ways.append(("alone", one, core_wall.FRAMES, _stiffness(one, floors)))
+        more = [*one, *(x for w, plan in walls for x in _cores(w, plan, tall, e, r["ground"]["sbc"] * under["times"], True))]
+        ways.append((f"soil {k}", more, 1.0, _stiffness(more, floors)))
 
     sway: dict[str, Any] = {"directions": {}, "limit": DRIFT_LIMIT}
     runs: list[tuple[str, dict[Any, float]]] = []  # the way of the push and the forces, only their size counts
@@ -640,7 +664,7 @@ def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top,
                 one["walls"] = min(max(sum(f for _, f, line in back if isinstance(line, core_wall.Core)) / sum(f for _, f, _ in back), 0.0), 1.0)
             if out:  # keep the worse of the two ways to hold the walls
                 worse = max(one, out, key=lambda x: x["drift"])
-                one = {**worse, "twist": max(one["twist"], out["twist"]), "stability": max(one["stability"], out["stability"]), "walls": max(one["walls"], out["walls"])}
+                one = {**worse, "twist": max(one["twist"], out["twist"]), "stability": max(one["stability"], out["stability"]), **({"walls": max(one["walls"], out["walls"])} if walls else {})}
             out = one
         sway["directions"][d] = out
     regular = not b.get("off") and len(set(top.values())) == 1 and all(one["twist"] <= TWIST_LIMIT for one in sway["directions"].values())

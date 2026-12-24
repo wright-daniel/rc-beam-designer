@@ -13,6 +13,7 @@ import building
 import building_design
 import fixes
 import impact
+import soft_soil
 import sketch
 from service.beam_service import InputError, _first_per_field, clean
 
@@ -40,6 +41,14 @@ def impact_response(request: dict[str, Any]) -> dict[str, Any]:
     b = _checked(request)
     done = building_design.design(b, seconds)
     return clean({"done": True, **impact.impact(b, done)} if done["done"] else done)
+
+
+def soft_soil_response(request: dict[str, Any]) -> dict[str, Any]:
+    """The earthquake with footings that turn and sink a little. {"done": false} means: ask again to carry on."""
+    seconds = request.pop("seconds", None)
+    b = _checked(request)
+    done = building_design.design(b, seconds)
+    return clean({"done": True, **soft_soil.look(b, done)} if done["done"] else done)
 
 
 def fixes_response(request: dict[str, Any]) -> dict[str, Any]:
