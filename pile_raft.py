@@ -25,6 +25,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import earthquake as quake
 import piles
 import raft
 from code_limits import _check
@@ -167,7 +168,7 @@ def _finish(i, cols, ground, plan) -> dict[str, Any]:
         if D not in known:
             w = r["soil"]["cover"] * g["slab"]["area"]
             hard = _loads(cols, g["strength"], s, D / 1000)
-            held = plan["held"] and (plan["held"], max(sum(c["p"]) for c in g["soil"]) + w)
+            held = plan["held"] and (plan["held"], {way: {**x, "need": x["need"] + w} for way, x in quake.by_way(g["soil"], lambda c: sum(c["p"])).items()})
             known[D] = {**piles.bear(i, ground, one, dia, length, _loads(cols, g["soil"], s, D / 1000, w / n), hard, w / n, n, held, "slab"), "hard": max((max(map(abs, x["r"])), x["name"]) for x in hard)}
         d = D - max(i["cover"], 85) - 1.5 * r["barDia"]  # the bars lie on the pile heads
         # An outer pile can also break out to one edge, or to two at a corner.
@@ -178,7 +179,7 @@ def _finish(i, cols, ground, plan) -> dict[str, Any]:
         c.update(known[D]["checks"])
         c["punchingPile"] = _check("Punching around an outer pile (Cl. 31.6.3)", "Punching at a pile", allowed, tau, tau <= allowed, "N/mm²", "≤", f"Worst case: {known[D]['hard'][1]}.", "Make the slab thicker.")
         c["concreteGrade"] = _check("Concrete grade for piles (IS 2911 Cl. 7.3.3)", "Concrete grade", piles.LEAST, i["fck"], i["fck"] >= piles.LEAST, "N/mm²", "≥", None, "Use M25 concrete or stronger.")
-        r["under"] = known[D]
+        r["under"], r["asks"] = known[D], known[D]["asks"]
 
     g.update(more=more, groups=GROUPS, name="slab on piles")
     even = {**i, "sbc": one["safe"] * n / g["slab"]["area"]}

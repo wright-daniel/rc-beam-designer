@@ -30,6 +30,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import earthquake as quake
 from code_limits import MIN_RC_GRADE, _check
 from column_design_rc import breakdown, verdict
 from database import get_development_length, interpolate_tau_c
@@ -327,4 +328,6 @@ def design_shared(inputs: dict[str, Any]) -> dict[str, Any]:
         B, D = max(widest, STEP * math.ceil(least / STEP)), min(deepest, 600)
         r = _try(i, cols, soil, rows, xs, start, L, B, D, 16, forces(start, L, B, D))
     r["loadCases"], r["middle"] = {"soil": soil, "strength": rows}, middle
+    size = (r["start"], r["L"] / 1000, r["B"] / 1000)
+    r["asks"] = [quake.ask(*quake.PRESSURE, i["sbc"], quake.by_way(soil, lambda case: _soil(i, [case], *size, r["D"])["high"]))]
     return r

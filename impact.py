@@ -6,7 +6,7 @@ building's own loads ask of it. It takes the bars that were chosen as they are
 and uses the forces of the same frame analysis (frame.py), so nothing here is
 designed a second time.
 
-For every beam, column, lift wall and single footing:
+For every beam, column, lift wall and foundation:
 
 - steady: the use of its strength under 1.5 (DL + LL), without an earthquake.
 - quake:  the largest use under the earthquake combinations of IS 456 Table 18,
@@ -17,6 +17,12 @@ For every beam, column, lift wall and single footing:
 Use is demand over strength, which is not a chance of damage. The two are the
 largest of all actions (bending, shear, bending with axial load) and of all
 storeys, so they can belong to different ones: "actions" holds each by itself.
+
+A single footing is worked out here. Shared, strap and raft foundations and piles
+note while they are designed what they are asked for without an earthquake and
+for each way of it ("asks", earthquake.by_way), in the cases for the soil, with
+unfactored loads. Bending of a pile uses the factored ones. The slab or cap itself
+(its bending, shear and punching) is checked in the design and not split up here.
 
 The shear of a ductile beam or column here is the one of the analysis. Its
 stirrups are designed for more, the shear when the beam ends reach their full
@@ -65,14 +71,14 @@ def _part(p: dict[str, Any], rows: list[dict[str, Any]], levels: dict[int, float
 def _why(p: dict[str, Any], top: dict[str, Any], steady: float) -> str:
     """In words, from the numbers of the action that uses most in an earthquake."""
     q, s, unit = top["quake"], top["steady"], top["unit"]
-    out = [f"{top['name']} {'' if p['kind'] == 'footing' else 'on the ' + _floor(q['storey']) + ' '}uses the most: {_pc(q['use'])} of {'what the soil may carry' if p['kind'] == 'footing' else 'the strength'}, with the earthquake mainly {WAYS[q['way']]}."]
+    out = [f"{top['name']} {'' if p['kind'] == 'footing' else 'on the ' + _floor(q['storey']) + ' '}uses the most: {_pc(q['use'])} of {top.get('of', 'the strength')}, with the earthquake mainly {WAYS[q['way']]}."]
     if "pu" in q:
         out.append(f"There it carries {q['pu']:.0f} kN together with bending of {q['mx']:.0f} kN·m one way and {q['my']:.0f} kN·m the other. At that load it can take {q['canX']:.0f} and {q['canY']:.0f} kN·m, one at a time.")
         if q["pu"] < 0:
             out.append("The earthquake pulls it upwards, and a pulled column bends far less before its bars give way.")
         elif q["pu"] < 0.5 * s["pu"]:
             out.append("The earthquake takes much of the load off it, and a column with little load on it can take less bending.")
-    else:
+    elif unit:
         out.append(f"It needs {q['need']:.0f} {unit} of the {q['can']:.0f} {unit} it can take" + (
             f", and {q['from']:.0f} {unit} of that comes from the earthquake." if q["from"] <= q["need"]
             else f". The earthquake alone brings {q['from']:.0f} {unit}, and the building's own loads there work against it."))
@@ -176,7 +182,21 @@ def _footing(p: dict[str, Any], push: dict[str, dict[str, float]]) -> dict[str, 
         got = max((press(fl, push[w], sign, f"{name.replace('±', '+' if sign > 0 else '-')}, {quake.direction(w, quake.OTHER_WAY)}")
                    for name, fl in (("DL + LL ± EL", 1.0), ("DL ± EL", 0.0)) for sign in (1, -1)), key=lambda x: x["use"])
         ways[w] = {**got, "from": max(got["need"] - steady["need"], 0.0)}
-    return _part(p, [_row("Pressure on the soil", "kN/m²", steady, ways)])
+    return _part(p, [{**_row(*quake.PRESSURE[:2], steady, ways), "of": quake.PRESSURE[2]}])
+
+
+def _asked(p: dict[str, Any]) -> dict[str, Any]:
+    """A foundation whose design noted what it is asked for."""
+    rows = []
+    for one in p["asks"]:
+        can, calm = one["can"], one["ways"]["steady"]["need"]
+
+        def use(way: str, one=one, can=can, calm=calm) -> dict[str, Any]:
+            x = one["ways"].get(way) or one["ways"]["steady"]
+            return {"need": x["need"], "can": can, "use": x["need"] / can if can > 0 else (9.0 if x["need"] > 0 else 0.0), "from": max(x["need"] - calm, 0.0), "storey": 1, "case": x["case"]}
+
+        rows.append({**_row(one["name"], one["unit"], use("steady"), {w: use(w) for w in WAYS}), "of": one["of"]})
+    return _part(p, [x for x in rows if x is rows[0] or max(x["steady"]["use"], x["quake"]["use"]) > 0])
 
 
 SKIPPED = {
@@ -193,14 +213,14 @@ def _reason(p: dict[str, Any]) -> str:
     if p["kind"] == "beam":
         return "It rests on other beams, so it is not part of the frame that resists the earthquake." if not p.get("framed") else "Its bars could not be designed, so there is no strength to compare with."
     if p["kind"] == "footing":
-        return "This foundation carries several columns or stands on piles. The earthquake is in its design, but its share is not split up here."
+        return "This foundation could not be designed, so there is nothing to compare with."
     return SKIPPED.get(p["kind"], "Its bars could not be designed, so there is no strength to compare with.")
 
 
-def impact(b: dict[str, Any], done: dict[str, Any]) -> dict[str, Any]:
-    """done: the finished design of b (building_design.design)."""
+def impact(b: dict[str, Any], done: dict[str, Any], got: dict[str, Any] | None = None) -> dict[str, Any]:
+    """done: the finished design of b (building_design.design). got: another frame analysis than the design's, for soft_soil.py."""
     r, parts = done["loads"], done["parts"]
-    apart = design_all.frame.analyse(b, r, apart=True)["apart"]
+    apart = (got or design_all.frame.analyse(b, r, apart=True))["apart"]
     columns = {c["id"]: c for c in r["columns"]}
     framed = {m["id"] for m in r["beams"] if "from" in m}
     known: dict[tuple, dict[str, Any]] = {}
@@ -213,8 +233,10 @@ def impact(b: dict[str, Any], done: dict[str, Any]) -> dict[str, Any]:
             got = _column(p, design_all._column_forms(b, r, columns[name], every=True), apart["columns"][name], known)
         elif kind == "core" and p.get("ways"):
             got = _core(p)
+        elif kind == "footing" and p.get("asks"):
+            got = {**_asked(p), "form": p["form"], "columns": p["columns"]}
         elif kind == "footing" and _single(p):
-            got = _footing(p, apart["columns"][p["columns"][0]][0])
+            got = {**_footing(p, apart["columns"][p["columns"][0]][0]), "form": "pad", "columns": p["columns"]}
         else:
             left.append({"id": name, "kind": kind, "why": _reason({**p, "framed": name in framed})})
             continue
@@ -224,7 +246,7 @@ def impact(b: dict[str, Any], done: dict[str, Any]) -> dict[str, Any]:
 
 
 def _single(p: dict[str, Any]) -> bool:
-    return len(p.get("columns") or []) == 1 and bool(p.get("rect")) and bool(p.get("thick")) and "sbc" in (p.get("send") or {}) and not p.get("piles") and not p.get("shape") and p.get("line") in (None, "lean")
+    return len(p.get("columns") or []) == 1 and bool(p.get("rect")) and bool(p.get("thick")) and "sbc" in (p.get("send") or {}) and not p.get("piles") and not p.get("shape") and p.get("line") in (None, "lean", "narrow")
 
 
 assert building.CONCRETE == CONCRETE_UNIT  # the weight of a column is taken off and put back

@@ -48,6 +48,7 @@ from typing import Any
 
 import borehole
 import column_section
+import earthquake as quake
 import foundations
 from code_limits import _check
 from column_design_rc import breakdown, verdict
@@ -200,7 +201,7 @@ def _reactions(at, p, mx, my) -> list[float]:
 def _spread(cases, at, thick, extra=0.0) -> list[dict[str, Any]]:
     """The load on every pile in every case, with the moments both ways round."""
     out = []
-    for c in {tuple(v for k, v in c.items() if k != "name"): c for c in cases}.values():
+    for c in {(quake.way_of(c["name"]), *(v for k, v in c.items() if k != "name")): c for c in cases}.values():
         mx, my = abs(c["mx"]) + abs(c["hx"]) * thick, abs(c["my"]) + abs(c["hy"]) * thick
         for a, b in {(1, 1), (1, -1), (-1, 1), (-1, -1)}:
             out.append({"name": c["name"], "p": c["p"], "mx": mx, "my": my, "r": _reactions(at, c["p"] + extra, a * mx, b * my), "push": math.hypot(c["hx"], c["hy"]) / len(at)})
@@ -314,14 +315,14 @@ def under(col, g, s, one, dia, length) -> dict[str, Any]:
     thick = g["D"] / 1000
     x, y = (max(p[k] for p in g["at"]) - min(p[k] for p in g["at"]) + dia / 1000 for k in (0, 1))
     held = mass(s, x * y, 2 * (x + y), col["depth"], length)
-    held = held and (held, max(x["p"] for x in col["soil"]) + w)
+    held = held and (held, {way: {**x, "need": x["need"] + w} for way, x in quake.by_way(col["soil"], lambda x: x["p"]).items()})
     return bear(col, s, one, dia, length, _spread(col["soil"], g["at"], thick, w), _spread(col["strength"], g["at"], thick), w / len(g["at"]), len(g["at"]), held, "cap")
 
 
 def bear(col, s, one, dia, length, calm, hard, w, n, held, name) -> dict[str, Any]:
     """
     The checks of n piles under one cap or slab. calm and hard: the load "r" of every pile and the push on each, in the cases
-    for the soil (with the weight w of the cap on each) and the factored ones (without it). held: (safe, there) kN as one block of clay.
+    for the soil (with the weight w of the cap on each) and the factored ones (without it). held: (safe, by_way()) kN as one block of clay.
     """
     high, low = max(calm, key=lambda x: max(x["r"])), min(calm, key=lambda x: min(x["r"]))
     c: dict[str, dict[str, Any]] = {}
@@ -330,7 +331,8 @@ def bear(col, s, one, dia, length, calm, hard, w, n, held, name) -> dict[str, An
     if least < 0:
         c["pull"] = _check("Pull on the pile that is lifted (IS 2911 Cl. 6.3.2)", "Pull on a pile", one["pull"], -least, -least <= one["pull"], "kN", "≤", f"Worst case: {low['name']}.", "Use longer or more piles.")
     if held:
-        c["block"] = _check("The group sinking as one block of clay (IS 2911 Cl. 6.7)", "Group of piles", held[0], held[1], held[1] <= held[0], "kN", "≤", None, "Use longer piles.")
+        block = max(x["need"] for x in held[1].values())
+        c["block"] = _check("The group sinking as one block of clay (IS 2911 Cl. 6.7)", "Group of piles", held[0], block, block <= held[0], "kN", "≤", None, "Use longer piles.")
     stress = most * 1000 / (math.pi / 4 * dia ** 2)
     c["stress"] = _check("Squeeze in the pile's concrete (IS 2911 Cl. 7.3.5)", "Pile concrete", 0.25 * col["fck"], stress, stress <= 0.25 * col["fck"], "N/mm²", "≤", None, "Use thicker or more piles.")
     lean = sideways(s, dia, length, col["fck"])
@@ -351,12 +353,20 @@ def bear(col, s, one, dia, length, calm, hard, w, n, held, name) -> dict[str, An
         if all(cap_ >= m and (cap_ > 0 or not m) for cap_, m, _ in rows):
             break
     c["pileBending"] = _check("Bending of the pile with its load (IS 456 Cl. 39.6)", "Pile bending", worst[1], worst[0], worst[0] >= worst[1], "kN·m", "≥", f"Worst case: {worst[2]}.", "Use thicker or more piles.")
+    curve = lambda p: column_section.moment_at(chosen["curve"], p) or 0.0  # noqa: E731
+    bend = lambda x: max((m / cap_ if cap_ > 0 else 9.0 if m else 0.0) for p in (max(x["r"]) + 1.5 * w, min(x["r"]) + 0.9 * w) for m, cap_ in ((x["push"] * lean["m"], curve(p)),))  # noqa: E731
+    asked = [quake.ask("Load on a pile", "kN", "what a pile may carry", one["safe"], quake.by_way(calm, lambda x: max(x["r"]))),
+             quake.ask("Pull on a pile", "kN", "what a pile can hold down", one["pull"], quake.by_way(calm, lambda x: max(-min(x["r"]), 0.0))),
+             quake.ask("Sideways push on a pile", "kN", "what a pile may take", s.get("push") or MOVE / lean["y"], quake.by_way(calm, lambda x: x["push"])),
+             quake.ask("Bending of a pile", "", "the strength", 1.0, quake.by_way(hard, bend))]
+    if held:
+        asked.append(quake.ask("Load on the piles and the clay between them", "kN", "what the clay may carry", *held))
     # Rings close together near the cap, where the bending is.
     near, grow = 1.5 * lean["least"] / 3.5, 0.6
     turns = near / 0.1 + max(length - near, 0) / 0.2
     d = dia / 1000
     kg = {chosen["dia"]: chosen["area"] * 7850e-6 * (length + grow), 8: turns * math.pi * (d - 2 * PILE_COVER / 1000) * 0.395}
-    return {"checks": c, "bars": f"{chosen['n']}-{chosen['dia']} mm over the full length", "rings": f"8 mm @ 100 mm over the top {near:.1f} m, then @ 200 mm", "kg": {k: v * n for k, v in kg.items()}, "most": most, "least": least, "push": push}
+    return {"asks": asked, "checks": c, "bars": f"{chosen['n']}-{chosen['dia']} mm over the full length", "rings": f"8 mm @ 100 mm over the top {near:.1f} m, then @ 200 mm", "kg": {k: v * n for k, v in kg.items()}, "most": most, "least": least, "push": push}
 
 
 @lru_cache(maxsize=256)

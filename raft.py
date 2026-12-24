@@ -470,6 +470,7 @@ def _try(i, cols, g, D, dia) -> dict[str, Any]:
     r = {"D": D, "barDia": dia, "reach": g["reach"], "shape": g["shape"], "area": slab, "sets": sets, "needs": g["needs"], "steel": kg, "cost": slab * D / 1000 * CONCRETE_COST + kg * STEEL_COST,
          "soil": {"cover": cover, "high": g["press"]["high"] + cover / g["spread"], "low": g["press"]["low"] + cover / g["spread"], "case": g["press"]["case"], "lowCase": g["press"]["lowCase"]},
          "punching": _punching(i, cols, g["strength"], g["planes"], s, g["edges"], D - i["cover"] - dia)}
+    r["asks"] = [quake.ask(*quake.PRESSURE, i["sbc"], {way: {**x, "need": x["need"] + cover / g["spread"]} for way, x in g["apart"].items()})]
     r["stiff"] = _length(i, cols, g["strips"], D)
     push = WATER * max(i["depth"] - i["water"], 0.0) * slab if i.get("water") is not None else 0.0
     r["water"] = {"push": push, "hold": sum(c["pDead"] for c in cols) + cover * slab}
@@ -544,7 +545,7 @@ def _ground(i, cols, reach, on=None) -> dict[str, Any] | None:
     if s is None:
         return None
     soil, strength = _cases(cols, (s["x"], s["y"]))
-    return {"reach": reach, "shape": shape, "section": s, "slab": slab, "spread": s["area"] / slab["area"], "soil": soil, "strength": strength, "press": _press(cols, soil, shape, s),
+    return {"reach": reach, "shape": shape, "section": s, "slab": slab, "spread": s["area"] / slab["area"], "soil": soil, "strength": strength, "press": _press(cols, soil, shape, s), "apart": quake.by_way(soil, lambda case: _press(cols, [case], shape, s)["high"]),
             "planes": [_plane(case, cols, s) for case in strength],
             "edges": [[1000 * _to_edge(shape, c["place"], way, side) for way in (0, 1) for side in (-1, 1)] for c in cols]}
 

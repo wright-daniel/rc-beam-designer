@@ -100,8 +100,78 @@ def test_lift_walls_are_split_as_well():
 def test_what_is_not_split_says_why():
     _, got = run(**CORE)
     kinds = {x["kind"] for x in got["left"]}
-    assert "slab" in kinds and "footing" in kinds  # the walls stand on a raft
+    assert "slab" in kinds and "footing" not in kinds  # the walls stand on a raft, which is split up
     assert all(x["why"] for x in got["left"])
+
+
+FOUNDATIONS = {
+    "shared": {"foot": "x", "xs": [1.8, 4, 4]},
+    "strap": {"edges": [0, None, None, None]},
+    "raft": {"foot": "raft"},
+    "piles": {"foot": "pile", "sbc": 100},
+    "pileRaft": {"foot": "pile", "sbc": 100, "lifts": CORE["lifts"]},
+}
+
+
+@pytest.mark.parametrize("form", FOUNDATIONS)
+def test_every_kind_of_foundation_is_split(form):
+    d, got = run(**FOUNDATIONS[form])
+    use = {p["id"]: p for p in d["parts"] if p["kind"] == "footing"}
+    feet = of(got, "footing")
+    assert form in {x["form"] for x in feet} and {x["id"] for x in feet} == set(use)
+    assert {c for x in feet for c in x["columns"]} == {c["id"] for c in d["loads"]["columns"]}
+    for x in feet:
+        if x["form"] == "pad":
+            continue
+        soil = x["actions"][0]
+        # The worst of the three is the figure the design was checked with.
+        assert max(soil["steady"]["need"], soil["quake"]["need"]) <= use[x["id"]]["use"] * soil["quake"]["can"] * 1.001
+        assert x["quake"] > x["steady"] and x["adds"] > 0
+        assert "EL" in x["case"] and "EL" not in soil["steady"]["case"]
+        if x["state"] == "ok":
+            assert x["overall"] <= 1.005
+
+
+def test_a_raft_by_hand():
+    d, got = run(foot="raft")
+    raft = of(got, "footing")[0]
+    p = next(p for p in d["parts"] if p["kind"] == "footing")
+    x0, y0, x1, y1 = p["rect"]
+    steady = raft["actions"][0]["steady"]["need"]
+    # Weight over area, and on top the raft (25 kN/m3) and the soil (18 kN/m3) down to 1.5 m.
+    weight = sum(c["footing"]["dead"] + c["footing"]["live"] for c in d["loads"]["columns"])
+    thick = p["design"]["thick"] / 1000 if "design" in p else p["thick"] / 1000
+    assert steady == pytest.approx(weight / ((x1 - x0) * (y1 - y0)) + 25 * thick + 18 * (1.5 - thick), rel=0.02)
+
+
+@pytest.mark.parametrize("form", ["shared", "raft", "piles", "strap"])
+def test_turning_the_plan_swaps_the_two_ways(form):
+    change, turned = {**BASE, "xs": [4, 4], "ys": [4, 4], **FOUNDATIONS[form]}, {}
+    if form == "shared":
+        change["xs"], change["ys"] = [1.8, 4], [4, 4]
+        turned = {"foot": "y"}
+    over = {**change, "xs": change["ys"], "ys": change["xs"], **turned}
+    if form == "strap":
+        over["edges"] = [None, 0, None, None]
+
+    def uses(b, turn):
+        out = {}
+        for x in of(impact.impact(b, building_design.design(b)), "footing"):
+            name = "-".join(sorted((chr(64 + int(c[1:])) + str(ord(c[0]) - 64)) if turn else c for c in x["columns"]))
+            w = x["actions"][0]["ways"]
+            out[name] = (w["y"], w["x"]) if turn else (w["x"], w["y"])
+        return out
+
+    a, b = uses(change, False), uses(over, True)
+    assert a.keys() == b.keys()
+    for k in a:
+        assert a[k] == pytest.approx(b[k], rel=0.02), k
+
+
+def test_the_way_of_a_case_is_read_from_its_name():
+    names = {"DL + LL": "steady", "DL + LL + EL, x + 30% y": "x", "DL + LL + EL, y + 30% x": "y", "DL + LL + EL, x": "x", "0.9 DL + 1.5 EL, mainly down the plan": "y", "0.9 DL + 1.5 EL, mainly across the plan": "x"}
+    assert {n: quake.way_of(n) for n in names} == names
+    assert quake.turned("DL + LL + EL, x + 30% y") == "DL + LL + EL, y + 30% x"
 
 
 def test_a_pushed_building_that_twists_bends_columns_both_ways():

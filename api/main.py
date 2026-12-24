@@ -451,6 +451,7 @@ class BuildingInput(BaseModel):
     heights: list[tuple[int, float]] = Field(default_factory=list, description="[storey, m] where it differs from storeyHeight")
     goneColumns: list[tuple[int, int, int]] = Field(default_factory=list, description="[i, j, s] column stops below storey s; 1 means no column")
     goneBeams: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, storey]")
+    feet: Optional[Literal["held", "soil"]] = Field(None, description="Column feet in an earthquake: held firmly, or designed for soil that gives way as well")
     ties: Optional[Literal["auto", "all", "own"]] = Field(None, description="Beams in the ground: where needed, everywhere, or only those in tieSet")
     tieSet: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, 1 added or 0 left out]")
     lifts: list[tuple[int, int, str, int, int] | tuple[int, int, str, int, int, str]] = Field(default_factory=list, description="[i, j, wall behind it, side 0 or 1, people, walls]; 0 people is the usual size, walls are brick (as when left out) or concrete")
@@ -535,6 +536,11 @@ def building_design(payload: BuildingDesign) -> dict[str, Any]:
 @app.post("/api/building/impact")
 def building_impact(payload: BuildingDesign) -> dict[str, Any]:
     return _call(building_service.impact_response, payload.model_dump())
+
+
+@app.post("/api/building/soft-soil")
+def building_soft_soil(payload: BuildingDesign) -> dict[str, Any]:
+    return _call(building_service.soft_soil_response, payload.model_dump())
 
 
 @app.post("/api/building/advice")
