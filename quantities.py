@@ -97,7 +97,7 @@ def _edge(b: dict[str, Any], cells: set[tuple[int, int]]) -> float:
 def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, Any]:
     """Concrete in m3, shuttering in m2 and steel in kg by diameter, for each kind of part."""
     of = {(p["kind"], p["id"]): p for p in parts}
-    kinds = {k: {"concrete": 0.0, "form": 0.0, "steel": {}} for k in ("slab", "beam", "column", "footing", "bed", "tie", "stair", "lift")}
+    kinds = {k: {"concrete": 0.0, "form": 0.0, "steel": {}} for k in ("slab", "beam", "column", "footing", "bed", "tie", "stair", "lift", "tank")}
 
     def count(kind: str, concrete: float, form: float, steel: Steel, times: float = 1.0) -> None:
         kinds[kind]["concrete"] += concrete
@@ -131,6 +131,9 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
         p = of["lift", one["id"]]
         count("lift", sum(p["concrete"].values()), p["form"], p.get("kg") or {})
         count("bed", (p["outer"][0] + 2 * BED_LIP) * (p["outer"][1] + 2 * BED_LIP) * BED, 0.0, {})
+    for one in r["tanks"]:
+        p = of["tank", one["id"]]
+        count("tank", p["concrete"], p["form"], p.get("kg") or {})
     for s in r["slabs"]:
         if s.get("strip"):
             area = s["lx"] * s["ly"] * len(s["levels"])

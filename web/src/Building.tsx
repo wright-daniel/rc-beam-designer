@@ -6,13 +6,13 @@ import { Checks, Legend } from './Checks'
 import { Fixes } from './Fixes'
 import { ColumnRange } from './ColumnRange'
 import { Layouts } from './Layouts'
-import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, roomName, liftIn, liftWishes, setFloors, setLift, setStair, stairIn, stairStoreys, stairWishes } from './grid'
-import type { Dir, Grid, LiftWish, Pick, Room, StairWish } from './grid'
+import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, roomName, liftIn, liftWishes, setFloors, setLift, setStair, setTank, spots, stairIn, stairStoreys, stairWishes, storeys, tankIn } from './grid'
+import type { Dir, Grid, LiftWish, Pick, Room, StairWish, TankWish } from './grid'
 import { PartCard } from './PartCard'
 import type { Trial } from './PartCard'
 import { Plan } from './Plan'
 import type { Edit, Tool } from './Plan'
-import { SOIL_KINDS, USES, WALLS } from './names'
+import { SITES, SOIL_KINDS, USES, WALLS } from './names'
 import { SaveRow } from './Project'
 import { inBox, undoKey, useKeys } from './keys'
 import { Sketch } from './Sketch'
@@ -32,7 +32,7 @@ const Scene = lazy(() => import('./Scene'))
 
 const DEFAULTS: Form = {
   text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
-  heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', ties: 'auto', tieSet: '', foot: 'auto', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
+  heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', tieSet: '', foot: 'auto', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   edgeLeft: '', edgeTop: '', edgeRight: '', edgeBottom: '',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
   rateConcrete: '', rateSteel: '', rateForm: '', rateSpill: '', rateLaps: '',
@@ -48,6 +48,7 @@ const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own 
 const EDGES = [['edgeLeft', 'Left side'], ['edgeTop', 'Top side'], ['edgeRight', 'Right side'], ['edgeBottom', 'Bottom side']] as const
 const FEET: Record<string, string> = { auto: 'Automatic: join them, or a raft if needed', raft: 'Raft: one slab under everything', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
 const TIES: Record<string, string> = { auto: 'Where they are needed', all: 'Between all columns', own: 'Only the ones I place' }
+const WINDS = [33, 39, 44, 47, 50, 55].map(String)
 const MODES: Record<string, string> = { guided: 'Guided', pro: 'Professional' }
 const SOIL: Record<string, string> = { auto: 'From the kind of soil', hard: 'Rock or hard', medium: 'Medium', soft: 'Soft' }
 
@@ -64,7 +65,7 @@ function toInput(f: Form): BuildingInput {
     xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'),
     footDepth: n('footDepth'), floors: n('floors'), storeyHeight: n('storeyHeight'), use: f.use, walls: f.walls, zone: f.zone, soil: f.soil,
     sbc: maybe('sbc'), sbcSource: f.sbcSource || null, soilKind: f.soilKind || null, water: maybe('water'), settlement: maybe('settlement'), salts: f.salts || null, slope: f.slope || null,
-    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), lifts: listOf(t, 'lifts'), ties: f.ties || 'auto', tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', edges: EDGES.map(([k]) => maybe(k)),
+    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), lifts: listOf(t, 'lifts'), tanks: listOf(t, 'tanks'), wind: maybe('wind'), site: f.site || null, cyclone: f.cyclone || null, ties: f.ties || 'auto', tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', edges: EDGES.map(([k]) => maybe(k)),
   }
 }
 
@@ -81,7 +82,7 @@ interface Step { label: string; key?: string; form: Form }
 const text = (c: Changes): Form => Object.fromEntries(Object.entries(c).map(([k, v]) => [k, String(v)]))
 
 const VIEWS: Record<View3d, string> = { all: 'Everything', frame: 'Structure', ground: 'Foundations', problems: 'Problems' }
-const TOOLS: Record<Tool, string> = { loads: 'Parts', rooms: 'Rooms', split: 'Split', balcony: 'Balcony', stair: 'Stairs', lift: 'Lift' }
+const TOOLS: Record<Tool, string> = { loads: 'Parts', rooms: 'Rooms', split: 'Split', balcony: 'Balcony', stair: 'Stairs', lift: 'Lift', tank: 'Tank' }
 const HELP: Record<Tool, string> = {
   loads: 'Tap a part to see its checks, change its size or take it out. Type a size in the boxes, or drag a circle to move that line of columns. Press Delete to take out the chosen part, and tap a dashed part to put it back.',
   rooms: 'Tap + to add a room, inside or outside the plan. Tap × to remove one.',
@@ -89,13 +90,14 @@ const HELP: Record<Tool, string> = {
   balcony: 'Tap + on an outer wall to hang a balcony there. No columns are added.',
   stair: 'Tap a room to put a stair in it. The steps, landing and opening are worked out for you. Tap × to remove one.',
   lift: 'Tap a room to put a lift in it, from the ground to the top floor. The well, pit and weight are worked out for you. Tap × to remove it.',
+  tank: 'Tap a room with no floor above it to put a water tank on its roof. It gets enough for one day, and stands on the beams. Tap × to remove it.',
 }
 
 /** What a change reaches: this floor, or the others as well. */
-const REACH: Record<Exclude<Tool, 'loads'>, string> = { rooms: 'With floors below or above', split: 'Every floor', balcony: 'Every floor', stair: 'All the way up', lift: '' }
+const REACH: Record<Exclude<Tool, 'loads'>, string> = { rooms: 'With floors below or above', split: 'Every floor', balcony: 'Every floor', stair: 'All the way up', lift: '', tank: '' }
 
 const FIELD: Record<string, string> = {
-  storeyHeight: 'Usual floor height', footDepth: 'Footing depth', sbc: 'Safe bearing capacity', use: 'Used as', walls: 'Walls', zone: 'Earthquake zone', soil: 'Soil for earthquakes',
+  storeyHeight: 'Usual floor height', footDepth: 'Footing depth', sbc: 'Safe bearing capacity', use: 'Used as', walls: 'Walls', zone: 'Earthquake zone', wind: 'Wind speed', site: 'Around the building', cyclone: 'Cyclone coast', soil: 'Soil for earthquakes',
   wallOut: 'Outer walls', wallIn: 'Inner walls', inner: 'Inner walls', fck: 'Concrete', fy: 'Steel', mode: 'Way of working', soilKind: 'Kind of soil', sbcSource: 'Soil strength from', water: 'Ground water',
   settlement: 'Settlement', foot: 'Kind of footings', ties: 'Beams in the ground', ...Object.fromEntries(EDGES.map(([k, name]) => [k, `Room outside, ${name.toLowerCase()}`])), salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
   ...Object.fromEntries([...Object.values(ALL_IN), ...Object.values(PERCENTS)].map((r) => [r.field, r.label])),
@@ -313,7 +315,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const priced = (d: BuildingDesign) => estimate(d.loads.quantities!, form, todayText()).total
   const drawnPlans = () => Array.from({ length: grid.floors }, (_, k) => wallsOf(planFor(k + 1)))
   // Everything but the layout that decides how the choices compare.
-  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.foot, ...EDGES.map(([k]) => form[k])])
+  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.wind, form.site, form.cyclone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.foot, ...EDGES.map(([k]) => form[k])])
   async function make(spacing: Spacing) {
     setSpacing(spacing)
     try {
@@ -328,16 +330,16 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   }
   /** The changes of a drawing with the stairs and lifts that are there now, and how many of those have no room in it. */
   async function withStairs({ changes, origin }: Sketched): Promise<{ set: Partial<BuildingInput>; lost: number }> {
-    if (!form.stairs && !form.lifts) return { set: changes, lost: 0 }
+    if (!form.stairs && !form.lifts && !form.tanks) return { set: changes, lost: 0 }
     const was = form.sketchAt.split(',').map(Number)
     const shift: [number, number] = was.length === 2 ? [origin[0] - was[0], origin[1] - was[1]] : [0, 0]
-    const { set, lost } = await rehouse(toInput(form), changes, shift).catch(() => ({ set: { stairs: [], lifts: [] }, lost: -1 }))
+    const { set, lost } = await rehouse(toInput(form), changes, shift).catch(() => ({ set: { stairs: [], lifts: [], tanks: [] }, lost: -1 }))
     return { set: { ...changes, ...set }, lost }
   }
   async function accept(made: Sketched) {
     const { set, lost } = await withStairs(made)
     const origin = made.origin
-    if (lost) toast(lost < 0 ? 'The stairs and lifts could not be carried over. Put them in again.' : `${lost === 1 ? 'A stair or lift' : `${lost} stairs or lifts`} fits in no room of the new plan. Put it in again where you want it.`)
+    if (lost) toast(lost < 0 ? 'The stairs, lifts and tanks could not be carried over. Put them in again.' : `${lost === 1 ? 'A stair, lift or tank fits' : `${lost} stairs, lifts or tanks fit`} in no room of the new plan. Put ${lost === 1 ? 'it' : 'them'} in again where you want.`)
     commit('Structure from the drawing', { ...fromEngine(set), sketchAt: origin.join(','), sketchUsed: drawnMark })
     setOffer(null)
     setPicked(null)
@@ -357,7 +359,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
       for (const wish of wishes) {
         const next = setStair(grid, r, on, wish)
         const { back } = await buildingLoads(toInput({ ...form, ...gridText(next) }))
-        const no = back.find((b) => /^The (stair|lift) in /.test(b) && !loads?.back.includes(b))
+        const no = back.find((b) => /^The (stair in|lift in|tank on) /.test(b) && !loads?.back.includes(b))
         if (!no) {
           setGrid(next, label)
           if (done) say(done)
@@ -391,7 +393,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
       for (const wish of wishes) {
         const next = setLift(grid, r, wish)
         const { back } = await buildingLoads(toInput({ ...form, ...gridText(next) }))
-        const no = back.find((b) => /^The (stair|lift) in /.test(b) && !loads?.back.includes(b))
+        const no = back.find((b) => /^The (stair in|lift in|tank on) /.test(b) && !loads?.back.includes(b))
         if (!no) {
           setGrid(next, label)
           if (done) say(done)
@@ -412,6 +414,36 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
       return say('Lift removed. The floors are whole again.')
     }
     void tryLift(r, liftWishes(grid, roomAt(grid, r.i, r.j, 1)), `Lift in ${name}`, 'Lift added on every floor. Under Parts, tap it to change it. If its pit meets a footing, it says how deep the footings must go.')
+  }
+
+  /** Put a water tank on a roof, or change it, if the engine finds that it fits. Says why if not. */
+  async function tryTank(r: Room, wishes: TankWish[], label: string, done?: string): Promise<boolean> {
+    let why: string | undefined
+    try {
+      for (const wish of wishes) {
+        const next = setTank(grid, r, wish)
+        const { back } = await buildingLoads(toInput({ ...form, ...gridText(next) }))
+        const no = back.find((b) => /^The tank on /.test(b) && !loads?.back.includes(b))
+        if (!no) {
+          setGrid(next, label)
+          if (done) say(done)
+          return true
+        }
+        why ??= no.slice(no.indexOf(': ') + 2)
+      }
+    } catch {
+      why = 'this could not be worked out. Check the boxes marked red, then try again.'
+    }
+    toast(`That tank does not fit here: ${why ?? 'the room is too small.'}`)
+    return false
+  }
+  function onTank(r: Room) {
+    const name = roomName(r)
+    if (tankIn(grid, r)) {
+      setGrid(setTank(grid, r, null), `Removed the water tank on ${name}`)
+      return say('Water tank removed.')
+    }
+    void tryTank(r, [0, 1000, 500].map((litres) => ({ litres, kind: 'plastic' })), `Water tank on ${name}`, 'Water tank added on the roof. Under Parts, tap it to change its size or to make it of concrete.')
   }
 
   /** Take out the chosen part at once. Undo brings it back. */
@@ -435,6 +467,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
       return stair && done(setStair(grid, roomAt(grid, i, j, stair.levels[0].level), stair.levels.map((l) => l.level), null), `Removed the stair in ${id.replace('/u', '')}`, 'Stair removed. The floor is whole again.')
     }
     if (kind === 'lift') return done(setLift(grid, roomAt(grid, i, j, 1), null), `Removed the lift in ${id.replace('/e', '')}`, 'Lift removed. The floors are whole again.')
+    if (kind === 'tank') return done(setTank(grid, roomAt(grid, i, j, level), null), `Removed the water tank on ${id.replace('/w', '')}`, 'Water tank removed.')
     if (kind === 'beam' && id.endsWith('/s') && !grid.splits[`${i},${j},${level}`]) return toast('This beam holds the stair or lift, so it has to stay. Remove the stair or lift instead.')
     if (kind === 'slab') {
       const next = removeRooms(grid, roomAt(grid, i, j, level), level, false)
@@ -455,6 +488,11 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     done(next, `Took out ${kind} ${id}${kind === 'beam' ? `, ${floor}` : ''}`, kind === 'column' ? `Column ${id} taken out. The beams beside it now span further; any part that turns red needs attention.`
       : `Beam ${id} taken out on the ${floor}. The slabs beside it are now one.`)
   }
+  /** Tanks stand on roofs, so their tool opens the top floor. */
+  function chooseTool(t: Tool) {
+    setTool(t)
+    if (t === 'tank' && !spots(grid).some(([i, j]) => storeys(grid, i, j) === level)) setLevel(grid.floors)
+  }
   function step(way: -1 | 1) {
     if (!steps[now + way]) return toast(way < 0 ? 'Nothing more to undo.' : 'Nothing to redo.')
     toast(way < 0 ? `Undone: ${steps[now].label}.` : `Redone: ${steps[now + 1].label}.`)
@@ -469,10 +507,10 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     if (way) return step(way)
     if (paperKeys || inBox(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
     const k = e.key.toLowerCase()
-    const to = ({ p: 'loads', r: 'rooms', s: 'split', b: 'balcony', t: 'stair', l: 'lift' } as Record<string, Tool>)[k]
+    const to = ({ p: 'loads', r: 'rooms', s: 'split', b: 'balcony', t: 'stair', l: 'lift', w: 'tank' } as Record<string, Tool>)[k]
     if ((k === 'delete' || k === 'backspace') && picked) { e.preventDefault(); void takeOut() }
     else if (k === 'escape') { setPicked(null); setTool('loads') }
-    else if (to) { setTool(to); setGround(false); say(null) }
+    else if (to) { chooseTool(to); setGround(false); say(null) }
     else if (k === '[' || k === ']') { setLevel(Math.min(Math.max(level + (k === ']' ? 1 : -1), 1), grid.floors)); say(null) }
   })
 
@@ -612,9 +650,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 </label>
               </div>
             ) : <div className="view-switch small" role="group" aria-label="What a tap does">
-              {(Object.keys(TOOLS) as Tool[]).map((t) => <button key={t} type="button" aria-pressed={tool === t} onClick={() => { setTool(t); say(null) }}>{TOOLS[t]}</button>)}
+              {(Object.keys(TOOLS) as Tool[]).map((t) => <button key={t} type="button" aria-pressed={tool === t} onClick={() => { chooseTool(t); say(null) }}>{TOOLS[t]}</button>)}
             </div>}
-            {tool !== 'loads' && tool !== 'lift' && (
+            {tool !== 'loads' && tool !== 'lift' && tool !== 'tank' && (
               <div className="reach-row">
                 {tool === 'split' && (
                   <label>Split
@@ -662,12 +700,12 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 <button type="button" onClick={() => { setWay('sketch'); setOnPaper(true); void make(spacing); startCard.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Update the structure</button>
               </div>
             )}
-            <Plan grid={grid} level={level} loads={loads} picked={picked} onPick={setPicked} onGrid={setGrid} tool={tool} wide={wide} wholeLine={wholeLine} cut={cut} hangOut={hangOut} parts={parts} sketch={drawn} say={say} ground={ground} onStair={onStair} onLift={onLift} />
+            <Plan grid={grid} level={level} loads={loads} picked={picked} onPick={setPicked} onGrid={setGrid} tool={tool} wide={wide} wholeLine={wholeLine} cut={cut} hangOut={hangOut} parts={parts} sketch={drawn} say={say} ground={ground} onStair={onStair} onLift={onLift} onTank={onTank} />
             <p className="row-note" role="status">{said ?? (ground ? 'Tap a beam or column to see its design and its footing. Tap a dashed line to put a beam there. Plinth beams carry the ground floor walls; foundation tie beams hold the footings together.' : tool === 'balcony' && level === 1 ? 'Balconies start on the 1st floor. Open a higher floor first.'
               : tool === 'split' && wholeLine ? 'Tap a room to put a line of columns through it. Tap an × in a circle to take that line out.' : HELP[tool])}</p>
             {picked && tool === 'loads' && (
               <div className="picked-row">
-                <strong>{{ slab: 'Room', beam: picked.id.endsWith('/s') ? 'Extra beam in' : 'Beam', column: 'Column', balcony: 'Balcony', stair: 'Stair in', lift: 'Lift in', tie: 'Beam in the ground' }[picked.kind]} {picked.id.replace(/\/.*/, '')}</strong>
+                <strong>{{ slab: 'Room', beam: picked.id.endsWith('/s') ? 'Extra beam in' : 'Beam', column: 'Column', balcony: 'Balcony', stair: 'Stair in', lift: 'Lift in', tank: 'Water tank on', tie: 'Beam in the ground' }[picked.kind]} {picked.id.replace(/\/.*/, '')}</strong>
                 <button type="button" className="secondary danger" title="Delete key" onClick={() => takeOut()}>Delete</button>
                 <button type="button" className="secondary" onClick={() => setPicked(null)}>Close</button>
               </div>
@@ -707,8 +745,11 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <p className="wide row-note">Inner walls do not decide where beams and columns go. Their weight is spread over the floor.</p>
             </fieldset>
             <fieldset>
-              <legend>Ground</legend>
+              <legend>Ground and weather</legend>
               <SelectField name="zone" label="Earthquake zone" options={['II', 'III', 'IV', 'V']} {...p} />
+              <SelectField name="wind" label="Wind speed" unit="m/s" options={WINDS} allowBlank="Not known (50 assumed)" {...p} />
+              <SelectField name="site" label="Around the building" options={Object.keys(SITES)} render={(o) => SITES[o]} {...p} />
+              <SelectField name="cyclone" label="Within 60 km of a cyclone coast" options={['no', 'yes']} render={(o) => (o === 'yes' ? 'Yes' : 'No')} {...p} />
               <SelectField name="soilKind" label="Kind of soil" options={Object.keys(SOIL_KINDS)} render={(o) => SOIL_KINDS[o]} {...p} {...(form.soilKind ? {} : { allowBlank: 'Not given' })} />
               <NumberField name="sbc" label="Safe bearing capacity" unit="kN/m²" optional hint="Empty: a careful value is assumed" error={errors.sbc} {...p} />
               <SelectField name="foot" label="Footings" options={Object.keys(FEET)} render={(o) => FEET[o]} {...p} />
@@ -778,6 +819,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
           </section>
           {loads && <PartCard loads={loads} grid={grid} picked={picked} level={level} parts={parts} pro={pro} open={open} onSize={onSize} onSizes={onSizes} onUse={onUse} onGrid={setGrid} onTry={onTry}
             onStair={(st, on, wish, label) => tryStair({ i: st.room[0][0], j: st.room[0][1], p: st.room[1][0], q: st.room[1][1] }, on, [wish], label)} onDelete={() => takeOut()}
+            onTank={(t, wish, label) => tryTank({ i: t.room[0][0], j: t.room[0][1], p: t.room[1][0], q: t.room[1][1] }, [wish], label)}
             onLift={(l, wish, label) => tryLift({ i: l.room[0][0], j: l.room[0][1], p: l.room[1][0], q: l.room[1][1] }, [wish], label)} onDeep={(m) => { commit(`Footings ${m} m deep, under the lift pit`, { footDepth: String(m) }); toast(`Footings are now ${m} m deep. The whole building is being checked again.`, { label: 'Undo', go: () => back.current() }) }} />}
           {loads && <Checks design={design} pro={pro} onPick={show} onReport={async () => {
             if (!design) return

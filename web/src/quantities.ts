@@ -7,7 +7,7 @@ import type { AnyLib } from './browserExports'
 import { STATUS, nameOf, unitOf } from './cost'
 import type { Estimate } from './cost'
 
-export const KIND_NAMES: Record<Quantities['kinds'][number]['kind'], string> = { slab: 'Slabs', beam: 'Beams', column: 'Columns', footing: 'Footings', bed: 'Levelling concrete', tie: 'Beams in the ground', stair: 'Stairs', lift: 'Lift pit and top slab' }
+export const KIND_NAMES: Record<Quantities['kinds'][number]['kind'], string> = { slab: 'Slabs', beam: 'Beams', column: 'Columns', footing: 'Footings', bed: 'Levelling concrete', tie: 'Beams in the ground', stair: 'Stairs', lift: 'Lift pit and top slab', tank: 'Water tanks on the roof' }
 
 const sum = (list: number[]) => list.reduce((a, b) => a + b, 0)
 

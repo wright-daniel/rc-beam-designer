@@ -341,8 +341,10 @@ export interface BuildingInput {
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
   heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
-  stairs: (number | string)[][]; lifts: (number | string)[][]; ties: string; tieSet: (number | string)[][]
+  stairs: (number | string)[][]; lifts: (number | string)[][]; tanks: (number | string)[][]; ties: string; tieSet: (number | string)[][]
   wallOut: number | null; wallIn: number | null; inner: string; fck: number; fy: number; foot: string
+  /** Wind (wind.py): basic speed in m/s or null, what stands around, and "yes" near a cyclone coast. */
+  wind: number | null; site: string | null; cyclone: string | null
   /** Free ground outside the faces of the outermost columns, up to the plot line, in m: left, top, right, bottom. null: plenty. */
   edges: (number | null)[]
 }
@@ -374,7 +376,7 @@ export type Detail = { over?: number | null; ld?: number; legs?: number; link: n
 
 /** One part of the building after its full design. A footing has the id of its column and "/f". */
 export interface Part {
-  id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing' | 'tie' | 'stair' | 'lift'; storey?: number
+  id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing' | 'tie' | 'stair' | 'lift' | 'tank'; storey?: number
   /** Sized by the user. */
   mine: boolean
   state: 'ok' | 'check' | 'fail'; big: boolean; verdict: Status; reason: string; size: string; use: number | null
@@ -417,6 +419,11 @@ export interface Lift {
   id: string; bay: Spot; room: [Spot, Spot]; end: Wall; side: 0 | 1; start: number; zone: number; run: number; whole: boolean
   people: number; kg: number; car: [number, number]; well: [number, number]; pit: number; over: number; up: number; levels: { level: number }[]
 }
+/** A water tank on the roof (tank.py). level: the storey under it. rect: left, top, right, bottom on the plan in m. size: across and high of a bought tank, or length, width and water depth inside a concrete one. thick, wall: mm; tall: m above the roof. */
+export interface Tank {
+  id: string; bay: Spot; room: [Spot, Spot]; level: number; rect: [number, number, number, number]; litres: number; kind: 'plastic' | 'concrete'
+  size: number[]; thick: number; wall?: number; wide: number; tall: number; span: number; dead: number; water: number; flat: boolean
+}
 /** A beam between columns in the ground. at: direction and first grid point. */
 export interface GroundBeam {
   id: string; kind: 'plinth' | 'tie' | 'strap'; name: string; why: string; at?: ['x' | 'y', number, number]; from: Spot; to: Spot; span: number; b: number; D: number; auto: [number, number]; mine: boolean
@@ -455,6 +462,7 @@ export interface BuildingLoads {
   total: Load & { area: number; perArea: number; concrete: number }
   stairs: Stair[]
   lifts: Lift[]
+  tanks: Tank[]
   ties: GroundBeam[]
   /** Columns side by side with no beam between them in the ground. possible: one can be placed. */
   untied: { from: Spot; to: Spot; at: ['x' | 'y', number, number]; want: string | null; why: string; possible: boolean }[]
@@ -474,7 +482,7 @@ export interface BuildingLoads {
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */
 export interface Quantities {
-  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed' | 'tie' | 'stair' | 'lift'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
+  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed' | 'tie' | 'stair' | 'lift' | 'tank'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
   /** Parts whose design gave no bars to count. */
   missing: number
   /** Usual rates in rupees, and what is added for waste (spill) and for laps and waste of steel, in %. */
@@ -489,7 +497,10 @@ export interface Sway {
   base: number; share: number; period: number; weight: number; offCentre: number; push: number[]; drift: number; stability: number; twist: number
   storeys: { level: number; shear: number; move: number; ratio: number; stability: number }[]
 }
-export interface FrameAnalysis { sway: { directions: { x: Sway; y: Sway }; limit: number; drift: number; stability: number; twist: number; moves: boolean } }
+/** The wind one way (wind.py). total, push: kN; sway: movement of the top over the height; worse: it pushes harder than the earthquake. */
+export interface WindWay { push: number[]; total: number; cf: number; ka: number; kd: number; sway: number; worse: boolean; storeys: { level: number; k2: number; speed: number; pressure: number }[] }
+export interface Wind { basic: number; assumed: boolean; site: string; coast: boolean; k1: number; k4: number; height: number; sway: number; directions: { x: WindWay; y: WindWay } }
+export interface FrameAnalysis { sway: { wind: Wind; directions: { x: Sway; y: Sway }; limit: number; drift: number; stability: number; twist: number; moves: boolean } }
 
 export interface Described { changes: Partial<BuildingInput>; understood: string[] }
 

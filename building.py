@@ -47,6 +47,8 @@ are lists of what differs from a plain building, with s the storey from 1:
   earthquake zone or the soil asks for it, "all" between all neighbours, "own"
   only where tieSet says so. tieSet [dir, i, j, on]: added (1) or left out (0) by
   hand. sizes holds "A1-B1/t".
+- tanks [i, j, litres, kind]: a water tank (tank.py) on the roof of this cell's room, "plastic" or "concrete". litres 0: a day's water.
+- wind (basic speed, m/s), site (wind.SITES), cyclone ("yes" or "no": within 60 km of a cyclone coast): see wind.py.
 - lifts [i, j, end, side, people]: a lift (lift.py) in the room of this cell, from the ground to the
   room's top floor. end: the wall behind it; its door is opposite. people 0: the usual size.
 - stairs [i, j, s, kind, end, side, width, landing]: a stair (stairs.py) from the
@@ -93,7 +95,9 @@ from typing import Any
 import earthquake as quake
 import lift
 import stairs
+import tank
 import tie_beams
+import wind
 from limits import range_errors
 from load_path import slab_share
 
@@ -141,7 +145,7 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     if b.get("floors") is not None and b["floors"] != int(b["floors"]):
         err("floors", "Use a whole number")
     for k, known in (("use", USES), ("walls", WALLS), ("zone", quake.ZONE_FACTOR), ("soil", (*quake.SOIL, "auto")), ("soilKind", (*GROUND, None)),
-                     ("foot", ("auto", "single", "x", "y", "raft", None)), ("ties", ("auto", "all", "own", None)), ("sbcSource", ("report", "own", None)), ("inner", ("beams", "none", *INNER, None))):
+                     ("foot", ("auto", "single", "x", "y", "raft", None)), ("ties", ("auto", "all", "own", None)), ("sbcSource", ("report", "own", None)), ("wind", (*wind.SPEEDS, None)), ("site", (*wind.SITES, None)), ("cyclone", ("yes", "no", None)), ("inner", ("beams", "none", *INNER, None))):
         if b.get(k) not in known and not (k == "inner" and _number(b[k]) is not None):
             err(k, "Choose one from the list")
     for o in b.get("stairs") or []:
@@ -150,6 +154,9 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     for o in b.get("lifts") or []:
         if o[2] not in _ENDS or o[4] not in (0, *lift.WELLS):
             err("lifts", f"A lift can be for {', '.join(map(str, lift.WELLS))} people")
+    for o in b.get("tanks") or []:
+        if o[3] not in tank.KINDS or o[2] not in (0, *tank.KINDS[o[3]]):
+            err("tanks", "Choose the size and kind of the tank from the list")
     for name, size in (b.get("sizes") or {}).items():
         rows = range_errors("building", dict(zip(("slab",) if name == "slab" else ("beamB", "beamD") if "-" in name else ("columnSide",), size)))
         e += [{"field": "sizes", "message": f"{name}: {r['message']}"} for r in rows]
@@ -263,6 +270,7 @@ def _shape(b) -> dict[str, Any]:
             shape["gone"][(i, j)] = (s, way)
     _stairs(b, shape)
     _lifts(b, shape)
+    _tanks(b, shape)
     return shape
 
 
@@ -437,6 +445,52 @@ def _place_lift(b, shape, room, end, side, people) -> str | None:
             shape["splits"][(*bay, s)] = ("x" if down else "y", share)
             shape["trim"].add((*bay, s))
     return None
+
+
+def _tanks(b, shape) -> None:
+    """Water tanks on roofs. They stand on the two beams across the shorter way of the room, not on its slab."""
+    shape["tanks"] = {}
+    for i, j, litres, kind in b.get("tanks") or []:
+        top = shape["heights"].get((i, j), 0)
+        room = shape["room"].get(((i, j), top))
+        if room:
+            why = _place_tank(b, shape, room, top, litres, kind)
+            if why:
+                shape["back"].append(f"The tank on {_room_name(room)} was left out: {why}")
+
+
+def _place_tank(b, shape, room, top, litres, kind) -> str | None:
+    bay = room[0]
+    (i, j), (p, q) = room
+    if any(shape["heights"].get((x, y)) != top for x in range(i, p + 1) for y in range(j, q + 1)):
+        return "part of this room has another floor on it."
+    if bay in shape["tanks"]:
+        return "there is a tank there already."
+    if (bay, top) in shape["stairs"]:
+        return "a stair or a lift comes out there. Use the room beside it."
+    if (*bay, top) in shape["splits"]:
+        return "the room has an extra beam. Take that out first, or use another room."
+    width, height = _size(b, room)
+    flat = width <= height  # it reaches across the plan
+    span, across = (width, height) if flat else (height, width)
+    try:
+        one = tank.layout(litres or tank.usual(b["use"], sum(b["xs"][x] * b["ys"][y] * n for (x, y), n in shape["heights"].items())), kind, span, across)
+    except tank.NoRoom as exc:
+        return str(exc)
+    start = (across - one["wide"]) / 2
+    part = _moving(b)
+    dead, live = one["dead"] / 2 / one["wide"], one["water"] / 2 / one["wide"]
+    for edge in ("left", "right") if flat else ("top", "bottom"):
+        shape["onEdge"].setdefault((bay, top), []).append({"edge": edge, "from": start, "to": start + one["wide"], "dead": dead, "live": live, "count": live / part})
+    x, y = sum(b["xs"][:i]), sum(b["ys"][:j])
+    rect = [x, y + start, x + width, y + start + one["wide"]] if flat else [x + start, y, x + start + one["wide"], y + height]
+    shape["tanks"][bay] = {**one, "id": f"{_room_name(room)}/w", "bay": bay, "room": room, "level": top, "flat": flat, "rect": [round(v, 3) for v in rect]}
+    return None
+
+
+def _moving(b) -> float:
+    """Share of the live load that moves with an earthquake, IS 1893 Table 10."""
+    return 0.25 if USES[b["use"]][1] <= 3 else 0.5
 
 
 def _beside_wall(one, width) -> float:
@@ -1165,9 +1219,9 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
     flights = sum(stairs.measures(one["stair"], one["waist"])[0] for one in shape["stairs"].values() if one["kind"] != "lift")
     concrete = (area - holes) * slab / 1000 + flights + sum(m["span"] * m["b"] / 1000 * (m["D"] - slab) / 1000 * len(m["levels"]) for m in beam_out) \
         + sum((c["size"] / 1000) ** 2 * (c["run"] + b["footDepth"]) for c in columns) + sum(x["out"] * x["length"] * x["D"] / 1000 for x in balconies)
-    return {"slab": slab, "slabAuto": slab_auto, "slabMine": "slab" in mine, "slabs": slabs, "beams": beam_out, "columns": columns, "balconies": balconies, "stairs": stair_out, "lifts": lift_out, "ties": ties, "untied": untied,
+    return {"slab": slab, "slabAuto": slab_auto, "slabMine": "slab" in mine, "slabs": slabs, "beams": beam_out, "columns": columns, "balconies": balconies, "stairs": stair_out, "lifts": lift_out, "tanks": list(shape["tanks"].values()), "ties": ties, "untied": untied,
             "earthquake": _quake(b, even, weight, sum(b["xs"]), sum(b["ys"])), "ground": b["ground"], "back": shape["back"],
-            "tall": b["tall"], "footDepth": b["footDepth"], "importance": importance(b),
+            "tall": b["tall"], "parapet": PARAPET, "footDepth": b["footDepth"], "importance": importance(b),
             "total": {**total, "area": area, "perArea": (total["dead"] + total["live"]) / area, "concrete": concrete},
             "warnings": _warnings(b, shape, columns, slab, beam_out, balconies, untied), "assumptions": _assumptions(b, slab)}
 
@@ -1190,7 +1244,7 @@ def _to_columns(b, shape, over, col) -> dict[tuple[int, int], float]:
 def _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides) -> list[dict[str, Any]]:
     """Loads added up from the top. `sides` keeps the automatic sizes between passes."""
     least = _least_column(ductile)
-    part = 0.25 if USES[b["use"]][1] <= 3 else 0.5  # of the live load moves with an earthquake, IS 1893 Table 10
+    part = _moving(b)
     at: dict[tuple[int, int], dict[int, dict[str, Any]]] = {}
     deep: dict[tuple[int, int], int] = {}
     for key, levels in rows.items():
@@ -1416,6 +1470,8 @@ def _warnings(b, shape, columns, slab, beams, balconies, untied) -> list[str]:
     if carry:
         out.append(f"Beam{'s' if len(carry) > 1 else ''} {', '.join(m['id'] for m in carry)} {'run' if len(carry) > 1 else 'runs'} more than 6 m between columns and "
                    f"{'hold' if len(carry) > 1 else 'holds'} up other beams. If such a beam fails, everything on it falls, so an engineer must check this frame before it is built.")
+    if not b.get("wind"):
+        out.append(f"The wind speed is assumed ({wind.ASSUMED} m/s). Choose the one for your place under Ground and weather.")
     if any(low > 1.25 * high for low, high in zip(b["tall"], b["tall"][1:])) and b["zone"] != "II":
         out.append("A tall floor under a lower one bends more in an earthquake (a soft storey). Its columns should be thicker, and an engineer must check them.")
     if max(m["span"] for m in beams) > 6:
@@ -1435,6 +1491,8 @@ def _warnings(b, shape, columns, slab, beams, balconies, untied) -> list[str]:
     if "lift" in kinds:
         out.append("Lift makers differ. Get the maker's drawing with the well, pit and loads before anything is built, and check it against the sizes here."
                    + (" The brick walls of the well above the roof need concrete bands and bars at the corners, so that an earthquake cannot shake them down." if b["zone"] != "II" else ""))
+    if shape["tanks"]:
+        out.append("Strap the water tank down, and do not put a bigger one there later: the beams and columns under it are designed for this one.")
     if kinds - {"lift"} and b["zone"] != "II":
         out.append("Stairs stiffen the frame like a brace, and a half-way landing makes its columns short. Both draw earthquake force. The columns at the landing get close ties over their whole height, but an engineer must check the stair with the frame.")
     if shape["balconies"]:
@@ -1465,10 +1523,12 @@ def _assumptions(b, slab) -> list[str]:
     return [f"Slab {slab} mm, concrete M{b['fck']:g}, steel Fe{b['fy']:g}. Automatic beams and columns are the smallest usual size for their load and an estimated earthquake, made bigger where the full design needs it.",
             f"Live load {USES[b['use']][1]:g} kN/m² on floors and {ROOF_LIVE:g} on the roof (IS 875-2). Finishes {FINISH:g} and {ROOF_FINISH:g} kN/m².", walls,
             "Beams, columns and footings are designed for a frame analysis of the whole building: each floor under its own load (IS 456 Cl. 22.4), and the whole frame "
-            "pushed by the earthquake both ways, with twisting (IS 1893). Concrete is taken as cracked in an earthquake, and walls as weight only, not as strength.",
+            "pushed by the earthquake both ways, with twisting (IS 1893), or by the wind (IS 875-3), whichever is worse for each part. Concrete is taken as cracked then, and walls as weight only, not as strength.",
             "Plinth beams hold the columns at the ground, and share in the earthquake. Foundation tie beams lie just above the footings. Both are designed for a pull and a push of at least 5% of the larger column load where the zone or the soil asks for ties (IS 1893 Cl. 7.12.1).",
             "The loads listed for each part give half of a beam to each of its columns; the design adds what the stiffness of the frame moves. "
-            "Water tanks and wind are not included yet.",
+            "Of what stands on a roof, only the water tanks on the plan are counted, full of water.",
+            f"Wind {b.get('wind') or wind.ASSUMED:g} m/s{'' if b.get('wind') else ', assumed because no place was given'}, {wind.SITES[b.get('site') or 'few'].lower()}"
+            f"{', near a cyclone coast' if b.get('cyclone') == 'yes' else ''}. The ground is taken as flat: on a hill the wind is stronger.",
             f"Footings {b['footDepth']:g} m deep. Safe soil pressure {b['sbc']:g} kN/m², {soil}."]
 
 
@@ -1610,6 +1670,11 @@ def describe(text: str) -> dict[str, Any]:
                 out["zone"] = z
                 seen.append(f"{city.title()}, earthquake zone {z}")
                 break
+    town = next((w for w in re.findall(r"[a-z]+", t) if wind.city_speed(w)), None)
+    if town:
+        out["wind"] = wind.city_speed(town)
+        out["cyclone"] = "yes" if town in wind.COAST else "no"
+        seen.append(f"wind {out['wind']} m/s" + (" near a cyclone coast" if out["cyclone"] == "yes" else ""))
     for use, words in _USE_WORDS.items():
         if re.search(rf"\b(?:{words})", t):
             out["use"] = use

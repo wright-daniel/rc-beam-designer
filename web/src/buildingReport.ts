@@ -11,7 +11,7 @@ import { cutOf, draw, level } from './footingSection'
 import type { Ink, Picture } from './footingSection'
 import { edgeOf } from './status'
 import { floorName } from './grid'
-import { SOIL_KINDS, USES, WALLS } from './names'
+import { SITES, SOIL_KINDS, USES, WALLS } from './names'
 import { liftPicture, wellLines } from './liftDrawing'
 import { pieces, planLines } from './stairShape'
 import { beamEnds, columnLines, gridAt, gridLines, layouts, onColumns, storeyNames } from './planLines'
@@ -89,6 +89,13 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
     for (const [a, b, c, d] of [opening, inside, car]) doc.rect(X(a), Y(b), (c - a) * scale, (d - b) * scale)
     doc.setFontSize(5.5).setTextColor(60)
     label('LIFT', X((car[0] + car[2]) / 2), Y((car[1] + car[3]) / 2))
+  }
+  for (const t of design.loads.tanks.filter((t) => t.level === storey)) {
+    const [a, b, c, d] = t.rect
+    doc.setDrawColor(...colour(`tank ${t.id}`)).setLineWidth(0.15).rect(X(a), Y(b), (c - a) * scale, (d - b) * scale)
+    if (t.kind === 'plastic') doc.circle(X((a + c) / 2), Y((b + d) / 2), (t.size[0] / 2) * scale)
+    doc.setFontSize(5.5).setTextColor(60)
+    label(`TANK ${t.litres} L`, X((a + c) / 2), Y((b + d) / 2))
   }
   for (const c of columns.filter((c) => c.storeys.length >= storey)) {
     const s = Math.max((c.size / 1000) * scale, 1.6)
@@ -246,6 +253,17 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
   table(['Floor', 'Push across (kN)', 'Shear (kN)', 'Movement (mm)', 'Push down the plan (kN)', 'Shear (kN)', 'Movement (mm)'],
     a.storeys.map((s, k) => [floorName(s.level), num(a.push[k], 0), num(s.shear, 0), num(s.move, 1), num(b.push[k], 0), num(b.storeys[k].shear, 0), num(b.storeys[k].move, 1)]).reverse(), [1, 2, 3, 4, 5, 6])
 
+  const { wind } = sway
+  const [wx, wy] = [wind.directions.x, wind.directions.y]
+  space(30)
+  doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(`Wind, IS 875 (Part 3): ${wind.basic} m/s${wind.assumed ? ' (assumed)' : ''}, ${SITES[wind.site].toLowerCase()}${wind.coast ? ', near a cyclone coast' : ''}`, M, y + 3)
+  y += 6
+  table(['', 'Across the plan', 'Down the plan'], [
+    ['Design wind speed at the top, k1 k2 k4 (m/s)', num(wx.storeys.at(-1)!.speed, 1), num(wy.storeys.at(-1)!.speed, 1)], ['Design pressure at the top (kN/m2)', num(wx.storeys.at(-1)!.pressure, 2), num(wy.storeys.at(-1)!.pressure, 2)],
+    ['Force coefficient Cf', num(wx.cf, 2), num(wy.cf, 2)], ['Push of the wind (kN)', num(wx.total, 0), num(wy.total, 0)], ['It is worse than the earthquake', wx.worse ? 'yes' : 'no', wy.worse ? 'yes' : 'no'],
+    ['Movement of the top / height (limit 0.002)', num(wx.sway, 5), num(wy.sway, 5)],
+  ], [1, 2])
+
   const kind = (...k: Part['kind'][]) => parts.filter((p) => k.includes(p.kind))
   const used = (p: Part) => (p.use === null ? '-' : `${num(100 * p.use, 0)}%`)
   const slabs = kind('slab', 'balcony')
@@ -339,6 +357,12 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(`Lift ${lifts[0].id.replace('/e', '')} from the side`, M, y + 3)
     picture(p, M, y + 5, s)
     y += p.h * s + 12
+  }
+
+  const tanks = kind('tank')
+  if (tanks.length) {
+    heading(`${next++}. Water tanks on the roof`, 'Each stands on two beams of the room, not on the roof slab. Its water counts as live load, and all of it moves with the building in an earthquake. Concrete tanks to IS 3370 (Part 2):2009.')
+    table(['Tank', 'Design', 'Used', 'Result'], tanks.map((p) => [p.id.replace('/w', ''), [...p.bars.map((x) => `${x.label}: ${x.text}`), ...(p.state === 'ok' ? [] : [p.reason])].join('\n'), used(p), STATE[p.state][0]]), [2], tanks)
   }
 
   const rupees = (v: number) => Math.round(v).toLocaleString('en-IN')

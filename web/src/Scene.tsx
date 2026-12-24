@@ -270,6 +270,23 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       walls4([e - 0.2, f - 0.2, g + 0.2, h + 0.2], -l.pit, -0.01, 1, 1, true)
       add([g - e + 0.4, floor, h - f + 0.4], [(e + g) / 2, -l.pit - floor / 2, (f + h) / 2], colour, 1, part, 1, true)
     }
+    for (const t of (loads.tanks ?? []).filter((t) => fits(t, X, Y) && t.level < tops.length)) {
+      const part: Pick = { kind: 'tank', id: t.id }
+      const [a, b, c, d] = t.rect
+      const [mx, mz, foot] = [(a + c) / 2, (b + d) / 2, tops[t.level]]
+      const colour = tint(COLOURS.stair, 'tank', t.id)
+      if (t.kind === 'plastic') {
+        const [round, high] = t.size
+        const thick = t.thick / 1000
+        const under = t.tall - high - thick
+        for (const near of [true, false]) { // low walls over the two beams
+          if (t.flat) add([0.23, under, d - b], [near ? a : c, foot + under / 2, mz], COLOURS.wall, t.level, part)
+          else add([c - a, under, 0.23], [mx, foot + under / 2, near ? b : d], COLOURS.wall, t.level, part)
+        }
+        add([c - a, thick, d - b], [mx, foot + under + thick / 2, mz], colour, t.level, part)
+        put(new THREE.CylinderGeometry((round / 2) * 0.96, round / 2, high, 28), [mx, foot + under + thick + high / 2, mz], tint(0x2f4858, 'tank', t.id), t.level, part)
+      } else add([c - a, t.tall - 0.1, d - b], [mx, foot + 0.1 + (t.tall - 0.1) / 2, mz], colour, t.level, part)
+    }
     for (const s of loads.slabs) {
       for (const { level: on, room: [[i, j], [p, q]] } of s.areas) {
         if (p + 1 >= X.length || q + 1 >= Y.length || on >= tops.length) continue

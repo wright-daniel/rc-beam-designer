@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { partAdvice } from './api'
-import type { BuildingBeam, BuildingLoads, Changes, EconomyData, GroundBeam, Lift, Member, Part, Stair, Suggestions, Wall } from './api'
+import type { BuildingBeam, BuildingLoads, Changes, EconomyData, GroundBeam, Lift, Member, Part, Stair, Suggestions, Tank, Wall } from './api'
 import { NEW_BALCONY, cutRange, floorName, piecesOf, roomAt, sizeOf } from './grid'
-import type { Grid, LiftWish, Pick, StairWish } from './grid'
+import type { Grid, LiftWish, Pick, StairWish, TankWish } from './grid'
 import { PartBars } from './BarDrawing'
 import { FootingSection } from './FootingSection'
 import { StairSection } from './StairSection'
@@ -354,11 +354,51 @@ function FootingPlace({ part }: { part: Part }) {
 }
 
 /** The chosen part: its load, size, checks and advice, and the way to its design page. */
-export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize, onSizes, onUse, onGrid, onTry, onStair, onLift, onDeep, onDelete }: {
+const TANK_SIZES = { plastic: [500, 1000, 1500, 2000, 3000, 5000, 10000], concrete: [2000, 3000, 5000, 7500, 10000, 15000] }
+
+function TankCard({ tank, grid, part, onTank, onDelete }: { tank: Tank; grid: Grid; part?: Part; onDelete: () => void; onTank: (t: Tank, wish: TankWish, label: string) => Promise<boolean> }) {
+  const [busy, setBusy] = useState(false)
+  const wish = grid.tanks[tank.bay.join(',')]
+  if (!wish) return null
+  const name = tank.id.replace('/w', '')
+  async function change(to: TankWish, label: string) {
+    setBusy(true)
+    try { await onTank(tank, to, `Water tank on ${name}: ${label}`) } finally { setBusy(false) }
+  }
+  return (
+    <section className="card part">
+      <h2>Water tank on room {name}</h2>
+      <p className="row-note">{tank.litres} litres, {fmt(tank.dead + tank.water, 0)} kN when full, {fmt(tank.tall, 2)} m above the roof.</p>
+      <Result part={part} />
+      <div className="size-boxes">
+        <label>Litres
+          <select disabled={busy} value={wish.litres} onChange={(e) => change({ ...wish, litres: Number(e.target.value) }, Number(e.target.value) ? `${e.target.value} litres` : 'one day of water')}>
+            <option value={0}>One day of water</option>
+            {TANK_SIZES[wish.kind].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+        <label>Made of
+          <select disabled={busy} value={wish.kind} onChange={(e) => {
+            const kind = e.target.value as TankWish['kind']
+            void change({ kind, litres: TANK_SIZES[kind].includes(wish.litres) ? wish.litres : TANK_SIZES[kind].find((n) => n >= tank.litres) ?? TANK_SIZES[kind].at(-1)! }, kind === 'plastic' ? 'a bought tank' : 'concrete')
+          }}>
+            <option value="plastic">Plastic, bought</option>
+            <option value="concrete">Concrete, cast on site</option>
+          </select>
+        </label>
+        <button type="button" className="secondary danger" disabled={busy} onClick={onDelete}>Remove the tank</button>
+      </div>
+      <p className="row-note">It stands on two beams of the room, so the roof slab carries none of it. The beams, columns and footings below are designed with it full, also in an earthquake.</p>
+    </section>
+  )
+}
+
+export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize, onSizes, onUse, onGrid, onTry, onStair, onLift, onDeep, onTank, onDelete }: {
   loads: BuildingLoads; grid: Grid; picked: Pick | null; level: number; parts: Parts; pro: boolean; open: (to: Member, send: Changes, name: string) => void
   onSize: (id: string, size: number[] | null) => void; onSizes: (ids: string[], size: number[]) => void
   onUse: (u: { id?: string; size?: number[]; form?: Form }, label: string) => void; onGrid: Edit; onTry: (grid: Grid, label: string) => Promise<Trial>
   onStair: (st: Stair, on: number[], wish: StairWish, label: string) => Promise<boolean>; onDelete: () => void
+  onTank: (t: Tank, wish: TankWish, label: string) => Promise<boolean>
   onLift: (l: Lift, wish: LiftWish, label: string) => Promise<boolean>; onDeep: (m: number) => void
 }) {
   const balcony = picked?.kind === 'balcony' ? loads.balconies.find((b) => b.id === picked.id && b.storey === level) : undefined
@@ -396,13 +436,15 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
   if (stair) return <StairCard key={stair.id} stair={stair} loads={loads} grid={grid} level={level} part={parts.get(partKey('stair', stair.id))} onStair={onStair} onDelete={onDelete} />
   const lift = picked?.kind === 'lift' ? loads.lifts.find((l) => l.id === picked.id) : undefined
   if (lift) return <LiftCard key={lift.id} lift={lift} loads={loads} grid={grid} part={parts.get(partKey('lift', lift.id))} onLift={onLift} onDeep={onDeep} onDelete={onDelete} />
+  const tank = picked?.kind === 'tank' ? loads.tanks.find((t) => t.id === picked.id) : undefined
+  if (tank) return <TankCard key={tank.id} tank={tank} grid={grid} part={parts.get(partKey('tank', tank.id))} onTank={onTank} onDelete={onDelete} />
   const tie = picked?.kind === 'tie' ? loads.ties.find((t) => t.id === picked.id) : undefined
   if (tie) return <TieCard tie={tie} loads={loads} part={parts.get(partKey('tie', tie.id))} onSize={onSize} onDelete={onDelete} />
   if (!slab && !beam && !column) {
     return (
       <section className="card empty part">
         <h2>Tap any part</h2>
-        <p>Tap a slab, beam, column, stair or lift on the plan or in 3D to see its load and its checks, change its size, or take it out.</p>
+        <p>Tap a slab, beam, column, stair, lift or tank on the plan or in 3D to see its load and its checks, change its size, or take it out.</p>
       </section>
     )
   }
