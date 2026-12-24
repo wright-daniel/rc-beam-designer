@@ -5,3 +5,5 @@ export const SOIL_KINDS: Record<string, string> = {
   unknown: 'Not known yet', rock: 'Rock', gravel: 'Gravel', sand: 'Firm sand', looseSand: 'Loose or fine sand', stiffClay: 'Stiff clay', clay: 'Ordinary clay',
   softClay: 'Soft clay', blackCotton: 'Black cotton soil', fill: 'Filled ground',
 }
+
+export const SITES: Record<string, string> = { town: 'Houses all around', few: 'Fields, a few houses', open: 'Open ground or beach' }

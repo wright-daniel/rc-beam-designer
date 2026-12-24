@@ -46,9 +46,9 @@ def rearrange_response(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def rehouse_response(request: dict[str, Any]) -> dict[str, Any]:
-    """The stairs and lifts of the plan "from", on the plan with the fields "to"."""
+    """The stairs, lifts and roof tanks of the plan "from", on the plan with the fields "to"."""
     old, to = _checked(request["from"]), request["to"]
-    _checked({**old, **to, "stairs": [], "lifts": []})
+    _checked({**old, **to, "stairs": [], "lifts": [], "tanks": []})
     return clean(fixes.rehoused(old, to, request.get("shift") or (0.0, 0.0)))
 
 

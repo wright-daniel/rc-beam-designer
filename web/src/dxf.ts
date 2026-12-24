@@ -101,7 +101,7 @@ class Drawing {
 
 /** Parts that are built alike: same size, same bars. */
 interface Type { mark: string; parts: Part[] }
-const MARKS: [Type['mark'], Part['kind'][]][] = [['SL', ['slab', 'balcony']], ['BM', ['beam']], ['CL', ['column']], ['FT', ['footing']], ['GB', ['tie']], ['ST', ['stair']], ['LF', ['lift']]]
+const MARKS: [Type['mark'], Part['kind'][]][] = [['SL', ['slab', 'balcony']], ['BM', ['beam']], ['CL', ['column']], ['FT', ['footing']], ['GB', ['tie']], ['ST', ['stair']], ['LF', ['lift']], ['WT', ['tank']]]
 
 export function typesOf(parts: Part[]): Type[] {
   return MARKS.flatMap(([mark, kinds]) => {
@@ -338,7 +338,7 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
   for (const storeys of layouts(design)) {
     x += step
     const level = storeys[0]
-    grid(x, `BEAMS AND SLAB OVER THE ${storeyNames(storeys).toUpperCase()}`, `BM: beam, width x depth. SL: slab.${loads.stairs.some((s) => s.levels.some((l) => l.level === level)) ? ' ST: stair, with its opening.' : ''}${loads.lifts.length ? ' LF: lift, with its opening.' : ''}`)
+    grid(x, `BEAMS AND SLAB OVER THE ${storeyNames(storeys).toUpperCase()}`, `BM: beam, width x depth. SL: slab.${loads.stairs.some((s) => s.levels.some((l) => l.level === level)) ? ' ST: stair, with its opening.' : ''}${loads.lifts.length ? ' LF: lift, with its opening.' : ''}${loads.tanks.some((t) => t.level === level) ? ' WT: water tank.' : ''}`)
     for (const b of loads.beams.filter((b) => b.levels.some((l) => l.level === level))) {
       const ends = beamEnds(b, input, level)
       if (!ends) continue
@@ -395,6 +395,15 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
       d.line(layer, [x + car[0] * 1000, -car[1] * 1000], [x + car[2] * 1000, -car[3] * 1000])
       d.line(layer, [x + car[2] * 1000, -car[1] * 1000], [x + car[0] * 1000, -car[3] * 1000])
       d.text(layer, [x + 500 * (inside[0] + inside[2]), -1000 * inside[1] - SMALL * 1.4], SMALL, p ? markOf.get(p) ?? '' : '', 'middle')
+    }
+    for (const t of loads.tanks.filter((t) => t.level === level)) {
+      const p = part('tank', t.id)
+      const layer = layerOf(p, 'STAIRS')
+      const [a, b, c, e] = t.rect.map((v) => v * 1000)
+      d.rect(layer, x + a, -e, x + c, -b)
+      if (t.kind === 'plastic') d.circle(layer, [x + (a + c) / 2, -(b + e) / 2], t.size[0] * 500)
+      else d.rect(layer, x + a + t.wall!, -e + t.wall!, x + c - t.wall!, -b - t.wall!)
+      d.text(layer, [x + (a + c) / 2, -(b + e) / 2], SMALL, `${p ? markOf.get(p) : ''}, ${t.litres} L ABOVE ROOF`, 'middle')
     }
     for (const st of loads.stairs) {
       const on = st.levels.find((l) => l.level === level)
@@ -534,6 +543,12 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
       y = base - t.l.pit * 1000 - 2200
     }
     y -= 800
+  }
+
+  for (const t of of('WT')) {
+    d.text('TEXT', [0, y], TITLE, `WATER TANK ${t.mark}, ON ROOMS ${t.parts.map((p) => p.id.split('/')[0]).join(', ')}`)
+    t.parts[0].bars.forEach((b, k) => d.text('TEXT', [0, y - 500 - k * SMALL * 2], SMALL, pdfText(`${b.label}: ${b.text}`)))
+    y -= 1300 + t.parts[0].bars.length * SMALL * 2
   }
 
   for (const [mark, title] of [['BM', 'BEAM SCHEDULE'], ['CL', 'COLUMN SCHEDULE'], ['FT', 'FOOTING SCHEDULE'], ['GB', 'GROUND BEAM SCHEDULE'], ['SL', 'SLAB SCHEDULE']]) {

@@ -51,6 +51,7 @@ import quantities
 import raft
 import lift
 import stairs
+import tank
 import tie_beams
 from bar_detail import beam_detail, column_detail
 from load_path import from_column
@@ -762,6 +763,10 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         grow.update(more)
     for one in r["lifts"]:
         add("lift", one["id"], False, _lift_design(b, r, one), {}, f"{one['people']} people", title="Lift")
+    for one in r["tanks"]:
+        d = tank.design(one, b.get("fck") or building.FCK, b.get("fy") or building.FY)
+        add("tank", one["id"], False, {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form")}, "fails": _failing(d["checks"]), "bars": [{"label": a, "text": t} for a, t in d["bars"]]},
+            {}, f"{one['litres']} litres", title="Water tank")
     ground: dict[tuple[int, int], list] = {}
     r["ties"] = [t for t in r["ties"] if t["kind"] != "strap"]  # they are found again with the footings
     for t in r["ties"]:
@@ -792,7 +797,7 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
                       **({} if hand else {"verdict": "DETAILING REQUIRED", "reason": f"Column {c['id']} must pass first, because its footing takes over the column's forces."})})
     if not grow or last:
         parts = _footings(b, r, parts, clock)
-    if not grow and r["frame"]["sway"]["drift"] > frame.DRIFT_LIMIT:  # strong enough, but it moves too far sideways
+    if not grow and (r["frame"]["sway"]["drift"] > frame.DRIFT_LIMIT or r["frame"]["sway"]["wind"]["sway"] > frame.wind.SWAY_LIMIT):  # strong enough, but it moves too far sideways
         grow = {c["id"]: [c["size"] + 50] for c in r["columns"] if not c["mine"] and c["size"] < 900}
     return r, parts, grow
 
@@ -950,6 +955,15 @@ def _lift_todo(b, r, parts) -> list[dict[str, Any]]:
              "The pit and the slab over the well pass their own checks, and the building is checked with the lift's weight. Sizes and weights are usual ones: replace them by the lift maker's before building.")}]
 
 
+def _tank_todo(r, parts) -> dict[str, Any]:
+    mine = [p for p in parts if p["kind"] == "tank"]
+    if not mine:
+        return {"name": "Water tank", "done": False, "text": "None on the plan. If one will stand on the roof, add it with the Tank tool, because it weighs as much as a room full of people."}
+    bad = [p for p in mine if p["state"] != "ok"]
+    litres = sum(t["litres"] for t in r["tanks"])
+    return {"name": "Water tank", "done": not bad, "text": bad[0]["reason"] if bad else f"{litres} litres on the roof. The beams, columns and footings under it are designed with it full."}
+
+
 def _tie_todo(r, parts) -> dict[str, Any]:
     name = "Beams in the ground"
     loose = [t for t in r["untied"] if t["want"] and t["possible"]]
@@ -962,6 +976,19 @@ def _tie_todo(r, parts) -> dict[str, Any]:
     text = " and ".join(f"{n} {word}{'s' if n > 1 else ''}" for n, word in count if n)
     ok = all(p["state"] == "ok" for p in parts if p["kind"] == "tie")
     return {"name": name, "done": ok, "text": f"{text}. {'All pass their own checks.' if ok else 'Some need attention.'}"}
+
+
+def _wind_todo(sway) -> dict[str, Any]:
+    w = sway["wind"]
+    x, y = (w["directions"][d] for d in "xy")
+    text = f"{w['basic']:g} m/s pushes with {x['total']:.0f} kN across the plan and {y['total']:.0f} kN down it (IS 875-3). "
+    worse = [n for n, one in (("across", x), ("down", y)) if one["worse"]]
+    text += f"That is more than the earthquake {' and '.join(worse)} the plan. " if worse else "The earthquake pushes harder. "
+    if w["sway"] > frame.wind.SWAY_LIMIT:
+        return {"name": "Wind", "done": False, "text": text + f"The top moves 1/{1 / w['sway']:.0f} of the height, and the limit is 1/500 (IS 456 Cl. 20.5). Use bigger columns or deeper beams."}
+    if w["assumed"]:
+        return {"name": "Wind", "done": False, "text": text + "The speed is assumed. Choose the one for your place."}
+    return {"name": "Wind", "done": True, "text": text + "Each part is designed for the worse of the two."}
 
 
 def _sway_todo(sway) -> dict[str, Any]:
@@ -1004,12 +1031,15 @@ def _todo(b, r, parts) -> list[dict[str, Any]]:
         _tie_todo(r, parts),
         *_stair_todo(b, r, parts),
         *_lift_todo(b, r, parts),
+        _tank_todo(r, parts),
         {"name": "Soil report", "done": source == "report",
          "text": {"report": "The soil strength is from your report.", "own": f"{r['ground']['sbc']:g} kN/m² was entered without a report. Get one before building.",
                   "assumed": f"{r['ground']['sbc']:g} kN/m² is only assumed. Get a soil report before building."}[source]},
         _sway_todo(r["frame"]["sway"]),
+        _wind_todo(r["frame"]["sway"]),
+        *([] if r["lifts"] or len(r["tall"]) < 2 else [{"name": "Lift", "done": False, "text": "None on the plan. If the building will have one, add it with the Lift tool."}]),
         {"name": "Loads not counted yet", "done": False,
-         "text": "Water tanks and wind" + ("" if r["lifts"] or len(r["tall"]) < 2 else ", and a lift if you have not put it on the plan") + ". If your building has them, they must be added before it is built."},
+         "text": "Solar panels, a room or garden on the roof, heavy machines, and earth against the walls of a basement. If your building has them, they must be added before it is built."},
         {"name": "Review by a structural engineer", "done": False, "text": "Needed before anything is built."},
     ]
 

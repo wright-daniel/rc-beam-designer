@@ -31,7 +31,11 @@ Earthquake (IS 1893 Part 1:2016)
   bend with the columns, and share in the earthquake. Foundation tie beams lie
   where the columns are fixed, so they do not change it.
 
-Not covered: stairs as braces (only their weight), lift walls, wind, the stiffness of brick walls, floors
+Wind (wind.py): the same frames pushed by the wind each way. It has the load
+factors of the earthquake and never acts with it, so each force is the larger
+of the two.
+
+Not covered: stairs as braces (only their weight), lift walls, the stiffness of brick walls, floors
 that are not one stiff plate, shaking in more than one mode, sinking supports.
 
 Units: kN, m. Moments in a beam are positive when it sags.
@@ -43,6 +47,7 @@ import math
 from typing import Any
 
 import earthquake as quake
+import wind
 
 BEAM_CRACKED, COLUMN_CRACKED = 0.35, 0.70
 DRIFT_LIMIT = 0.004
@@ -515,9 +520,20 @@ def _sideways(b, r, beams, plinths, on_ground, cols, side, top, held, e, tall, x
         sway["directions"][d] = {"push": push, "base": base, "share": max(ah, least), "period": period, "weight": total, "offCentre": off,
                                  "twist": _twist(d, plain, lines, floors, way),
                                  **_drift(d, moved, lines, floors, tall, push, carried, way)}
+    blow = sway["wind"] = wind.push(b, r["tall"], _faces(cols, top, x_at, y_at, floors), {"x": len(y_at), "y": len(x_at)}, importance > 1, r["parapet"])
+    for d, way in (("x", 0), ("y", 1)):
+        one, v = blow["directions"][d], [0.0] * (3 * floors)
+        for k, (f, arm) in enumerate(zip(one["push"], one["at"])):
+            v[3 * k + way] = f
+            v[3 * k + 2] = f * (-arm if d == "x" else arm)
+        moved = solve(full, [v])[0]
+        runs.append((d + "Wind", moved))
+        top_moves = max(abs(moved[3 * (line.top - 1) + way] + (-at if d == "x" else at) * moved[3 * (line.top - 1) + 2]) / sum(tall[:line.top]) for own, at, line in lines if own == d)
+        one.update(sway=wind.STIFFER * top_moves, worse=one["total"] > sway["directions"][d]["base"], stability=_drift(d, [moved], lines, floors, tall, one["push"], carried, way)["stability"])
+    blow["sway"] = max(one["sway"] for one in blow["directions"].values())
     columns: dict[Any, dict[str, float]] = {(at, k): {"axial": 0.0, "x": 0.0, "y": 0.0, "baseX": 0.0, "baseY": 0.0} for at, n in top.items() for k in range(1, n + 1)}
     out_beams: dict[Any, tuple[float, float]] = {}
-    each: dict[str, dict[Any, list[float]]] = {"x": {}, "y": {}}
+    each: dict[str, dict[Any, list[float]]] = {"x": {}, "y": {}, "xWind": {}, "yWind": {}}
     for d, m in runs:
         axial: dict[Any, float] = {}
         for own, at, line in lines:
@@ -535,13 +551,28 @@ def _sideways(b, r, beams, plinths, on_ground, cols, side, top, held, e, tall, x
         for (at_col, k), n in axial.items():
             c = columns[(at_col, max(k, 1))]
             c["axial"] = max(c["axial"], abs(n))
-    for key in set(each["x"]) | set(each["y"]):
+    for key in {key for one in each.values() for key in one}:
         one, two = each["x"].get(key, [0.0, 0.0]), each["y"].get(key, [0.0, 0.0])
-        out_beams[key] = tuple(max(p + quake.OTHER_WAY * q, q + quake.OTHER_WAY * p) for p, q in zip(one, two))
+        gusts = [each[d].get(key, [0.0, 0.0]) for d in ("xWind", "yWind")]
+        out_beams[key] = tuple(max(p + quake.OTHER_WAY * q, q + quake.OTHER_WAY * p, *w) for p, q, *w in zip(one, two, *gusts))
     both = sway["directions"].values()
     sway.update({k: max(v[k] for v in both) for k in ("drift", "stability", "twist")})
+    sway["stability"] = max(sway["stability"], *(one["stability"] for one in blow["directions"].values()))
     sway["moves"] = sway["stability"] > SWAY_LIMIT
     return {"beams": out_beams, "columns": columns, "sway": sway}
+
+
+WALL_OUT = 0.15  # m from the column lines to the face of the outer walls
+
+
+def _faces(cols, top, x_at, y_at, floors) -> dict[str, list[tuple[float, float]]]:
+    """What the wind along x and y meets on each storey: from and to, across the plan."""
+    out: dict[str, list[tuple[float, float]]] = {"x": [], "y": []}
+    for k in range(1, floors + 1):
+        here = [at for at in cols if top[at] >= k]
+        for d, n, line in (("x", 1, y_at), ("y", 0, x_at)):
+            out[d].append((min(line[at[n]] for at in here) - WALL_OUT, max(line[at[n]] for at in here) + WALL_OUT))
+    return out
 
 
 def _twist(d, m, lines, floors, way) -> float:

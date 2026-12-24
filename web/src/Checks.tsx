@@ -5,8 +5,8 @@ import { fmt } from './shared'
 import { LOOK_NAMES, lookOf } from './status'
 import type { Look } from './status'
 
-const KINDS: [string, Part['kind'][]][] = [['Slabs', ['slab', 'balcony']], ['Beams', ['beam']], ['Columns', ['column']], ['Footings', ['footing']], ['Beams in the ground', ['tie']], ['Stairs', ['stair']], ['Lifts', ['lift']]]
-const NAME: Record<Part['kind'], string> = { slab: 'Slab', balcony: 'Balcony', beam: 'Beam', column: 'Column', footing: 'Footing of', tie: 'Beam in the ground', stair: 'Stair', lift: 'Lift' }
+const KINDS: [string, Part['kind'][]][] = [['Slabs', ['slab', 'balcony']], ['Beams', ['beam']], ['Columns', ['column']], ['Footings', ['footing']], ['Beams in the ground', ['tie']], ['Stairs', ['stair']], ['Lifts', ['lift']], ['Water tanks', ['tank']]]
+const NAME: Record<Part['kind'], string> = { slab: 'Slab', balcony: 'Balcony', beam: 'Beam', column: 'Column', footing: 'Footing of', tie: 'Beam in the ground', stair: 'Stair', lift: 'Lift', tank: 'Water tank' }
 const nameOf = (p: Part) => p.shape ? 'Raft under the whole building' : `${p.id.endsWith('/s') ? 'Extra beam' : p.title ?? NAME[p.kind]} ${p.id.split('/')[0]}${p.storey ? `, ${floorName(p.storey).toLowerCase()} floor` : ''}`
 
 export function Legend({ looks }: { looks: Look[] }) {
@@ -31,6 +31,28 @@ function Movement({ frame }: { frame: FrameAnalysis }) {
         </table>
       </div>
       <p className="row-note">How much further the top of each floor moves than its foot, from the frame analysis. The limit is 4 mm for every metre of height (IS 1893 Cl. 7.11.1).</p>
+    </details>
+  )
+}
+
+/** What the wind pushes with, beside the earthquake. */
+function WindPush({ frame }: { frame: FrameAnalysis }) {
+  const { wind, directions } = frame.sway
+  const { x, y } = wind.directions
+  return (
+    <details>
+      <summary>How hard the wind pushes</summary>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th></th><th className="num">Across</th><th className="num">Down the plan</th></tr></thead>
+          <tbody>
+            <tr><td>Wind</td><td className="num">{fmt(x.total, 0)} kN</td><td className="num">{fmt(y.total, 0)} kN</td></tr>
+            <tr><td>Earthquake</td><td className="num">{fmt(directions.x.base, 0)} kN</td><td className="num">{fmt(directions.y.base, 0)} kN</td></tr>
+            <tr><td>The top moves in the wind</td><td className="num">{fmt(1000 * x.sway * wind.height, 1)} mm</td><td className="num">{fmt(1000 * y.sway * wind.height, 1)} mm</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="row-note">For {wind.basic} m/s{wind.assumed ? ' (assumed)' : ''}, by IS 875-3. The two never act together, so each part is designed for the worse one. The top may move {fmt(2 * wind.height, 0)} mm in the wind (1/500 of the height, IS 456 Cl. 20.5).</p>
     </details>
   )
 }
@@ -67,11 +89,11 @@ export function Checks({ design, pro, onPick, onAuto, onReport, onDrawing }: {
               <tbody>
                 {KINDS.map(([name, kinds]) => {
                   const of = parts.filter((p) => kinds.includes(p.kind))
-                  if (!of.length && (kinds[0] === 'tie' || kinds[0] === 'stair' || kinds[0] === 'lift')) return null
+                  if (!of.length && ['tie', 'stair', 'lift', 'tank'].includes(kinds[0])) return null
                   const fails = of.filter((p) => p.state !== 'ok').length
                   return (
                     <tr key={name}><td>{name}</td><td className="num">{of.length}</td><td className="num">{of.length - fails}</td>
-                      <td className={`num ${fails ? 'too-small' : ''}`}>{fails}</td><td className="num">{name === 'Footings' || name === 'Stairs' || name === 'Lifts' ? '—' : of.filter((p) => p.mine).length}</td></tr>
+                      <td className={`num ${fails ? 'too-small' : ''}`}>{fails}</td><td className="num">{['Footings', 'Stairs', 'Lifts', 'Water tanks'].includes(name) ? '—' : of.filter((p) => p.mine).length}</td></tr>
                   )
                 })}
               </tbody>
@@ -87,6 +109,7 @@ export function Checks({ design, pro, onPick, onAuto, onReport, onDrawing }: {
           <p className="row-note">The drawings have the plans, sections and bar schedules, in millimetres. AutoCAD and most free CAD programs open them.</p>
           {failed && <p className="error-text" role="alert">{failed}</p>}
           {design.loads.frame && <Movement frame={design.loads.frame} />}
+          {design.loads.frame && <WindPush frame={design.loads.frame} />}
           <h3>Still to do before building</h3>
           <ul className="todo">{design.todo.map((t) => <li key={t.name} className={t.done ? 'done' : ''}><strong>{t.name}</strong>: {t.text}</li>)}</ul>
           {pro && (

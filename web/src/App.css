@@ -350,6 +350,7 @@ kbd { padding: 2px 7px; font: inherit; font-size: 0.82rem; white-space: pre; bac
 .plan .stair-line { fill: none; stroke: var(--muted); stroke-width: 0.8; }
 .plan .stair-up { fill: none; stroke: var(--text); stroke-width: 1.4; }
 .plan .lift-car { fill: var(--card); stroke: var(--text); stroke-width: 1; }
+.plan .tank-water { fill: color-mix(in srgb, var(--accent) 22%, var(--card)); stroke: var(--accent); stroke-width: 1; }
 .plan .lift-door { fill: var(--accent); }
 .plan .stair-hole { fill: var(--card); fill-opacity: 0.6; stroke: var(--muted); stroke-dasharray: 5 4; pointer-events: none; }
 .plan .beam.deep { stroke-dasharray: 10 4; }

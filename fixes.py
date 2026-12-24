@@ -31,7 +31,7 @@ import layout
 SPACING = {"usual": ("Set the columns out again, balanced", "following the rooms, about 4 m apart"),
            "fewer": ("Set out fewer columns, with larger beams", "about 5.5 m apart"),
            "closer": ("Set out more columns, with shorter beams", "about 3 m apart")}
-KIND = {"slab": "slab", "balcony": "balcony", "beam": "beam", "column": "column", "footing": "footing", "tie": "beam in the ground", "stair": "stair", "lift": "lift"}
+KIND = {"slab": "slab", "balcony": "balcony", "beam": "beam", "column": "column", "footing": "footing", "tie": "beam in the ground", "stair": "stair", "lift": "lift", "tank": "water tank"}
 MOST = 12  # problems listed one by one
 REHOUSE = 8  # nearest rooms tried for a stair or lift when the columns move
 
@@ -75,7 +75,7 @@ def rearranged(b: dict[str, Any], spacing: layout.Spacing) -> dict[str, Any] | N
         if not row or not cols or abs(new[along][cols[0]] - a) > 0.01 or abs(new[along][cols[-1] + 1] - z) > 0.01:
             return None
         balconies += [[d, k, row[0], s, out] if d == "x" else [d, row[0], k, s, out] for k in cols]
-    out = {**got, "stairs": [], "lifts": [], "balconies": balconies, "splits": [], "partitions": [], "sizes": {}, "tieSet": []}
+    out = {**got, "stairs": [], "lifts": [], "tanks": [], "balconies": balconies, "splits": [], "partitions": [], "sizes": {}, "tieSet": []}
     if b.get("partitions"):  # walls placed by hand are spread over the floor, by the floor with the most
         room = {s: sum(b["xs"][i] * b["ys"][j] for (i, j), h in tall.items() if h >= s) for s in range(1, b["floors"] + 1)}
         metres: dict[int, float] = {}
@@ -101,7 +101,7 @@ def _rehouse(b, shape, lines, out, new) -> tuple[dict[str, Any], int]:
     """The stairs and lifts in the rooms between other column lines: each where it was, or else in the nearest room that
     it fits, turned if need be. And how many of them fit nowhere."""
     ends = ("top", "bottom", "left", "right")
-    placed: dict[str, list] = {"stairs": [], "lifts": []}
+    placed: dict[str, list] = {"stairs": [], "lifts": [], "tanks": []}
     groups: dict[tuple, list] = {}
     lost = 0
     for i, j, s, *how in b.get("stairs") or []:
@@ -130,6 +130,21 @@ def _rehouse(b, shape, lines, out, new) -> tuple[dict[str, Any], int]:
             if all((stands.get((r[0], s)) or {}).get("kind") == one["kind"] for s in on) and len(stands) == sum(len(v) if f == "stairs" else 0 for f, v in placed.items()) + _lifted(placed, empty) + (
                     len(rows) if field == "stairs" else empty["heights"][r[0]]):
                 placed[field] += rows
+                break
+        else:
+            lost += 1
+    # Tanks last, on the roofs that are still free.
+    for i, j, *how in b.get("tanks") or []:
+        one = next((t for t in shape["tanks"].values() if t["room"][0][0] <= i <= t["room"][1][0] and t["room"][0][1] <= j <= t["room"][1][1]), None)
+        if not one:
+            continue
+        x, y = one["rect"][0] + one["rect"][2], one["rect"][1] + one["rect"][3]
+        x, y = lines[0][0] + x / 2, lines[1][0] + y / 2
+        far = lambda r: sum(max(new[k][r[0][k]] - v, v - new[k][r[1][k] + 1], 0) ** 2 for k, v in ((0, x), (1, y)))  # noqa: E731, B023
+        for r in sorted({r for (cell, s), r in empty["room"].items() if s == empty["heights"][cell]}, key=lambda r: (far(r), r))[:REHOUSE]:
+            row = [*r[0], *how]
+            if len(shape_with("tanks", [row])["tanks"]) == len(placed["tanks"]) + 1:
+                placed["tanks"].append(row)
                 break
         else:
             lost += 1
@@ -200,7 +215,7 @@ def _name(p: dict[str, Any]) -> str:
         return "The raft"
     if p["kind"] == "footing":
         return f"The footing of {name}"
-    if p["kind"] in ("tie", "stair", "lift"):
+    if p["kind"] in ("tie", "stair", "lift", "tank"):
         return f"{p['title']} {name}"
     return f"The extra beam in {name}" if p["id"].endswith("/s") else f"{KIND[p['kind']].capitalize()} {name}"
 
