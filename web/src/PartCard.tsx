@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { partAdvice } from './api'
-import type { BuildingBeam, BuildingLoads, Changes, EconomyData, GroundBeam, Member, Part, Stair, Suggestions, Wall } from './api'
+import type { BuildingBeam, BuildingLoads, Changes, EconomyData, GroundBeam, Lift, Member, Part, Stair, Suggestions, Wall } from './api'
 import { NEW_BALCONY, cutRange, floorName, piecesOf, roomAt, sizeOf } from './grid'
-import type { Grid, Pick, StairWish } from './grid'
+import type { Grid, LiftWish, Pick, StairWish } from './grid'
 import { PartBars } from './BarDrawing'
 import { FootingSection } from './FootingSection'
 import { StairSection } from './StairSection'
+import { PictureView } from './BarDrawing'
+import { liftPicture } from './liftDrawing'
 import type { Edit } from './Plan'
 import { fmt } from './shared'
 import type { Form } from './shared'
@@ -267,6 +269,57 @@ function StairCard({ stair, loads, grid, level, part, onStair, onDelete }: {
   )
 }
 
+function LiftCard({ lift, loads, grid, part, onLift, onDeep, onDelete }: {
+  lift: Lift; loads: BuildingLoads; grid: Grid; part?: Part; onDelete: () => void; onDeep: (m: number) => void
+  onLift: (l: Lift, wish: LiftWish, label: string) => Promise<boolean>
+}) {
+  const [busy, setBusy] = useState(false)
+  const wish = grid.lifts[lift.bay.join(',')]
+  if (!wish) return null
+  const name = lift.id.replace('/e', '')
+  const flat = lift.end === 'top' || lift.end === 'bottom'
+  async function change(to: Partial<LiftWish>, label: string) {
+    setBusy(true)
+    try { await onLift(lift, { ...wish, ...to }, `Lift in ${name}: ${label}`) } finally { setBusy(false) }
+  }
+  return (
+    <section className="card part">
+      <h2>Lift in room {name}</h2>
+      <p className="row-note">For {lift.people} people or {lift.kg} kg, from the ground to the {floorName(lift.levels.length).toLowerCase()} floor. Every floor has an opening of {fmt(lift.zone, 2)} × {fmt(lift.run, 2)} m.</p>
+      <Result part={part} />
+      {part?.needs && <div className="export-buttons"><button type="button" onClick={() => onDeep(part.needs!)}>Put the footings {part.needs} m deep</button></div>}
+      {part && (
+        <details className="footing-cut" open>
+          <summary>Lift seen from the side</summary>
+          <PictureView picture={liftPicture(lift, part, loads.tall)} label={`Lift well with a pit ${lift.pit} m deep, ${lift.levels.length} doors, and ${fmt(lift.up, 2)} m above the roof`} />
+        </details>
+      )}
+      <div className="size-boxes">
+        <label>Size
+          <select disabled={busy} value={wish.people} onChange={(e) => change({ people: Number(e.target.value) }, Number(e.target.value) ? `${e.target.value} people` : 'usual size')}>
+            <option value={0}>Usual size</option>
+            {[4, 6, 8, 10, 13].map((n) => <option key={n} value={n}>{n} people</option>)}
+          </select>
+        </label>
+        <label>Back of the lift at
+          <select disabled={busy} value={lift.end} onChange={(e) => change({ end: e.target.value as Wall }, `${WALLS[e.target.value as Wall].toLowerCase()} wall`)}>
+            {(Object.keys(WALLS) as Wall[]).map((w) => <option key={w} value={w}>{WALLS[w]} wall</option>)}
+          </select>
+        </label>
+        <label>Against the
+          <select disabled={busy} value={lift.side} onChange={(e) => change({ side: Number(e.target.value) as 0 | 1 }, 'other side')}>
+            <option value={0}>{flat ? 'Left' : 'Top'}</option>
+            <option value={1}>{flat ? 'Right' : 'Bottom'}</option>
+          </select>
+        </label>
+        <button type="button" className="secondary danger" disabled={busy} onClick={onDelete}>Remove the lift</button>
+      </div>
+      <p className="row-note">The door is opposite the back. Its walls stand on the beams of each floor, and the lift hangs from the top. Both go on to the columns and footings. The pit is a concrete box on its own in the ground.</p>
+      <p className="row-note">These are usual sizes. Every maker needs a little more or less, so get your lift maker’s drawing before you build.</p>
+    </section>
+  )
+}
+
 function TieCard({ tie, loads, part, onSize, onDelete }: { tie: GroundBeam; loads: BuildingLoads; part?: Part; onSize: (id: string, size: number[] | null) => void; onDelete: () => void }) {
   const forces = part?.forces
   return (
@@ -301,11 +354,12 @@ function FootingPlace({ part }: { part: Part }) {
 }
 
 /** The chosen part: its load, size, checks and advice, and the way to its design page. */
-export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize, onSizes, onUse, onGrid, onTry, onStair, onDelete }: {
+export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize, onSizes, onUse, onGrid, onTry, onStair, onLift, onDeep, onDelete }: {
   loads: BuildingLoads; grid: Grid; picked: Pick | null; level: number; parts: Parts; pro: boolean; open: (to: Member, send: Changes, name: string) => void
   onSize: (id: string, size: number[] | null) => void; onSizes: (ids: string[], size: number[]) => void
   onUse: (u: { id?: string; size?: number[]; form?: Form }, label: string) => void; onGrid: Edit; onTry: (grid: Grid, label: string) => Promise<Trial>
   onStair: (st: Stair, on: number[], wish: StairWish, label: string) => Promise<boolean>; onDelete: () => void
+  onLift: (l: Lift, wish: LiftWish, label: string) => Promise<boolean>; onDeep: (m: number) => void
 }) {
   const balcony = picked?.kind === 'balcony' ? loads.balconies.find((b) => b.id === picked.id && b.storey === level) : undefined
   const slab = picked?.kind === 'slab' ? loads.slabs.find((s) => s.id === picked.id) : undefined
@@ -340,17 +394,20 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
   }
   const stair = picked?.kind === 'stair' ? loads.stairs.find((s) => s.id === picked.id) : undefined
   if (stair) return <StairCard key={stair.id} stair={stair} loads={loads} grid={grid} level={level} part={parts.get(partKey('stair', stair.id))} onStair={onStair} onDelete={onDelete} />
+  const lift = picked?.kind === 'lift' ? loads.lifts.find((l) => l.id === picked.id) : undefined
+  if (lift) return <LiftCard key={lift.id} lift={lift} loads={loads} grid={grid} part={parts.get(partKey('lift', lift.id))} onLift={onLift} onDeep={onDeep} onDelete={onDelete} />
   const tie = picked?.kind === 'tie' ? loads.ties.find((t) => t.id === picked.id) : undefined
   if (tie) return <TieCard tie={tie} loads={loads} part={parts.get(partKey('tie', tie.id))} onSize={onSize} onDelete={onDelete} />
   if (!slab && !beam && !column) {
     return (
       <section className="card empty part">
         <h2>Tap any part</h2>
-        <p>Tap a slab, beam, column or stair on the plan or in 3D to see its load and its checks, change its size, or take it out.</p>
+        <p>Tap a slab, beam, column, stair or lift on the plan or in 3D to see its load and its checks, change its size, or take it out.</p>
       </section>
     )
   }
   const inner = beam && 'bay' in beam ? beam : undefined
+  const byLift = inner && loads.lifts.some((l) => String(l.bay) === String(inner.bay))
   const byStair = inner && loads.stairs.some((s) => String(s.bay) === String(inner.bay))
   const frame = beam && 'from' in beam ? beam : undefined
   const room = inner?.id.replace('/s', '')
@@ -373,7 +430,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
   }] : []
   return (
     <section className="card part">
-      <h2>{slab ? `Slab ${slab.id}` : inner ? `${byStair ? 'Beam at the stair' : 'Extra beam'} in room ${room}` : beam ? `Beam ${beam.id}` : `Column ${column!.id}`}</h2>
+      <h2>{slab ? `Slab ${slab.id}` : inner ? `${byLift ? 'Beam at the lift' : byStair ? 'Beam at the stair' : 'Extra beam'} in room ${room}` : beam ? `Beam ${beam.id}` : `Column ${column!.id}`}</h2>
       <p className="row-note">
         {slab && `${slab.cut ? 'Larger half ' : ''}${fmt(slab.lx, 2)} × ${fmt(slab.ly, 2)} m, ${loads.slab} mm thick`}
         {beam && `${fmt(beam.span, 2)} m long${inner ? '. It rests on the beams at its ends, not on columns.' : frame?.long ? '. Other beams rest on it.' : ''}`}

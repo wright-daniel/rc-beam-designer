@@ -339,7 +339,7 @@ export interface BuildingInput {
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
   heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
-  stairs: (number | string)[][]; ties: string; tieSet: (number | string)[][]
+  stairs: (number | string)[][]; lifts: (number | string)[][]; ties: string; tieSet: (number | string)[][]
   wallOut: number | null; wallIn: number | null; inner: string; fck: number; fy: number; foot: string
   /** Free ground outside the faces of the outermost columns, up to the plot line, in m: left, top, right, bottom. null: plenty. */
   edges: (number | null)[]
@@ -363,6 +363,7 @@ export interface Idea { title: string; why: string; set: Partial<BuildingInput> 
 /** Grid lines in m on the paper. tall: [i, j, storeys] for each bay with a frame. beams: pieces between grid lines, columns: [x, y] in m. */
 export interface Frame { xs: number[]; ys: number[]; tall: [number, number, number][]; open: [number, number, number][]; columns: Spot[]; beams: ['x' | 'y', number, number][] }
 export interface Sketched { changes: Partial<BuildingInput>; origin: [number, number]; why: string[]; marks: { storey: number; at: number[] }[]; frame: Frame }
+export interface ColumnChoice { columns: number; spacing: number[] }
 export type Spacing = 'usual' | 'fewer' | 'closer'
 
 /** Bars of a beam or a column for the drawings (bar_detail.py), in mm. over: how far the extra top bars run past a column's face. ld: length in which a bar grips.
@@ -371,7 +372,7 @@ export type Detail = { over?: number | null; ld?: number; legs?: number; link: n
 
 /** One part of the building after its full design. A footing has the id of its column and "/f". */
 export interface Part {
-  id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing' | 'tie' | 'stair'; storey?: number
+  id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing' | 'tie' | 'stair' | 'lift'; storey?: number
   /** Sized by the user. */
   mine: boolean
   state: 'ok' | 'check' | 'fail'; big: boolean; verdict: Status; reason: string; size: string; use: number | null
@@ -390,6 +391,8 @@ export interface Part {
   thick?: number; levels?: { top: number; bottom: number; bed: number }
   /** Beams in the ground and stairs: what they are, and why a beam is there. */
   title?: string; why?: string
+  /** Lifts: thickness of the pit floor in mm, and how deep the footings must go to pass under the pit, in m. */
+  floor?: number; needs?: number
   /** Beams in the ground, with load factors: kN·m and kN. */
   forces?: { sag: number; hog: number; shear: number; axial: number }
 }
@@ -404,6 +407,11 @@ export type Wall = 'top' | 'bottom' | 'left' | 'right'
 export interface Stair {
   id: string; bay: Spot; room: [Spot, Spot]; kind: 'dog' | 'straight'; end: Wall; side: 0 | 1; waist: number; beam: [number, number]; start: number; zone: number; run: number; whole: boolean
   levels: { level: number; geometry: StairShape }[]
+}
+/** A lift (lift.py). end: the wall behind it, opposite the door. car and well: across x front to back, clear, in m. over: from the top floor to the slab over the well. up: how far the well sticks out of the roof. */
+export interface Lift {
+  id: string; bay: Spot; room: [Spot, Spot]; end: Wall; side: 0 | 1; start: number; zone: number; run: number; whole: boolean
+  people: number; kg: number; car: [number, number]; well: [number, number]; pit: number; over: number; up: number; levels: { level: number }[]
 }
 /** A beam between columns in the ground. at: direction and first grid point. */
 export interface GroundBeam {
@@ -442,6 +450,7 @@ export interface BuildingLoads {
   earthquake: { weight: number; zone: string; x: { force: number; share: number }; y: { force: number; share: number } }
   total: Load & { area: number; perArea: number; concrete: number }
   stairs: Stair[]
+  lifts: Lift[]
   ties: GroundBeam[]
   /** Columns side by side with no beam between them in the ground. possible: one can be placed. */
   untied: { from: Spot; to: Spot; at: ['x' | 'y', number, number]; want: string | null; why: string; possible: boolean }[]
@@ -459,11 +468,14 @@ export interface BuildingLoads {
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */
 export interface Quantities {
-  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed' | 'tie' | 'stair'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
+  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed' | 'tie' | 'stair' | 'lift'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
   /** Parts whose design gave no bars to count. */
   missing: number
   /** Usual rates in rupees, and what is added for waste (spill) and for laps and waste of steel, in %. */
   rates: { concrete: number; steel: number; form: number; spill: number; laps: number }
+  fck: number; fy: number
+  /** m3 of soil as it lies in the ground: dug out, put back and left over. */
+  earth: { dug: number; back: number; left: number }
 }
 
 /** One way the ground can shake (frame.py). */
@@ -489,7 +501,7 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
 
 async function inBrowser<T>(fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
@@ -523,7 +535,9 @@ export const partAdvice = (kind: Part['kind'], form: Changes) => ask<{ suggestio
 export const designBuilding = (input: BuildingInput, live: () => boolean) => inSlices<BuildingDesign>('building/design', 'rc_design_building', input, live)
 export const findFixes = (input: BuildingInput, live: () => boolean) => inSlices<Fixes>('building/fixes', 'rc_fixes', input, live)
 /** The same rooms with their columns set out again; null where that cannot be done. */
-export const rearrangeBuilding = async (input: BuildingInput, spacing: Spacing) => (await ask<{ set: Partial<BuildingInput> | null }>('building/rearrange', 'rc_rearrange', { ...input, spacing })).set
+export const rearrangeBuilding = async (input: BuildingInput, spacing: Spacing | number[]) => (await ask<{ set: Partial<BuildingInput> | null }>('building/rearrange', 'rc_rearrange', { ...input, spacing })).set
+/** The numbers of columns the same rooms can stand on, fewest first, each with a spacing for rearrangeBuilding. */
+export const columnChoices = (input: BuildingInput) => ask<ColumnChoice[]>('building/columns', 'rc_columns', input)
 
 /** Work that is done a little at a time, so that the page stays alive. Null once it is no longer wanted. */
 async function inSlices<T>(path: string, fn: EngineCall, input: BuildingInput, live: () => boolean): Promise<T | null> {

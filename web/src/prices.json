@@ -1,0 +1,257 @@
+{
+ "about": "Prices in rupees, collected by hand on 24 December 2026. Each set says where it comes from and its date. [middle, low, high], or one number where the source gives no range.",
+ "items": {
+  "rmc20": ["Ready-mix concrete M20", "m³"],
+  "rmc25": ["Ready-mix concrete M25", "m³"],
+  "rmc30": ["Ready-mix concrete M30", "m³"],
+  "rmc35": ["Ready-mix concrete M35", "m³"],
+  "rmc40": ["Ready-mix concrete M40", "m³"],
+  "lean": ["Lean concrete M10", "m³"],
+  "cement": ["Cement, OPC 43", "50 kg bag"],
+  "sand": ["River sand", "tonne"],
+  "agg10": ["Stone, 10 mm", "tonne"],
+  "agg20": ["Stone, 20 mm", "tonne"],
+  "agg40": ["Stone, 40 mm", "tonne"],
+  "steel": ["Steel bars, Fe500D", "kg"],
+  "mason": ["Mason", "day"],
+  "helper": ["Helper", "day"],
+  "bender": ["Bar bender", "day"],
+  "carpenter": ["Shuttering carpenter", "day"],
+  "cement53": ["Cement, OPC 53", "50 kg bag"],
+  "ppc": ["Cement, PPC", "50 kg bag"],
+  "msand": ["M-sand", "tonne"],
+  "brick": ["Clay brick", "piece"],
+  "flyash": ["Fly ash brick", "piece"],
+  "aac": ["AAC block, 600 × 200 × 200", "piece"],
+  "wire": ["Binding wire", "kg"],
+  "section": ["Structural steel sections", "kg"]
+ },
+ "market": {
+  "source": "InfraLens",
+  "note": "A price website. It calls its prices indicative and does not say how it collects them, or whether GST is in.",
+  "places": {
+   "Bhubaneswar": {
+    "state": "Odisha",
+    "date": "2026-08-12",
+    "url": "https://infralens.in/prices/bhubaneswar",
+    "prices": {
+     "rmc20": [4846, 4307, 5384],
+     "rmc25": [5286, 4797, 5775],
+     "rmc30": [5728, 5189, 6266],
+     "rmc35": [6216, 5678, 6754],
+     "rmc40": [6608, 6070, 7145],
+     "lean": [3966, 3721, 4210],
+     "cement": [398, 378, 418],
+     "sand": [2305, 1975, 2634],
+     "agg10": [1248, 979, 1517],
+     "agg20": [1199, 930, 1468],
+     "agg40": [1077, 832, 1322],
+     "steel": [60, 56, 64],
+     "mason": [841, 721, 961],
+     "helper": [582, 483, 681],
+     "bender": [816, 675, 957],
+     "carpenter": [877, 731, 1022],
+     "cement53": [418, 398, 438],
+     "ppc": [378, 358, 398],
+     "msand": [1537, 1317, 1756],
+     "brick": [9, 7, 10],
+     "flyash": [7, 6, 7],
+     "aac": [76, 59, 93],
+     "wire": [57, 54, 60],
+     "section": [67, 63, 70]
+    },
+    "before": {
+     "date": "2026-04-01",
+     "prices": {
+      "cement53": 391
+     }
+    }
+   },
+   "Kolkata": {
+    "state": "West Bengal",
+    "date": "2026-08-12",
+    "url": "https://infralens.in/prices/kolkata",
+    "prices": {
+     "rmc20": [4804, 4246, 5361],
+     "rmc25": [5272, 4761, 5782],
+     "rmc30": [5741, 5180, 6302],
+     "rmc35": [6267, 5698, 6836],
+     "rmc40": [6662, 6092, 7231],
+     "lean": [3929, 3667, 4191],
+     "cement": [383, 370, 395],
+     "sand": [2700, 2400, 3000],
+     "agg10": [1240, 957, 1522],
+     "agg20": [1191, 909, 1473],
+     "steel": [61, 57, 65],
+     "mason": [886, 763, 1008],
+     "helper": [618, 517, 718],
+     "bender": [864, 713, 1015],
+     "carpenter": [910, 756, 1064],
+     "cement53": [408, 395, 420],
+     "ppc": [368, 355, 380],
+     "msand": [2000, 1700, 2300]
+    }
+   },
+   "Delhi": {
+    "state": "Delhi",
+    "date": "2026-05-22",
+    "url": "https://infralens.in/prices/delhi",
+    "prices": {
+     "rmc20": [5610, 5280, 5940],
+     "rmc25": [6050, 5720, 6380],
+     "rmc30": [6490, 6160, 6820],
+     "rmc35": [7040, 6600, 7480],
+     "rmc40": [7463, 6996, 7929],
+     "lean": [3927, 3696, 4158],
+     "cement": [428, 407, 449],
+     "sand": [2950, 2600, 3300],
+     "agg10": [1565, 1324, 1805],
+     "agg20": [1534, 1298, 1770],
+     "steel": [62, 59, 65],
+     "mason": [648, 583, 713],
+     "helper": [384, 346, 421],
+     "bender": [708, 637, 778],
+     "carpenter": [756, 680, 832],
+     "cement53": [450, 428, 471],
+     "ppc": [407, 385, 428]
+    }
+   },
+   "Mumbai": {
+    "state": "Maharashtra",
+    "date": "2026-04-01",
+    "url": "https://infralens.in/prices/mumbai",
+    "prices": {
+     "rmc20": [5500, 5200, 5800],
+     "rmc25": [5900, 5600, 6200],
+     "rmc30": [6400, 6000, 6800],
+     "rmc35": [6850, 6500, 7200],
+     "cement": [410, 390, 430],
+     "sand": [2500, 2200, 2800],
+     "agg20": [1600, 1400, 1800],
+     "steel": [64, 61, 67],
+     "cement53": [430, 410, 450],
+     "ppc": [390, 370, 410],
+     "msand": [1600, 1400, 1800]
+    }
+   }
+  }
+ },
+ "government": {
+  "source": "CPWD Delhi Analysis of Rates 2023",
+  "date": "2023-09-14",
+  "url": "https://arched.ai/resources/dar/reinforced-cement-concrete",
+  "note": "The government's own rates for Delhi, before GST, read from a copy on arched.ai and not from the printed book. They are from 2023, not today's market.",
+  "prices": {
+   "cement": 257.8,
+   "sand": 906,
+   "agg10": 933,
+   "agg20": 950,
+   "agg40": 933,
+   "steel": 55.5,
+   "mason": 857,
+   "helper": 736,
+   "bender": 897,
+   "carpenter": 897
+  }
+ },
+ "density": {
+  "sand": 1.6,
+  "stone": 1.5
+ },
+ "work": {
+  "about": "What one unit of work takes, from the CPWD Delhi Analysis of Rates 2023. bags, t of sand and stone from m3 by density. days of labour. money: rupees of 2023 for things without a market price.",
+  "place": {
+   "items": "5.33.1, 5.33.2",
+   "mason": 0.17,
+   "helper": 2.9,
+   "pump": 250,
+   "pumpHigh": 500,
+   "vibrator": 28,
+   "sundries": 29.5
+  },
+  "mix": {
+   "20": {
+    "item": "5.1.2",
+    "bags": 8.0,
+    "plant": 63,
+    "additive": 0
+   },
+   "25": {
+    "item": "5.33.1.1",
+    "bags": 6.6,
+    "plant": 450,
+    "additive": 49.5
+   },
+   "30": {
+    "item": "5.33.2.2",
+    "bags": 7.0,
+    "plant": 450,
+    "additive": 52.5
+   },
+   "sand": 0.425,
+   "agg20": 0.57,
+   "agg10": 0.28
+  },
+  "lean": {
+   "item": "4.1.8",
+   "bags": 3.4,
+   "sand": 0.47,
+   "agg40": 0.65,
+   "agg20": 0.24,
+   "mason": 0.1,
+   "helper": 2.33,
+   "plant": 63,
+   "vibrator": 28,
+   "sundries": 30.7
+  },
+  "steel": {
+   "item": "5.22A.6",
+   "bender": 0.01,
+   "helper": 0.01,
+   "sundries": 1.2
+  },
+  "form": {
+   "footing": {
+    "item": "5.9.1",
+    "money": 98,
+    "carpenter": 0.075,
+    "helper": 0.15
+   },
+   "beam": {
+    "item": "5.9.5",
+    "money": 166.8,
+    "carpenter": 0.1603,
+    "helper": 0.3205
+   },
+   "slab": {
+    "item": "5.9.3",
+    "money": 149.1,
+    "carpenter": 0.2222,
+    "helper": 0.4444
+   },
+   "column": {
+    "item": "5.9.6",
+    "money": 149.3,
+    "carpenter": 0.2222,
+    "helper": 0.4444
+   },
+   "stair": {
+    "item": "5.9.7",
+    "money": 164,
+    "carpenter": 0.3022,
+    "helper": 0.1727
+   }
+  },
+  "dig": {
+   "item": "2.8.1",
+   "machine": 174.6,
+   "helper": 0.01,
+   "sundries": 0.7
+  },
+  "fill": {
+   "item": "2.25",
+   "helper": 0.1838,
+   "sundries": 1.05
+  }
+ }
+}

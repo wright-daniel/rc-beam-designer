@@ -45,6 +45,11 @@ def rearrange_response(request: dict[str, Any]) -> dict[str, Any]:
     return {"set": clean(fixes.rearranged(_checked(request), spacing))}
 
 
+def columns_response(request: dict[str, Any]) -> list[dict[str, Any]]:
+    """The numbers of columns the same rooms can stand on, each with a spacing for rearrange_response."""
+    return fixes.column_choices(_checked(request))
+
+
 def advice_response(request: dict[str, Any]) -> dict[str, Any]:
     return clean(building_design.advice(request["kind"], request["form"]))
 

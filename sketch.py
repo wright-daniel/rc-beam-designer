@@ -239,7 +239,7 @@ def _some(count: int, one: str, many: str | None = None) -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
-def structure(plans: list[list[list[float]]], spacing: str = "usual") -> dict[str, Any]:
+def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual") -> dict[str, Any]:
     """The form fields of building.py for one drawing per storey, what was decided, and the plan to show first."""
     many = len({str(p) for p in plans}) > 1
     lines = []
@@ -303,7 +303,7 @@ def structure(plans: list[list[list[float]]], spacing: str = "usual") -> dict[st
     plan_at = lambda e: (ys[e[2]], ys[e[2] + 1]) if e[0] == "y" else (xs[e[1]], xs[e[1] + 1])  # noqa: E731
     free = sum(not on_wall(*c) for c in columns)
     spans = sorted(_spans(columns, beams))
-    aim, longest, _ = layout.SPACING[spacing]
+    aim, longest, *_ = layout.rule(spacing)
     why = [f"{len(columns)} columns: at the corners of your outside walls, and where beams meet. They stand {spans[0]:g} to {spans[-1]:g} m apart, following your walls. "
            f"The aim is about {aim:g} m and never more than {longest:g} m, but your rooms decide.",
            "Beams run along the outside walls and carry on over the rooms from there. Each column gets its own footing, and footings that would touch are joined."]

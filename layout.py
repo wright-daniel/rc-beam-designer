@@ -34,9 +34,16 @@ SPACING = {"usual": (4.0, 6.0, 2.5), "fewer": (5.5, 7.5, 3.5), "closer": (3.0, 4
 STRIP = 1.8   # m, a slab narrower than this is avoided
 SNAP = 0.3    # m, new lines closer than this to another one move onto it
 
+Spacing = str | tuple[float, ...]  # a name of SPACING, or its three numbers and then the first two down the plan
 Cell = tuple[int, int]
 Edge = tuple[str, int, int]
 Box = tuple[float, float, float, float]
+
+
+def rule(spacing: Spacing) -> tuple[float, float, float, float, float]:
+    """The gap aimed at and the longest one across the plan, how close is too close, and the first two again down the plan."""
+    got = SPACING[spacing] if isinstance(spacing, str) else tuple(spacing)
+    return got if len(got) == 5 else (*got, *got[:2])
 
 
 def _around(cell: Cell) -> list[tuple[Edge, Cell]]:
@@ -147,12 +154,12 @@ def _cuts(low: float, high: float, aim: float, longest: float, liked: dict[float
     return sorted(out)
 
 
-def _divide(box: Box, spacing: str, walls: list[tuple[str, float, float, float]], known: set[tuple[float, float]]) -> list[Box]:
+def _divide(box: Box, spacing: Spacing, walls: list[tuple[str, float, float, float]], known: set[tuple[float, float]]) -> list[Box]:
     """A rectangle cut into slabs. walls: inner walls (direction, position, start, end). known: points where beams already meet."""
     x0, y0, x1, y1 = box
-    aim, longest, _ = SPACING[spacing]
+    aim, longest, _, aim_y, longest_y = rule(spacing)
 
-    def across(d, low, high, a, z, limit):
+    def across(d, low, high, a, z, aim, limit):
         liked: dict[float, float] = {}
         for way, at, s, e in walls:
             lap = min(e, z) - max(s, a)
@@ -163,9 +170,9 @@ def _divide(box: Box, spacing: str, walls: list[tuple[str, float, float, float]]
             liked[p] = liked.get(p, 0.0) + 0.4
         return _cuts(low, high, aim, limit, liked, [*points, low, high])
 
-    across_x = across("y", x0, x1, y0, y1, longest)
+    across_x = across("y", x0, x1, y0, y1, aim, longest)
     wide = max(b - a for a, b in zip([x0, *across_x], [*across_x, x1]))
-    across_y = across("x", y0, y1, x0, x1, longest if wide <= building.WIDEST else min(longest, building.WIDEST))
+    across_y = across("x", y0, y1, x0, x1, aim_y, longest_y if wide <= building.WIDEST else min(longest_y, building.WIDEST))
     xs, ys = [x0, *across_x, x1], [y0, *across_y, y1]
     return [(a, b, c, e) for a, c in zip(xs, xs[1:]) for b, e in zip(ys, ys[1:])]
 
@@ -185,7 +192,7 @@ def _snapped(boxes: list[Box], fixed: tuple[list[float], list[float]]) -> list[B
     return [(to[0][a], to[1][b], to[0][c], to[1][d]) for a, b, c, d in boxes]
 
 
-def arrange(xs: list[float], ys: list[float], tall: dict[Cell, int], opened: set[tuple[int, int, int]], inner: set[Edge], spacing: str = "usual",
+def arrange(xs: list[float], ys: list[float], tall: dict[Cell, int], opened: set[tuple[int, int, int]], inner: set[Edge], spacing: Spacing = "usual",
             zone: str = "V") -> dict[str, Any]:
     """xs, ys: positions of lines through every turn of the outlines and every
     inner wall, m. tall: storeys over each cell. opened: (i, j, storey) without
@@ -220,6 +227,21 @@ def arrange(xs: list[float], ys: list[float], tall: dict[Cell, int], opened: set
     needed = tuple(sorted({at[n[k]] for n in turns}) for k, at in enumerate((xs, ys)))
     slabs = _snapped(slabs, needed)
     return _grid(xs, ys, needed, slabs, tall, opened, spacing, zone)
+
+
+def choices(make) -> list[dict[str, Any]]:
+    """The numbers of columns that these rooms can stand on, fewest first, each with the spacing that gives it.
+    make: spacing -> the answer of arrange, or None."""
+    found: dict[int, tuple[float, ...]] = {}
+    aims = (3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5)
+    # Even spacing both ways first, as it gives the squarest slabs.
+    for aim, down in sorted(((a, d) for a in aims for d in aims if abs(a - d) <= 2), key=lambda p: abs(p[0] - p[1])):
+        for close in (0.6, 0.8):
+            tried = (aim, min(aim + 2.0, 7.5), round(close * min(aim, down), 2), down, min(down + 2.0, 7.5))
+            got = make(tried)
+            if got:
+                found.setdefault(len(got["columns"]), tried)
+    return [{"columns": n, "spacing": list(tried)} for n, tried in sorted(found.items())]
 
 
 def _ends(edge: Edge) -> tuple[Cell, Cell]:
@@ -280,7 +302,8 @@ def _straight(beams: set[Edge], gx, gy) -> list[list[float]]:
 
 def _thin(fields, nodes, keep, beams, gx, gy, spacing, zone) -> list[list[int]]:
     """Columns left out: where no beams meet, and those too close to others where a beam can run on past them."""
-    _, longest, close = SPACING[spacing]
+    _, longest, close, _, longest_y = rule(spacing)
+    longest = max(longest, longest_y)
     b = {**fields, "zone": zone, "goneColumns": [[*n, 1] for n in sorted(nodes - keep)]}
     # Straight runs longer than one beam can be keep a column in between.
     shape = building._shape(b)

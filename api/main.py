@@ -371,6 +371,7 @@ class BuildingInput(BaseModel):
     goneBeams: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, storey]")
     ties: Optional[Literal["auto", "all", "own"]] = Field(None, description="Beams in the ground: where needed, everywhere, or only those in tieSet")
     tieSet: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, 1 added or 0 left out]")
+    lifts: list[tuple[int, int, str, int, int]] = Field(default_factory=list, description="[i, j, wall behind it, side 0 or 1, people]; 0 people is the usual size")
     stairs: list[tuple[int, int, int, str, str, int, float, float]] = Field(default_factory=list, description="[i, j, storey, dog or straight, wall of the landing or foot, side 0 or 1, width m, landing m]; 0 m is automatic")
     wallOut: Optional[float] = Field(None, description="Outer wall thickness, mm")
     wallIn: Optional[float] = Field(None, description="Inner wall thickness, mm")
@@ -383,8 +384,11 @@ class BuildingDesign(BuildingInput):
     seconds: Optional[float] = Field(None, gt=0, le=60, description="Stop after this long; ask again to carry on")
 
 
+Metres = Annotated[float, Field(ge=1, le=10)]
+
+
 class BuildingLayout(BuildingInput):
-    spacing: Literal["usual", "fewer", "closer"] = "usual"
+    spacing: Union[Literal["usual", "fewer", "closer"], tuple[Metres, Metres, Metres, Metres, Metres]] = Field("usual", description="Or the five numbers of layout.rule")
 
 
 class Part(BaseModel):
@@ -414,6 +418,11 @@ def building_fixes(payload: BuildingDesign) -> dict[str, Any]:
 @app.post("/api/building/rearrange")
 def building_rearrange(payload: BuildingLayout) -> dict[str, Any]:
     return _call(building_service.rearrange_response, payload.model_dump())
+
+
+@app.post("/api/building/columns")
+def building_columns(payload: BuildingInput) -> list[dict[str, Any]]:
+    return _call(building_service.columns_response, payload.model_dump())
 
 
 @app.post("/api/building/ideas")

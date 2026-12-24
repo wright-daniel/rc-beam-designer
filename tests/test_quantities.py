@@ -105,3 +105,23 @@ def test_footing_levels_come_from_the_design(deep):
     assert q["bed"]["concrete"] == pytest.approx(bed)
     assert not q["bed"]["steel"]
     assert "levels" not in next(p for p in r["parts"] if p["kind"] == "column")
+
+
+def test_digging_counts_ground_shared_by_pits_once():
+    column = lambda name, at: {"id": name, "at": at, "size": 300}  # noqa: E731
+    foot = lambda name, x: {"kind": "footing", "id": f"{name}/f", "columns": [name], "rect": [x - 1, -1, x + 1, 1], "thick": 400, "levels": {"top": -1.1, "bottom": -1.5, "bed": -1.6}}  # noqa: E731
+    plan = {"xs": [2.5], "ys": []}
+    r = {"footDepth": 1.5, "columns": [column("A1", [0, 0]), column("B1", [1, 0])], "ties": []}
+    lip = quantities.BED_LIP + quantities.PIT
+    side = 2 + 2 * lip
+    one = quantities.earth(plan, {**r, "columns": r["columns"][:1]}, [foot("A1", 0)])
+    built = 4 * 0.4 + (2 + 2 * quantities.BED_LIP) ** 2 * 0.1 + 0.09 * 1.1
+    assert one["dug"] == pytest.approx(side ** 2 * 1.6)
+    assert one["left"] == pytest.approx(built)
+    assert one["back"] == pytest.approx(side ** 2 * 1.6 - built)
+    both = quantities.earth(plan, r, [foot("A1", 0), foot("B1", 2.5)])
+    assert both["dug"] == pytest.approx((2.5 + side) * side * 1.6)  # one long pit
+    tie = {"from": [0, 0], "to": [1, 0], "span": 2.5, "b": 300, "D": 400, "levels": {"top": 0.0, "bottom": -0.4}}
+    more = quantities.earth(plan, {**r, "ties": [tie]}, [foot("A1", 0), foot("B1", 2.5)])
+    assert more["dug"] == pytest.approx(both["dug"])
+    assert more["left"] - both["left"] == pytest.approx(2.2 * 0.3 * 0.4)
