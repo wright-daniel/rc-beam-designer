@@ -48,4 +48,9 @@ export function footingsOf(columns: BuildingLoads['columns'], parts: Parts | nul
   })
 }
 
+/** The lift, or its concrete walls if those are worse off. */
+export function liftPart(parts: Parts | null, id: string): Part | undefined {
+  const [lift, core] = [parts?.get(partKey('lift', id)), parts?.get(partKey('core', id.replace(/e$/, 'w')))]
+  return core && core.state !== 'ok' && lift?.state !== 'fail' ? core : lift
+}
 export const lookOf = (p: Part | undefined): Look => (!p ? 'wait' : p.state !== 'ok' ? p.state : p.mine ? 'mine' : 'ok')

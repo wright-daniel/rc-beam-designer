@@ -17,6 +17,8 @@ and beams, then columns, then footings.
 - Where a frame resists earthquakes, each column is checked against the
   strength of the beams that meet it (IS 13920 Cl. 7.2.1), and its footing gets
   the forces the column hands on.
+- Concrete walls round a lift (core_wall.py) stand on a raft, so a building with
+  them always has one. They are made thicker until they pass.
 - Beams in the ground (tie_beams.py): plinth beams with the forces of the frame,
   all of them with the tie force where one is needed. Foundation tie beams go
   between footings, so none is left between two columns on a shared footing.
@@ -43,6 +45,7 @@ from collections import OrderedDict
 from typing import Any
 
 import building
+import core_wall
 import footing_edge
 import footing_pad
 import foundations
@@ -564,6 +567,7 @@ def _raft_design(b: dict[str, Any], r: dict[str, Any], forms: dict[str, dict[str
                      **{f"{k}{load}": sign[k] * (need.get(f"m{k}{load}") or 0.0) for k in "xy" for load in ("Dead", "Live")},
                      "eqAxial": eq.get("axial") or 0.0, "eqX": eq.get("mx") or 0.0, "eqY": eq.get("my") or 0.0})
     lines = [[round(sum(gaps[:k]), 4) for k in range(len(gaps) + 1)] for gaps in (b["xs"], b["ys"])]
+    cols += [_core_on_raft(b, r, one, lines) for one in r["lifts"] if one["core"]]
     asked = {**{k: need[k] for k in ("fck", "fy", "cover", "sbc", "depth")}, "water": b.get("water"), "columns": cols, "xs": lines[0], "ys": lines[1],
              "rooms": sorted(map(list, building._heights(b))), "limits": limits}
     key = "raft" + json.dumps(asked, sort_keys=True)
@@ -578,6 +582,43 @@ def _raft_design(b: dict[str, Any], r: dict[str, Any], forms: dict[str, dict[str
     shape = d["shape"]
     return {"columns": [c["id"] for c in r["columns"]], "way": "raft", "design": d,
             "rect": (min(s[0] for s in shape), min(s[1] for s in shape), max(s[2] for s in shape), max(s[3] for s in shape))}
+
+
+def _core_on_raft(b, r, one, lines) -> dict[str, Any]:
+    """The concrete walls of a lift as one more thing that stands on the raft."""
+    plan, core = core_wall.on_plan(lift.well(b, one), one["end"], one["core"]["thick"]), one["core"]
+    x1, y1, x2, y2 = plan["outer"]
+    place = [round((x1 + x2) / 2, 4), round((y1 + y2) / 2, 4)]
+    forces = r["frame"]["cores"][one["id"]][0]
+    own = sum(core["own"])
+    lean = [own * (plan["middle"][n] - place[n]) + core["hang"] * (plan["backAt"][n] - place[n]) for n in (0, 1)]
+    moves = [core["live"] * (plan["backAt"][n] - place[n]) for n in (0, 1)]
+    return {"id": one["id"], "walls": True, "place": place, "at": [min(range(len(ax)), key=lambda k: abs(ax[k] - v)) for ax, v in zip(lines, place)],
+            "colB": round(1000 * (x2 - x1)), "colD": round(1000 * (y2 - y1)), "pDead": building._r(own + core["hang"]), "pLive": building._r(core["live"]),
+            "xDead": building._r(lean[0]), "yDead": building._r(lean[1]), "xLive": building._r(moves[0]), "yLive": building._r(moves[1]), "eqAxial": 0.0,
+            # The raft adds 30% of the other way itself, so this is the largest of one way.
+            "eqX": building._r(max(f["mx"] for f in forces)), "eqY": building._r(max(f["my"] for f in forces))}
+
+
+def _core_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], thick: float | None) -> dict[str, Any]:
+    """The concrete walls round a lift, with the forces of the frame analysis. thick: of the raft, mm."""
+    core = one["core"]
+    plan = core_wall.on_plan(lift.well(b, one), one["end"], core["thick"])
+    s, u = plan["section"], plan["along"]
+    v = "y" if u == "x" else "x"
+    count = len(core["own"])
+    near = r["total"]["perArea"] * (s["B"] + 2 * s["H"]) * core_wall.NEAR
+    storeys = [{"forces": [{"mu": f["m" + u], "mv": f["m" + v], "vu": f["v" + u], "vv": f["v" + v]} for f in r["frame"]["cores"][one["id"]][k]],
+                "dead": sum(core["own"][k:]) + core["hang"], "live": core["live"], "near": near * (count - k), "lean": (core["hang"] + core["live"]) * (s["v"] - s["t"] / 2)} for k in range(count)]
+    d = core_wall.design({"wide": one["well"][0], "deep": one["well"][1], "thick": core["thick"], "tall": [r["tall"][0] + r["footDepth"], *r["tall"][1:count]], "up": one["up"], "storeys": storeys,
+                          "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or building.FY, "ductile": b["zone"] != "II", "raft": thick})
+    low = r["frame"]["cores"][one["id"]][0]
+    bars = [{"label": a, "text": t} for a, t in d["bars"]]
+    ways = r["frame"]["sway"]["directions"]
+    bars.append({"label": "Share of the earthquake", "text": f"up to {100 * ways['x']['walls']:.0f}% across the plan and {100 * ways['y']['walls']:.0f}% down it"})
+    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form", "zone", "ties", "upright", "ends", "level", "high")}, "bars": bars, "fails": _failing(d["checks"]),
+            "wallsAt": [[round(x, 3) for x in w] for w in plan["walls"]], "wallThick": core["thick"],
+            "forces": {"moment": round(max(max(f["mx"], f["my"]) for f in low)), "shear": round(max(max(f["vx"], f["vy"]) for f in low))}}
 
 
 def _say_raft(r: dict[str, Any], sbc: float) -> dict[str, Any]:
@@ -674,22 +715,12 @@ def _stair_design(b: dict[str, Any], one: dict[str, Any], clock: Clock) -> tuple
 
 def _lift_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any]) -> dict[str, Any]:
     d = lift.design(one, r["tall"][0], b.get("fck") or building.FCK, b.get("fy") or building.FY, building.ground(b)["sbc"], b.get("water"))
-    left, top, right, bottom = _well(b, one)
+    left, top, right, bottom = lift.well(b, one)
     x, y, wall = (left + right) / 2, (top + bottom) / 2, lift.PIT_WALL / 1000
     long, wide = right - left + 2 * wall, bottom - top + 2 * wall
-    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form", "outer", "floor", "low")}, "fails": _failing(d["checks"]), "bars": [{"label": a, "text": t} for a, t in d["bars"]],
+    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form", "outer", "floor", "low")}, "fails": _failing(d["checks"]),
+            "bars": [{"label": a, "text": "Concrete on the back and both sides, brick at the door. See the lift walls" if a == "Walls round the well" and one["core"] else t} for a, t in d["bars"]],
             "rect": [round(v, 3) for v in (x - long / 2, y - wide / 2, x + long / 2, y + wide / 2)]}
-
-
-def _well(b, one) -> tuple[float, float, float, float]:
-    """The clear inside of a well on the plan, m: left, top, right, bottom."""
-    (i, j), (p, q) = one["room"]
-    left, top, right, bottom = sum(b["xs"][:i]), sum(b["ys"][:j]), sum(b["xs"][:p + 1]), sum(b["ys"][:q + 1])
-    down, a, half = one["end"] in ("top", "bottom"), one["start"], lift.WALL / 2
-    low, high = (left, top) if down else (top, left)
-    end = {"top": top, "left": left, "bottom": bottom - one["run"], "right": right - one["run"]}[one["end"]]
-    across, along = (low + a + half, low + a + one["zone"] - half), (end + half, end + one["run"] - half)
-    return (across[0], along[0], across[1], along[1]) if down else (along[0], across[0], along[1], across[1])
 
 
 def _pits(r: dict[str, Any], parts: list[dict[str, Any]]) -> None:
@@ -763,6 +794,10 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         grow.update(more)
     for one in r["lifts"]:
         add("lift", one["id"], False, _lift_design(b, r, one), {}, f"{one['people']} people", title="Lift")
+        if one["core"]:
+            name, now = one["id"][:-1] + "w", one["core"]["thick"]
+            if add("core", name, False, _core_design(b, r, one, None), {}, f"{now} mm walls", title="Lift walls") and now < core_wall.THICK[-1]:
+                grow[name] = [core_wall.THICK[core_wall.THICK.index(now) + 1]]
     for one in r["tanks"]:
         d = tank.design(one, b.get("fck") or building.FCK, b.get("fy") or building.FY)
         add("tank", one["id"], False, {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form")}, "fails": _failing(d["checks"]), "bars": [{"label": a, "text": t} for a, t in d["bars"]]},
@@ -824,6 +859,9 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
                              "design": d if d is p else {**p, **{k: d[k] for k in ("verdict", "reason", "use", "bars", "fails", "base", "thick", "kg")}, "line": "lean", "send": {**p["send"], **d["send"]}}}}
     forms = {name: p["send"] for name, p in single.items()}
     asked = b.get("foot") or "auto"
+    cores = [one for one in r["lifts"] if one["core"]]
+    if cores:  # they would turn over on a footing of their own
+        asked = "raft"
     bases = foundations.arrange(columns, lambda ids, way, widest: _shared_design(ids, way, widest, forms, at, clock), "auto" if asked == "raft" else asked) if columns and asked != "raft" else [c["base"] for c in columns.values()]
     bases = [*bases, *edge]
     r["raft"] = None
@@ -832,7 +870,7 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
         one = _raft_design(b, r, forms, at, limits, clock)
         if one and (asked == "raft" or one["design"]["verdict"] == "SAFE"):
             bases = [one]
-            r["raft"] = "asked" if asked == "raft" else "needed"
+            r["raft"] = "walls" if cores else "asked" if asked == "raft" else "needed"
         elif asked == "raft":
             r["raft"] = "impossible"
     straps = {t["id"]: t for x in edge for t in x.get("straps", [])}
@@ -869,6 +907,14 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
     spare |= {t["id"] for t in r["ties"] if t["kind"] == "tie" and any(t["from"] == s["from"] and t["to"] == s["to"] for s in straps.values())}  # the strap ties them
     r["ties"] = [t for t in r["ties"] if t["id"] not in spare] + list(straps.values())
     out = [p for p in out if p["id"] not in spare] + [_strap_part(t) for t in straps.values()]
+    for one in cores:
+        name = one["id"][:-1] + "w"
+        p = next(p for p in out if p["id"] == name)
+        if r["raft"] == "walls":
+            p.update(_core_design(b, r, one, bases[0]["design"]["thick"]))
+        elif p["verdict"] == "SAFE":
+            p.update(verdict="UNSAFE", reason="Concrete lift walls need one slab under the whole building (raft), and it cannot be worked out for this plan.",
+                     fails=[*p["fails"], {"name": "Raft under the lift walls", "status": "UNSAFE", "required": None, "provided": None, "unit": ""}])
     r["clashes"] = []
     for g, i, j in foundations.clashes(bases):
         r["clashes"].append({"a": names[j], "b": names[i], "gap": round(g * 1000)})
@@ -996,6 +1042,10 @@ def _sway_todo(sway) -> dict[str, Any]:
     worst = f"one part in {1 / sway['drift']:.0f} of a floor's height, and the limit is one in {limit:.0f} (IS 1893 Cl. 7.11.1)"
     if sway["drift"] > frame.DRIFT_LIMIT:
         return {"name": "Frame analysis of the whole building", "done": False, "text": f"Done, but the building moves too far sideways in an earthquake: {worst}. Use bigger columns or deeper beams."}
+    if sway["twist"] > frame.TWIST_LIMIT and any("walls" in one for one in sway["directions"].values()):
+        return {"name": "Frame analysis of the whole building", "done": False,
+                "text": "Done, and every part is designed for it, but the building twists: one side moves more than 1.5 times as far as the other (IS 1893 Table 5). The concrete lift walls are far from the middle. "
+                        "Put the lift nearer the middle of the plan, use brick walls round it, or have an engineer check it."}
     if sway["twist"] > frame.TWIST_LIMIT:
         return {"name": "Frame analysis of the whole building", "done": False,
                 "text": "Done, but the building twists: one side moves more than 1.5 times as far as the other (IS 1893 Table 5). Make the plan or the columns more even, or have an engineer check it."}
@@ -1003,9 +1053,9 @@ def _sway_todo(sway) -> dict[str, Any]:
 
 
 def _foot_todo(r, parts) -> dict[str, Any]:
-    if r.get("raft") in ("asked", "needed"):
+    if r.get("raft") in ("asked", "needed", "walls"):
         slab = next(p for p in parts if p.get("shape"))
-        why = "One slab under the whole building, because separate or shared footings would touch or not pass on this soil. " if r["raft"] == "needed" else "One slab under the whole building. "
+        why = "One slab under the whole building, because the concrete lift walls need it to stand on. " if r["raft"] == "walls" else "One slab under the whole building, because separate or shared footings would touch or not pass on this soil. " if r["raft"] == "needed" else "One slab under the whole building. "
         return {"name": "Raft foundation", "done": False, "text": why + ("It passes its own checks" if slab["state"] == "ok" else slab["reason"].rstrip(".")) +
                 ". It is worked out as a stiff slab, strip by strip (IS 2950). An engineer should confirm it with a plate analysis and the soil report, and check how much the building settles."}
     name = "Room between the footings"
@@ -1046,7 +1096,7 @@ def _todo(b, r, parts) -> list[dict[str, Any]]:
 
 def advice(kind: str, form: dict[str, Any]) -> dict[str, Any]:
     """How to make one part safe, or cheaper if it is safe already."""
-    if kind in ("tie", "stair", "lift"):  # no design page of their own
+    if kind in ("tie", "stair", "lift", "core"):  # no design page of their own
         return {"suggestions": None, "economy": None}
     kind = "slab" if kind == "balcony" else kind
     full = ANSWER[kind](request(kind, form))

@@ -77,6 +77,17 @@ def weights(kg: float) -> dict[str, float]:
     return {"car": car * G / 1000, "still": still, "load": load, "fall": 4 * (car + kg) * G / 1000}
 
 
+def well(b, one) -> tuple[float, float, float, float]:
+    """The clear inside of a well on the plan, m: left, top, right, bottom."""
+    (i, j), (p, q) = one["room"]
+    left, top, right, bottom = sum(b["xs"][:i]), sum(b["ys"][:j]), sum(b["xs"][:p + 1]), sum(b["ys"][:q + 1])
+    down, a, half = one["end"] in ("top", "bottom"), one["start"], WALL / 2
+    low, high = (left, top) if down else (top, left)
+    end = {"top": top, "left": left, "bottom": bottom - one["run"], "right": right - one["run"]}[one["end"]]
+    across, along = (low + a + half, low + a + one["zone"] - half), (end + half, end + one["run"] - half)
+    return (across[0], along[0], across[1], along[1]) if down else (along[0], across[0], along[1], across[1])
+
+
 def _slab(name: str, mu: float, thick: int, cover: int, fck: float, fy: float) -> tuple[dict[str, Any], int, int]:
     """Bars for a moment per metre: the check, the bar and its spacing."""
     for dia in (10, 12, 16):

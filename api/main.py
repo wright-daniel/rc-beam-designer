@@ -414,7 +414,7 @@ class BuildingInput(BaseModel):
     goneBeams: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, storey]")
     ties: Optional[Literal["auto", "all", "own"]] = Field(None, description="Beams in the ground: where needed, everywhere, or only those in tieSet")
     tieSet: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, 1 added or 0 left out]")
-    lifts: list[tuple[int, int, str, int, int]] = Field(default_factory=list, description="[i, j, wall behind it, side 0 or 1, people]; 0 people is the usual size")
+    lifts: list[tuple[int, int, str, int, int] | tuple[int, int, str, int, int, str]] = Field(default_factory=list, description="[i, j, wall behind it, side 0 or 1, people, walls]; 0 people is the usual size, walls are brick (as when left out) or concrete")
     tanks: list[tuple[int, int, int, Literal["plastic", "concrete"]]] = Field(default_factory=list, description="[i, j, litres, kind] water tanks on the roof; 0 litres is a day's water")
     wind: Optional[int] = Field(None, description="Basic wind speed of the place, m/s (IS 875-3 Annex A). Left out: 50 is assumed")
     site: Optional[Literal["open", "few", "town"]] = Field(None, description="What stands around the building")

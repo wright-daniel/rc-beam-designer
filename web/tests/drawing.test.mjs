@@ -86,3 +86,22 @@ test('the lift is on the plan and cut through, and its picture uses inks every d
   const file = (await vite.ssrLoadModule('/src/dxf.ts')).buildingDxf(d, wish, { project: '', member: 'Test', preparedBy: '' })
   assert.match(file, /LF1/)
 })
+
+test('concrete lift walls are drawn with every bar inside the concrete, and reach the AutoCAD file and the cost', async () => {
+  const wish = { ...input, stairs: [], lifts: [[2, 0, 'top', 'right', 6, 'concrete']], footDepth: 3 }
+  const d = JSON.parse(execFileSync('python3', ['-c', 'import json, sys, building_design as d; print(json.dumps(d.design(json.load(sys.stdin))))'], { cwd: root, input: JSON.stringify(wish), maxBuffer: 1e8 }))
+  const part = d.parts.find((p) => p.kind === 'core')
+  const { wallCut, wallPicture, wellLines } = await vite.ssrLoadModule('/src/liftDrawing.ts')
+  const cut = wallCut(d.loads.lifts[0], part)
+  for (const o of cut.dots) assert.ok(cut.walls.some(([a, b, c, e]) => o.x - o.dia / 2 > a && o.x + o.dia / 2 < c && o.y - o.dia / 2 > b && o.y + o.dia / 2 < e), `bar at ${o.x}, ${o.y}`)
+  assert.equal(cut.dots.filter((o) => o.dia === part.ends[1]).length >= 4 * part.ends[0], true)
+  // The page and the engine put the walls in the same place.
+  const lines = (gaps) => gaps.reduce((out, g) => [...out, out.at(-1) + g], [0])
+  const mine = wellLines(d.loads.lifts[0], lines(wish.xs), lines(wish.ys)).walls
+  const area = (r) => (r[2] - r[0]) * (r[3] - r[1])
+  assert.deepEqual(mine.map((r) => area(r).toFixed(2)), part.wallsAt.map((r) => area(r).toFixed(2)))
+  mine[0].forEach((v, k) => assert.ok(Math.abs(v - part.wallsAt[0][k]) < 0.002))
+  assert.ok(wallPicture(d.loads.lifts[0], part).dots.length > 20)
+  const file = (await vite.ssrLoadModule('/src/dxf.ts')).buildingDxf(d, wish, { project: '', member: 'Test', preparedBy: '' })
+  assert.match(file, /CONCRETE LIFT WALLS/)
+})

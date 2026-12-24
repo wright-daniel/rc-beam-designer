@@ -35,7 +35,12 @@ Wind (wind.py): the same frames pushed by the wind each way. It has the load
 factors of the earthquake and never acts with it, so each force is the larger
 of the two.
 
-Not covered: stairs as braces (only their weight), lift walls, the stiffness of brick walls, floors
+Concrete lift walls (core_wall.py) stand beside the frames and share both. Each
+push is worked out with the walls held firmly at the foot and with them rocking
+on the soil, and the frames alone also take a quarter of the earthquake
+(IS 1893 Cl. 7.2.7). The larger force counts everywhere.
+
+Not covered: stairs as braces (only their weight), the stiffness of brick walls, floors
 that are not one stiff plate, shaking in more than one mode, sinking supports.
 
 Units: kN, m. Moments in a beam are positive when it sags.
@@ -46,7 +51,9 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import core_wall
 import earthquake as quake
+import lift
 import wind
 
 BEAM_CRACKED, COLUMN_CRACKED = 0.35, 0.70
@@ -312,7 +319,7 @@ def analyse(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
                             "leanX": max(g["xDead"], key=abs), "leanY": max(g["yDead"], key=abs),
                             "eqAxial": q["axial"], "eqX": q["x"], "eqY": q["y"], "baseX": q["baseX"], "baseY": q["baseY"]})
         result["columns"][c["id"]] = storeys
-    return {**result, "sway": lateral["sway"]}
+    return {**result, "sway": lateral["sway"], "cores": lateral["cores"]}
 
 
 def _floor(here, level, d, loads, held, ei_col, e, tall, lowest, top, gravity, spans) -> None:
@@ -441,6 +448,16 @@ def _sideways(b, r, beams, plinths, on_ground, cols, side, top, held, e, tall, x
     weight = [0.0] * floors
     centre = [[0.0, 0.0] for _ in range(floors)]
     carried = [0.0] * floors
+    walls = [(one, core_wall.on_plan(lift.well(b, one), one["end"], one["core"]["thick"])) for one in r.get("lifts") or [] if one.get("core")]
+    for one, plan in walls:
+        core = one["core"]
+        for k, own in enumerate(core["own"]):
+            last = k == len(core["own"]) - 1
+            w = own / 2 + (core["hang"] + own / 2 if last else core["own"][k + 1] / 2)  # each storey half to the floor above it
+            weight[k] += w
+            carried[k] += w + (core["live"] if last else 0.0)
+            for n in (0, 1):
+                centre[k][n] += w * plan["middle"][n]
     for (i, j), c in cols.items():
         rows = c["storeys"] + [{"dead": 0.0, "live": 0.0, "counted": 0.0}]
         for k in range(top[(i, j)]):
@@ -473,20 +490,16 @@ def _sideways(b, r, beams, plinths, on_ground, cols, side, top, held, e, tall, x
                    if (t["from"][1] == t["to"][1]) == (d == "x") and t["from"][1 if d == "x" else 0] == n]
             lines.append((d, y_at[n] if d == "x" else x_at[n], Line(columns, on)))
 
-    # Each floor: moves along x, along y and turns. A line at y moves by ux - turn y, one at x by uy + turn x.
-    full = [[0.0] * (3 * floors) for _ in range(3 * floors)]
-    for d, at, line in lines:
-        way, arm = (0, -at) if d == "x" else (1, at)
-        for p in range(line.top):
-            for q in range(line.top):
-                k = line.stiff[p][q]
-                full[3 * p + way][3 * q + way] += k
-                full[3 * p + way][3 * q + 2] += k * arm
-                full[3 * p + 2][3 * q + way] += k * arm
-                full[3 * p + 2][3 * q + 2] += k * arm * arm
+    # The frames alone, and with the lift walls held firmly or rocking: the name, all that resists, the share of the push, its stiffness.
+    ways: list[tuple[str, list, float, list[list[float]]]] = [("", lines, 1.0, _stiffness(lines, floors))]
+    if walls:
+        ways = [("alone", lines, core_wall.FRAMES, ways[0][3])]
+        for how in ("rocking", "firm"):
+            more = [*lines, *(x for one, plan in walls for x in _cores(one, plan, tall, e, r["ground"]["sbc"], how == "rocking"))]
+            ways.append((how, more, 1.0, _stiffness(more, floors)))
 
     sway: dict[str, Any] = {"directions": {}, "limit": DRIFT_LIMIT}
-    runs: list[tuple[str, list[list[float]]]] = []
+    runs: list[tuple[str, list[float], list]] = []
     for d, way in (("x", 0), ("y", 1)):
         total, h = sum(weight), heights[-1]
         period = min(0.075 * h ** 0.75, 0.09 * h / size[d] ** 0.5)
@@ -496,49 +509,63 @@ def _sideways(b, r, beams, plinths, on_ground, cols, side, top, held, e, tall, x
         base = max(ah, least) * total
         squares = [w * z * z for w, z in zip(weight, heights)]
         push = [base * s / sum(squares) for s in squares]
-        # The line through which a push does not twist the building: hold the floors straight and see where the lines push back.
-        only = [[full[3 * p + way][3 * q + way] for q in range(floors)] for p in range(floors)]
-        straight = solve(only, [push])[0]
-        back = [(at, sum(sum(k * m for k, m in zip(row, straight)) for row in line.stiff)) for dd, at, line in lines if dd == d]
-        stiff_at = sum(at * f for at, f in back) / sum(f for _, f in back)
         other = 1 - way
         wide = size["y" if d == "x" else "x"]
-        apply = []
-        for rule in (0, 1, 2):  # the last one through the centre of the weight, only to see how far the plan itself twists
-            v = [0.0] * (3 * floors)
-            for k, f in enumerate(push):
-                off = centre[k][other] - stiff_at
-                turn = 1.0 if off >= 0 else -1.0
-                arm = stiff_at + (1.5 * off + turn * 0.05 * wide, off - turn * 0.05 * wide, off)[rule]
-                v[3 * k + way] = f
-                v[3 * k + 2] = f * (-arm if d == "x" else arm)
-            apply.append(v)
-        *moved, plain = solve(full, apply)
-        for m in moved:
-            runs.append((d, m))
-        off = max(abs(centre[k][other] - stiff_at) for k in range(floors))
-        sway["directions"][d] = {"push": push, "base": base, "share": max(ah, least), "period": period, "weight": total, "offCentre": off,
-                                 "twist": _twist(d, plain, lines, floors, way),
-                                 **_drift(d, moved, lines, floors, tall, push, carried, way)}
+        out = None
+        for how, on, part, full in ways:
+            # The line through which a push does not twist the building: hold the floors straight and see where the lines push back.
+            only = [[full[3 * p + way][3 * q + way] for q in range(floors)] for p in range(floors)]
+            straight = solve(only, [push])[0]
+            back = [(at, sum(sum(k * m for k, m in zip(row, straight)) for row in line.stiff), line) for dd, at, line in on if dd == d]
+            stiff_at = sum(at * f for at, f, _ in back) / sum(f for _, f, _ in back)
+            apply = []
+            for rule in (0, 1, 2):  # the last one through the centre of the weight, only to see how far the plan itself twists
+                v = [0.0] * (3 * floors)
+                for k, f in enumerate(push):
+                    off = centre[k][other] - stiff_at
+                    turn = 1.0 if off >= 0 else -1.0
+                    arm = stiff_at + (1.5 * off + turn * 0.05 * wide, off - turn * 0.05 * wide, off)[rule]
+                    v[3 * k + way] = part * f
+                    v[3 * k + 2] = part * f * (-arm if d == "x" else arm)
+                apply.append(v)
+            *moved, plain = solve(full, apply)
+            runs += [(d, m, on) for m in moved]
+            if how == "alone":
+                continue
+            off = max(abs(centre[k][other] - stiff_at) for k in range(floors))
+            one = {"push": push, "base": base, "share": max(ah, least), "period": period, "weight": total, "offCentre": off,
+                   "twist": _twist(d, plain, lines, floors, way), **_drift(d, moved, lines, floors, tall, push, carried, way)}
+            if walls:
+                one["walls"] = min(max(sum(f for _, f, line in back if isinstance(line, core_wall.Core)) / sum(f for _, f, _ in back), 0.0), 1.0)
+            if out:  # keep the worse of the two ways to hold the walls
+                worse = max(one, out, key=lambda x: x["drift"])
+                one = {**worse, "twist": max(one["twist"], out["twist"]), "stability": max(one["stability"], out["stability"]), "walls": max(one["walls"], out["walls"])}
+            out = one
+        sway["directions"][d] = out
     blow = sway["wind"] = wind.push(b, r["tall"], _faces(cols, top, x_at, y_at, floors), {"x": len(y_at), "y": len(x_at)}, importance > 1, r["parapet"])
     for d, way in (("x", 0), ("y", 1)):
         one, v = blow["directions"][d], [0.0] * (3 * floors)
         for k, (f, arm) in enumerate(zip(one["push"], one["at"])):
             v[3 * k + way] = f
             v[3 * k + 2] = f * (-arm if d == "x" else arm)
-        moved = solve(full, [v])[0]
-        runs.append((d + "Wind", moved))
-        top_moves = max(abs(moved[3 * (line.top - 1) + way] + (-at if d == "x" else at) * moved[3 * (line.top - 1) + 2]) / sum(tall[:line.top]) for own, at, line in lines if own == d)
-        one.update(sway=wind.STIFFER * top_moves, worse=one["total"] > sway["directions"][d]["base"], stability=_drift(d, [moved], lines, floors, tall, one["push"], carried, way)["stability"])
+        got = [(solve(full, [v])[0], on) for how, on, _, full in ways if how != "alone"]
+        runs += [(d + "Wind", moved, on) for moved, on in got]
+        top_moves = max(abs(moved[3 * (line.top - 1) + way] + (-at if d == "x" else at) * moved[3 * (line.top - 1) + 2]) / sum(tall[:line.top]) for moved, _ in got for own, at, line in lines if own == d)
+        one.update(sway=wind.STIFFER * top_moves, worse=one["total"] > sway["directions"][d]["base"], stability=max(_drift(d, [moved], lines, floors, tall, one["push"], carried, way)["stability"] for moved, _ in got))
     blow["sway"] = max(one["sway"] for one in blow["directions"].values())
     columns: dict[Any, dict[str, float]] = {(at, k): {"axial": 0.0, "x": 0.0, "y": 0.0, "baseX": 0.0, "baseY": 0.0} for at, n in top.items() for k in range(1, n + 1)}
     out_beams: dict[Any, tuple[float, float]] = {}
     each: dict[str, dict[Any, list[float]]] = {"x": {}, "y": {}, "xWind": {}, "yWind": {}}
-    for d, m in runs:
+    cores: dict[str, dict[str, dict[str, list[list[float]]]]] = {}  # name: way of the push: way of the walls: moment and shear at each storey
+    for d, m, on in runs:
         axial: dict[Any, float] = {}
-        for own, at, line in lines:
+        for own, at, line in on:
             way, arm = (0, -at) if own == "x" else (1, at)
             got = line.forces([m[3 * k + way] + arm * m[3 * k + 2] for k in range(line.top)])
+            if "core" in got:
+                most = cores.setdefault(line.name, {}).setdefault(d, {}).setdefault(own, [[0.0, 0.0] for _ in range(line.top)])
+                for row, moment, shear in zip(most, got["core"]["moment"], got["core"]["shear"]):
+                    row[:] = max(row[0], abs(moment)), max(row[1], abs(shear))
             for (at_col, k), f in got["columns"].items():
                 axial[(at_col, k)] = axial.get((at_col, k), 0.0) + f["axial"]
                 c = columns[(at_col, max(k, 1))]
@@ -559,9 +586,52 @@ def _sideways(b, r, beams, plinths, on_ground, cols, side, top, held, e, tall, x
     sway.update({k: max(v[k] for v in both) for k in ("drift", "stability", "twist")})
     sway["stability"] = max(sway["stability"], *(one["stability"] for one in blow["directions"].values()))
     sway["moves"] = sway["stability"] > SWAY_LIMIT
-    return {"beams": out_beams, "columns": columns, "sway": sway}
+    return {"beams": out_beams, "columns": columns, "sway": sway, "cores": {name: _together(got) for name, got in cores.items()}}
 
 
+def _stiffness(lines, floors) -> list[list[float]]:
+    """Each floor: moves along x, along y and turns. A line at y moves by ux - turn y, one at x by uy + turn x."""
+    full = [[0.0] * (3 * floors) for _ in range(3 * floors)]
+    for d, at, line in lines:
+        way, arm = (0, -at) if d == "x" else (1, at)
+        for p in range(line.top):
+            for q in range(line.top):
+                k = line.stiff[p][q]
+                full[3 * p + way][3 * q + way] += k
+                full[3 * p + way][3 * q + 2] += k * arm
+                full[3 * p + 2][3 * q + way] += k * arm
+                full[3 * p + 2][3 * q + 2] += k * arm * arm
+    return full
+
+
+def _cores(one, plan, tall, e, sbc, rocking) -> list[tuple[str, float, core_wall.Core]]:
+    """The walls of one lift as two lines, one each way."""
+    s, out = plan["section"], []
+    for d, n in (("x", 1), ("y", 0)):
+        way = "u" if d == plan["along"] else "v"
+        turn = core_wall.turning(s, way, STIFF_SOIL * sbc) if rocking else None
+        at = plan["push" if way == "u" else "middle"][n]
+        out.append((d, at, core_wall.Core(one["id"], tall[:len(one["core"]["own"])], core_wall.CRACKED * e * s["iu" if way == "u" else "iv"],
+                                          core_wall.SHEAR_MODULUS * e * s["shearU" if way == "u" else "shearV"], turn)))
+    return out
+
+
+def _together(got) -> list[list[dict[str, float]]]:
+    """For every storey the forces of the lift walls that act at the same time: moment and shear along x and along y."""
+    storeys = len(next(iter(next(iter(got.values())).values())))
+    none = {"x": [[0.0, 0.0]] * storeys, "y": [[0.0, 0.0]] * storeys}
+    out = []
+    for k in range(storeys):
+        rows = []
+        for main, other in (("x", "y"), ("y", "x")):
+            a, z = got.get(main, none), got.get(other, none)
+            rows.append({f"{w}{d}": a[d][k][n] + quake.OTHER_WAY * z[d][k][n] for n, w in enumerate("mv") for d in "xy"})
+        rows += [{f"{w}{d}": got[g][d][k][n] for n, w in enumerate("mv") for d in "xy"} for g in ("xWind", "yWind") if g in got]
+        out.append(rows)
+    return out
+
+
+STIFF_SOIL = 120  # kN/m3 for every kN/m2 of safe pressure, as in raft.py
 WALL_OUT = 0.15  # m from the column lines to the face of the outer walls
 
 

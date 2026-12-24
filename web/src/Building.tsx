@@ -291,7 +291,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
       return fail('This could not be worked out. Check the boxes marked red, then try again.')
     }
   }
-  const mainFor = (p: Pick2): Pick => (p.kind === 'footing' ? { kind: 'column', id: p.id.split('/')[0].split('-')[0] } : { kind: p.kind, id: p.id })
+  const mainFor = (p: Pick2): Pick => (p.kind === 'footing' ? { kind: 'column', id: p.id.split('/')[0].split('-')[0] } : p.kind === 'core' ? { kind: 'lift', id: p.id.replace(/w$/, 'e') } : { kind: p.kind, id: p.id })
   function show(p: Pick2) {
     const stair = p.kind === 'stair' && loads?.stairs.find((s) => s.id === p.id)
     if (stair && !stair.levels.some((l) => l.level === level)) setLevel(stair.levels[0].level)
@@ -742,7 +742,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               )}
             </div>
             <Legend looks={['ok', 'mine', 'check', 'fail', 'wait']} />
-            {(level === 1 || ground) && <p className="row-note">{loads?.raft === 'needed' || loads?.raft === 'asked' ? 'The dotted outline is the raft, one slab under the whole building.' : 'The dotted squares are the footings.'}{EDGES.some(([k]) => form[k]) && ' The long dashes are your plot line.'} Tap a column to see why its footing stands where it does.</p>}
+            {(level === 1 || ground) && <p className="row-note">{loads?.raft === 'needed' || loads?.raft === 'asked' || loads?.raft === 'walls' ? 'The dotted outline is the raft, one slab under the whole building.' : 'The dotted squares are the footings.'}{EDGES.some(([k]) => form[k]) && ' The long dashes are your plot line.'} Tap a column to see why its footing stands where it does.</p>}
           </section>
           <div className="card form">
             <SaveRow meta={meta} setMeta={setMeta} onSave={onSave} note={note} />

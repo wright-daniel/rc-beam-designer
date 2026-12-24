@@ -12,7 +12,7 @@ import type { Ink, Picture } from './footingSection'
 import { edgeOf } from './status'
 import { floorName } from './grid'
 import { SITES, SOIL_KINDS, USES, WALLS } from './names'
-import { liftPicture, wellLines } from './liftDrawing'
+import { liftPicture, wallPicture, wellLines } from './liftDrawing'
 import { pieces, planLines } from './stairShape'
 import { beamEnds, columnLines, gridAt, gridLines, layouts, onColumns, storeyNames } from './planLines'
 import { STATUS, nameOf, unitOf } from './cost'
@@ -84,9 +84,9 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
     label('UP', X((lines.opening[0] + lines.opening[2]) / 2), Y((lines.opening[1] + lines.opening[3]) / 2))
   }
   for (const l of design.loads.lifts.filter((l) => l.levels.some((v) => v.level === storey))) {
-    const { opening, inside, car } = wellLines(l, gridLines(input.xs), gridLines(input.ys))
+    const { opening, inside, car, walls } = wellLines(l, gridLines(input.xs), gridLines(input.ys))
     doc.setDrawColor(...colour(`lift ${l.id}`)).setLineWidth(0.15)
-    for (const [a, b, c, d] of [opening, inside, car]) doc.rect(X(a), Y(b), (c - a) * scale, (d - b) * scale)
+    for (const [a, b, c, d] of [opening, inside, car, ...walls]) doc.rect(X(a), Y(b), (c - a) * scale, (d - b) * scale)
     doc.setFontSize(5.5).setTextColor(60)
     label('LIFT', X((car[0] + car[2]) / 2), Y((car[1] + car[3]) / 2))
   }
@@ -349,7 +349,7 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
 
   const lifts = kind('lift')
   if (lifts.length) {
-    heading(`${next++}. Lifts`, 'The walls of the well stand on the beams of each floor, and the lift hangs from the top. Sizes are the outline dimensions of IS 14665 and weights are usual ones: check them against the lift maker\'s drawing before building.')
+    heading(`${next++}. Lifts`, 'Brick walls of the well stand on the beams of each floor, and the lift hangs from the top. Sizes are the outline dimensions of IS 14665 and weights are usual ones: check them against the lift maker\'s drawing before building.')
     table(['Lift', 'Design', 'Used', 'Result'], lifts.map((p) => [p.id.replace('/e', ''), [...p.bars.map((x) => `${x.label}: ${x.text}`), ...(p.state === 'ok' ? [] : [p.reason])].join('\n'), used(p), STATE[p.state][0]]), [2], lifts)
     const p = liftPicture(loads.lifts[0], lifts[0], loads.tall)
     const s = Math.min(0.3, 110 / p.h)
@@ -357,6 +357,17 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(`Lift ${lifts[0].id.replace('/e', '')} from the side`, M, y + 3)
     picture(p, M, y + 5, s)
     y += p.h * s + 12
+  }
+
+  const cores = kind('core')
+  if (cores.length) {
+    heading(`${next++}. Concrete lift walls`, 'Three walls round the lift, on the raft, that share the earthquake and the wind with the frames (IS 13920 Cl. 10). They are designed once held firmly at the foot and once rocking on the soil. An engineer must check the beams that meet them, and confirm the clauses against the printed code.')
+    table(['Lift', 'Design', 'Used', 'Result'], cores.map((p) => [p.id.replace('/w', ''), [...p.bars.map((x) => `${x.label}: ${x.text}`), ...(p.state === 'ok' ? [] : [p.reason])].join('\n'), used(p), STATE[p.state][0]]), [2], cores)
+    const p = wallPicture(loads.lifts.find((l) => l.id.replace(/e$/, 'w') === cores[0].id)!, cores[0])
+    space(p.h * 0.3 + 14)
+    doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(`Lift walls ${cores[0].id.replace('/w', '')}, cut level`, M, y + 3)
+    picture(p, M, y + 5, 0.3)
+    y += p.h * 0.3 + 12
   }
 
   const tanks = kind('tank')

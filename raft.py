@@ -9,7 +9,8 @@ Input: rooms (the bays [i, j] that stand on the ground), xs and ys (m, places of
 the column lines), columns: each with id, at [i, j], colB (mm along x) and colD
 (mm along y), colBarDia, colBars, colFck, pDead, pLive and the moments xDead,
 xLive, yDead, yLive with their sign (positive presses towards larger x or y),
-eqAxial, eqX, eqY; shared fck, fy, cover, sbc, depth, water (m below ground or
+eqAxial, eqX, eqY; a lift with concrete walls comes in the same way, with "walls": true,
+its outer size as colB and colD, and its own place [x, y] in m; shared fck, fy, cover, sbc, depth, water (m below ground or
 None), and limits (left, top, right, bottom, m, or None) where it has to stop.
 
 Method
@@ -373,7 +374,7 @@ def _length(i, cols, D) -> tuple[float, float]:
     apart = 0.0
     for way in (0, 1):
         for line in {c["at"][1 - way] for c in cols}:
-            on = sorted(c["place"][way] for c in cols if c["at"][1 - way] == line)
+            on = sorted(c["place"][way] for c in cols if c["at"][1 - way] == line and not c.get("walls"))
             if len(on) > 1:
                 apart = max(apart, (on[-1] - on[0]) / (len(on) - 1))
     return apart, 1.75 / lam
@@ -394,7 +395,7 @@ def _try(i, cols, g, D, dia) -> dict[str, Any]:
     r["water"] = {"push": push, "hold": sum(c["pDead"] for c in cols) + cover * s["area"]}
     d2 = D - i["cover"] - 1.5 * dia
     r["transfers"] = [_transfer({**i, **c}, [{"p": case["p"][n], "mx": case["mx"][n], "my": case["my"][n]} for case in g["strength"]], 2 * min(e[2:]), 2 * min(e[:2]), c["colB"], c["colD"], D, d2)
-                      for n, (c, e) in enumerate(zip(cols, g["edges"]))]
+                      for n, (c, e) in enumerate(zip(cols, g["edges"])) if not c.get("walls")]  # the walls' bars are in core_wall.py
     r["checks"] = _checks(i, cols, g, r)
     r["verdictBreakdown"] = breakdown(r["checks"], _GROUPS)
     r["verdict"], r["verdictReason"] = verdict(r["verdictBreakdown"], "raft")
@@ -440,7 +441,7 @@ def _checks(i, cols, g, r) -> dict[str, dict[str, Any]]:
             if run - need < worst[0]:
                 worst = (run - need, need, run)
     c["anchorage"] = _check("Bars past the outer columns are long enough (Cl. 26.2.1)", "Anchorage", worst[1], worst[2], worst[2] >= worst[1], "mm", "≥", "Counts a 90° bend at the edge of the raft.", "Let the raft reach further out, or use thinner bars.")
-    full = [(t["bearing"] + 0.67 * i["fy"] * (t["have"] + t["extra"] * math.pi / 4 * col["colBarDia"] ** 2) / 1000, t, col) for t, col in zip(r["transfers"], cols)]
+    full = [(t["bearing"] + 0.67 * i["fy"] * (t["have"] + t["extra"] * math.pi / 4 * col["colBarDia"] ** 2) / 1000, t, col) for t, col in zip(r["transfers"], [c for c in cols if not c.get("walls")])]
     capacity, t, col = min(full, key=lambda x: x[0] / x[1]["pu"])
     c["transferBearing"] = _check("Column loads pass into the raft (Cl. 34.4)", "Load transfer", t["pu"], capacity, capacity >= t["pu"], "kN", "≥",
                                   f"Add {t['extra']} dowels of {col['colBarDia']} mm beside the bars of {col['id']}." if t["extra"] else "Concrete bearing plus the column bars.")
@@ -469,7 +470,7 @@ def _ground(i, cols, reach) -> dict[str, Any] | None:
 def design(inputs: dict[str, Any]) -> dict[str, Any] | None:
     """The cheapest raft that passes, or the one that comes nearest. None if a raft cannot be worked out for this plan."""
     i = dict(inputs)
-    cols = [{**c, "place": (i["xs"][c["at"][0]], i["ys"][c["at"][1]])} for c in i["columns"]]
+    cols = [{**c, "place": tuple(c.get("place") or (i["xs"][c["at"][0]], i["ys"][c["at"][1]]))} for c in i["columns"]]
     if any(len({c["at"][k] for c in cols}) < 2 for k in (0, 1)):
         return None
     deepest = max(THIN, min(THICK, STEP * math.floor(i["depth"] * 1000 / STEP + 1e-9)))
