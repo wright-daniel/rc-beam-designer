@@ -452,7 +452,8 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
         {buried}
         {columns.map((c) => {
           const state = lookOf(parts.get(partKey('column', c.id)))
-          const box = <rect className={`column ${state} ${is('column', c.id) ? 'picked' : ''}`} x={x(X[c.at[0]]) - 6} y={y(Y[c.at[1]]) - 6} width={12} height={12} />
+          const [w, h] = c.b === c.D ? [12, 12] : [c.b, c.D].map((v) => Math.max(7, (15 * v) / c.size)) // a mark, not to scale
+          const box = <rect className={`column ${state} ${is('column', c.id) ? 'picked' : ''}`} x={x(X[c.at[0]]) - w / 2} y={y(Y[c.at[1]]) - h / 2} width={w} height={h} />
           return tool === 'loads' ? (
             <g key={c.id} {...press(() => onPick({ kind: 'column', id: c.id }))} aria-label={`Column ${c.id}`}>
               <circle className="hit" cx={x(X[c.at[0]])} cy={y(Y[c.at[1]])} r={15} />{box}{flag(x(X[c.at[0]]), y(Y[c.at[1]]), state)}

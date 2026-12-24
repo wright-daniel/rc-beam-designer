@@ -55,7 +55,7 @@ export function beamCross(p: Barred, atColumn: boolean): Cross {
   return out
 }
 
-/** A rectangular column cut through, from its top left corner. */
+/** A rectangular column cut through, seen as on the plan, from its top left corner. */
 export function columnCross(p: Barred): Cross {
   const [b, D] = p.size.split('×').map((v) => parseFloat(v))
   const [count, dia] = layersOf(barText(p, 'Bars'))[0] ?? [4, 16]
@@ -122,7 +122,8 @@ export function placeOf(p: Part, loads: BuildingLoads): Place | null {
   const ends = (framed ? [framed.from, framed.to] : [null, null]).map((at, k) => {
     if (!at) return { name: '', width: 230, on: false }
     const other = !slanted(framed!) && list.some((o) => o !== m && !slanted(o) && (o.from[1] === o.to[1]) === across && String(k ? o.from : o.to) === String(at))
-    return { name: name(at), width: loads.columns.find((c) => String(c.at) === String(at))?.size ?? 230, on: other }
+    const c = loads.columns.find((o) => String(o.at) === String(at))
+    return { name: name(at), width: !c ? 230 : slanted(framed!) ? Math.min(c.b, c.D) : across ? c.b : c.D, on: other }
   })
   return { span: m.span * 1000, ends, onBeam: !framed }
 }

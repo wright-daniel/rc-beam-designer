@@ -20,7 +20,7 @@
     "floorFinish": [0, 40, "kN/m²"], "edgeLoad": [0, 100, "kN/m"], "liveLoad": [0, 50, "kN/m²"]
   },
   "column": {
-    "b": [150, 2000, "mm"], "D": [150, 2000, "mm"], "height": [1, 12, "m"], "cover": [15, 75, "mm"], "beamStrength": [1, 10000, "kN·m"],
+    "b": [150, 2000, "mm"], "D": [150, 2000, "mm"], "height": [1, 12, "m"], "cover": [15, 75, "mm"], "beamStrength": [1, 10000, "kN·m"], "beamStrengthX": [1, 10000, "kN·m"], "beamStrengthY": [1, 10000, "kN·m"],
     "pDead": [0, 20000, "kN"], "pLive": [0, 20000, "kN"], "mxDead": [0, 3000, "kN·m"], "mxLive": [0, 3000, "kN·m"],
     "myDead": [0, 3000, "kN·m"], "myLive": [0, 3000, "kN·m"], "eqAxial": [0, 10000, "kN"], "eqMx": [0, 5000, "kN·m"], "eqMy": [0, 5000, "kN·m"], "eqMxWith": [0, 5000, "kN·m"], "eqMyWith": [0, 5000, "kN·m"],
     "eqStoreys": [1, 10, "storeys"], "eqStoreyHeight": [2.4, 6, "m"], "eqBays": [1, 20, "bays"],

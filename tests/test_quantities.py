@@ -108,7 +108,7 @@ def test_footing_levels_come_from_the_design(deep):
 
 
 def test_digging_counts_ground_shared_by_pits_once():
-    column = lambda name, at: {"id": name, "at": at, "size": 300}  # noqa: E731
+    column = lambda name, at: {"id": name, "at": at, "size": 300, "b": 300, "D": 300}  # noqa: E731
     foot = lambda name, x: {"kind": "footing", "id": f"{name}/f", "columns": [name], "rect": [x - 1, -1, x + 1, 1], "thick": 400, "levels": {"top": -1.1, "bottom": -1.5, "bed": -1.6}}  # noqa: E731
     plan = {"xs": [2.5], "ys": []}
     r = {"footDepth": 1.5, "columns": [column("A1", [0, 0]), column("B1", [1, 0])], "ties": []}

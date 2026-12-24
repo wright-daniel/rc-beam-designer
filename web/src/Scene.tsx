@@ -212,16 +212,16 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     const rough = Math.min(0.4, footDepth / 2) // a footing until its design is there
     for (const c of loads.columns.filter((c) => has(c.at))) {
       const [px, pz] = [X[c.at[0]], Y[c.at[1]]]
-      const s = c.size / 1000
+      const [w, d] = [c.b / 1000, c.D / 1000]
       const part: Pick = { kind: 'column', id: c.id }
       for (const st of c.storeys) {
         const heat = new THREE.Color(COLOURS.light).lerp(new THREE.Color(COLOURS.heavy), (st.dead + st.live) / most).getHex()
         const h = heights[st.level - 1]
-        add([s, h, s], [px, tops[st.level] - h / 2, pz], tint(heat, 'column', c.id), st.level, part)
+        add([w, h, d], [px, tops[st.level] - h / 2, pz], tint(heat, 'column', c.id), st.level, part)
       }
       // Below the ground a column ends on top of its footing.
       const down = -(parts?.get(partKey('footing', `${c.id}/f`))?.levels?.top ?? rough - footDepth)
-      add([s, down, s], [px, -down / 2, pz], tint(COLOURS.column, 'column', c.id), 1, part, 1, show === 'ground')
+      add([w, down, d], [px, -down / 2, pz], tint(COLOURS.column, 'column', c.id), 1, part, 1, show === 'ground')
     }
     for (const f of footingsOf(loads.columns.filter((c) => has(c.at)), parts, (c) => [X[c.at[0]], Y[c.at[1]]])) {
       const { top, bottom, bed } = f.part?.levels ?? { top: rough - footDepth, bottom: -footDepth, bed: -footDepth }

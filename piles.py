@@ -234,7 +234,7 @@ def cap(col: dict[str, Any], layout: tuple[tuple[float, float], ...], dia: int) 
 
 
 def _cap(col, at, mid, L, B, D, bar, dia) -> dict[str, Any]:
-    i, half, dp = {**col, "cover": CAP_COVER}, col["size"] / 2000, dia / 1000
+    i, half, dp = {**col, "cover": CAP_COVER}, [v / 2000 for v in col["sides"]], dia / 1000
     thick = D / 1000
     loads = _spread(col["strength"], at, thick)
     d = D - max(CAP_COVER, 75 + 10) - 1.5 * bar  # the bars lie on the pile heads, which reach 75 mm into the cap
@@ -245,9 +245,9 @@ def _cap(col, at, mid, L, B, D, bar, dia) -> dict[str, Any]:
         for case in loads:
             for side in (1, -1):
                 beyond = [(r, side * p[k]) for r, p in zip(case["r"], at)]
-                m = sum(r * max(x - half, 0.0) for r, x in beyond)
+                m = sum(r * max(x - half[k], 0.0) for r, x in beyond)
                 mu, top = max(mu, m), max(top, -m)
-                vu = max(vu, abs(sum(r * _reaching(x, half + d / 1000, dp) for r, x in beyond)))
+                vu = max(vu, abs(sum(r * _reaching(x, half[k] + d / 1000, dp) for r, x in beyond)))
         w = wide / 1000
         tau = vu / w / d
         s = _closer(_bars(mu / w, d, D, bar, i), tau, i)
@@ -258,20 +258,22 @@ def _cap(col, at, mid, L, B, D, bar, dia) -> dict[str, Any]:
     upper = _bars(need_top, d, D, 12, i, 0.5)
     grip = get_development_length(col["fck"], col["fy"], bar)
     # Punching round the column, less the piles inside the zone, and with the moment.
-    c1 = col["size"] + d
-    around, area = 4 * c1, 4 * c1 * d
-    turn = 0.4 * (c1 / 2) / (d * c1 ** 3 / 6 + c1 * d ** 3 / 6 + d * c1 ** 3 / 2)
+    zone = [v + d for v in col["sides"]]
+    around = 2 * sum(zone)
+    area = around * d
+    # Cl. 31.6.2.2 and 31.6.3.3: the share of a moment that goes in by shear, over the section around the column.
+    turn = [(1 - 1 / (1 + 2 / 3 * math.sqrt(a / o))) * (a / 2) / (d * a ** 3 / 6 + a * d ** 3 / 6 + d * o * a ** 2 / 2) for a, o in (zone, zone[::-1])]
     allowed = 0.25 * math.sqrt(col["fck"])
     punch, corner = (0.0, ""), (0.0, "")
     ring = math.pi * (dia + d)
     # A corner pile can also break out to the two edges.
     ring = min(ring, math.pi * (dia + d) / 4 + 2 * (dia / 2 + EDGE))
     for case in loads:
-        out = sum(r * max(_reaching(abs(x), c1 / 2000, dp), _reaching(abs(y), c1 / 2000, dp)) for r, (x, y) in zip(case["r"], at))
-        tau = max(out, 0.0) * 1000 / area + turn * 1e6 * (case["mx"] + case["my"])
+        out = sum(r * max(_reaching(abs(x), zone[0] / 2000, dp), _reaching(abs(y), zone[1] / 2000, dp)) for r, (x, y) in zip(case["r"], at))
+        tau = max(out, 0.0) * 1000 / area + 1e6 * (turn[0] * case["mx"] + turn[1] * case["my"])
         punch = max(punch, (tau, case["name"]))
         corner = max(corner, (max(map(abs, case["r"])) * 1000 / (ring * d), case["name"]))
-    t = _transfer(i, [{"p": x["p"], "mx": x["mx"], "my": x["my"]} for x in col["strength"]], L, B, col["size"], col["size"], D, d)
+    t = _transfer(i, [{"p": x["p"], "mx": x["mx"], "my": x["my"]} for x in col["strength"]], L, B, col["sides"][1], col["sides"][0], D, d)
     thicker = "Make the cap thicker."
     for name, way in (("x", "across"), ("y", "down")):
         s = sets[name]
@@ -282,7 +284,7 @@ def _cap(col, at, mid, L, B, D, bar, dia) -> dict[str, Any]:
     c["punchingPile"] = _check("Punching around a corner pile (Cl. 31.6.3)", "Punching at a pile", allowed, corner[0], corner[0] <= allowed, "N/mm²", "≤", f"Worst case: {corner[1]}.", thicker)
     tight = min(sets["x"]["spacing"], sets["y"]["spacing"], upper["spacing"])
     c["spacingMin"] = _check("Closest bar spacing, room for concrete (Cl. 26.3.2)", "Bar spacing", MIN_SPACING, tight, tight >= MIN_SPACING, "mm", "≥", None, thicker)
-    run = min(L, B) / 2 - 1000 * max(abs(mid[0]), abs(mid[1])) - col["size"] / 2 - CAP_COVER + 4 * bar + max(D - 2 * CAP_COVER - 100, 0)
+    run = min(L - col["sides"][0], B - col["sides"][1]) / 2 - 1000 * max(abs(mid[0]), abs(mid[1])) - CAP_COVER + 4 * bar + max(D - 2 * CAP_COVER - 100, 0)
     c["anchorage"] = _check("Bars grip past the column face (Cl. 34.2.4.3)", "Anchorage", grip, run, run >= grip, "mm", "≥", "The ends are bent up to the top of the cap.", "Use thinner bars or a larger cap.")
     full = t["bearing"] + 0.67 * col["fy"] * (t["have"] + t["extra"] * math.pi / 4 * col["colBarDia"] ** 2) / 1000
     c["transferBearing"] = _check("Column loads pass into the cap (Cl. 34.4)", "Load transfer", t["pu"], full, full >= t["pu"], "kN", "≥", f"Add {t['extra']} dowels of {col['colBarDia']} mm beside the column bars." if t["extra"] else "Concrete bearing plus the column bars.")

@@ -108,11 +108,11 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
     label(`TANK ${t.litres} L`, X((a + c) / 2), Y((b + d) / 2))
   }
   for (const c of columns.filter((c) => c.storeys.length >= storey)) {
-    const s = Math.max((c.size / 1000) * scale, 1.6)
+    const [w, h] = [c.b, c.D].map((v) => Math.max((v / 1000) * scale, 1.6))
     const [x, y] = [X(at(input.xs, c.at[0])), Y(at(input.ys, c.at[1]))]
-    doc.setFillColor(...colour(`column ${c.id}`)).rect(x - s / 2, y - s / 2, s, s, 'F')
+    doc.setFillColor(...colour(`column ${c.id}`)).rect(x - w / 2, y - h / 2, w, h, 'F')
     doc.setFontSize(6.5).setTextColor(...NAVY)
-    doc.text(c.id, x + s / 2 + 0.6, y + s / 2 + 2.2)
+    doc.text(c.id, x + w / 2 + 0.6, y + h / 2 + 2.2)
   }
   doc.setFontSize(6.5).setTextColor(90)
   // Sizes between the lines that carry columns; the narrowest are left out, as their numbers would overlap.

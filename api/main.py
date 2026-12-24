@@ -201,6 +201,8 @@ class ColumnInput(AxialLoads):
     ductile: Optional[bool] = Field(None, description="IS 13920:2016 detailing")
     earthquake: Optional[ColumnEarthquake] = None
     beamStrength: Optional[float] = Field(None, gt=0, description="Bending strengths of the beams at the joint, added (kN·m)")
+    beamStrengthX: Optional[float] = Field(None, gt=0, description="The same, of the beams along the depth only (kN·m)")
+    beamStrengthY: Optional[float] = Field(None, gt=0, description="The same, of the beams along the width only (kN·m)")
     beamBarDia: Optional[int] = Field(None, description="Largest beam bar at the joint (mm)")
 
 

@@ -29,6 +29,7 @@ export function reviewLayers(list: Layer[]): { problems: string[]; gaps: string[
   let last = 0
   list.forEach((l, k) => {
     const name = `Layer ${k + 1}`, bottom = Number(l.bottom)
+    if (!LAYER_KINDS[l.kind]) problems.push(`${name}: choose the kind of soil.`)
     if (!l.bottom) problems.push(`${name}: how deep does it go?`)
     else if (bottom <= last) problems.push(`${name} must end deeper than ${last} m, where the one above it ends.`)
     else if (bottom > 80) problems.push(`${name}: at most 80 m.`)
