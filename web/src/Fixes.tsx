@@ -43,13 +43,13 @@ export function Fixes({ bad, find, onApply, onPick }: {
   const plans: FixPlan[] = found && found !== 'failed' ? found.plans : !found && soFar.plan ? [soFar.plan] : []
   const waited = Math.max(0, Math.round((now - asked) / 1000))
   const issues = found && found !== 'failed' ? found.issues : []
-  const left = (n: number) => (n ? `${n} part${n > 1 ? 's' : ''} would still need attention` : 'every part would pass its own checks')
+  const left = (n: number, estimate: string | null) => (n ? `${n} part${n > 1 ? 's' : ''} would still need attention` : estimate ? 'every other part would pass its own checks, and a pile test has to prove the foundation' : 'every part would pass its own checks')
   const option = (o: FixOption, k: number) => (
     <div key={o.title} className="fix-option">
-      <strong>{o.title}{k === 0 && !o.left && <span className="tag">Recommended</span>}</strong>
+      <strong>{o.title}{o.estimate ? <span className="tag estimate">Estimate</span> : k === 0 && !o.left && <span className="tag">Recommended</span>}</strong>
       <p>{o.why}</p>
       <CompareBuilding rows={o.rows} open={false} />
-      <p className="result-line">{left(o.left)[0].toUpperCase() + left(o.left).slice(1)}. It costs about {costChange(o.more).replace('costs ', '')}.</p>
+      <p className="result-line">{left(o.left, o.estimate)[0].toUpperCase() + left(o.left, o.estimate).slice(1)}. It costs about {costChange(o.more).replace('costs ', '')}.</p>
       <StillOpen items={o.open} />
       <button type="button" className={k ? 'secondary' : ''} onClick={() => onApply(o.set, o.title)}>Apply</button>
     </div>
@@ -78,11 +78,12 @@ export function Fixes({ bad, find, onApply, onPick }: {
           <div className="plans">
             {plans.map((p, k) => (
               <div key={p.steps.join()} className={k ? 'plan' : 'plan best'}>
-                {plans.length > 1 && <strong>Choice {k + 1}{k === 0 && <span className="tag">{p.left ? 'Fewest problems left' : 'Recommended'}</span>}</strong>}
+                {plans.length > 1 && <strong>Choice {k + 1}{p.estimate ? <span className="tag estimate">Estimate</span> : k === 0 && <span className="tag">{p.left ? 'Fewest problems left' : 'Recommended'}</span>}</strong>}
+                {plans.length === 1 && p.estimate && <strong><span className="tag estimate">Estimate</span></strong>}
                 <ul className="notes">{p.steps.map((s) => <li key={s}>{s}</li>)}</ul>
                 {p.whys.map((w) => <p key={w} className="row-note">{w}</p>)}
                 <CompareBuilding rows={p.rows} open={k === 0} />
-                <p className="result-line">{found && found !== 'failed' ? found.before : bad} → {p.left} parts need attention. About {costChange(p.more)}.</p>
+                <p className="result-line">{found && found !== 'failed' ? found.before : bad} → {p.left} parts need attention{p.estimate ? ', and a pile test has to prove the foundation' : ''}. About {costChange(p.more)}.</p>
                 {p.left > 0 && <p className="row-note">These would stay: {p.still.join(', ')}{p.left > p.still.length ? ' and more' : ''}. Look at them one by one to see why.</p>}
                 <StillOpen items={p.open} />
                 <button type="button" className={k ? 'secondary' : ''} onClick={() => onApply(p.set, `Fixed: ${p.steps.join(', ')}`)}>Apply {plans.length > 1 ? `choice ${k + 1}` : 'these changes'}</button>

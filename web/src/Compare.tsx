@@ -26,7 +26,7 @@ export function CompareBuilding({ rows, open }: { rows: [string, string, string]
 /** What a change leaves to be settled. */
 export function StillOpen({ items }: { items: string[] }) {
   if (!items.length) return null
-  return <><p className="row-note"><strong>Still to settle</strong></p><ul className="notes small">{items.map((t) => <li key={t}>{t}</li>)}</ul></>
+  return <><p className="row-note"><strong>This is an estimate. Have a professional confirm:</strong></p><ul className="notes small">{items.map((t) => <li key={t}>{t}</li>)}</ul></>
 }
 
 const ENDING: Record<Outcome['kind'], string> = {
@@ -34,7 +34,7 @@ const ENDING: Record<Outcome['kind'], string> = {
   limit: 'No size within the limits passes',
   missing: 'Something is not known yet',
   judgement: 'An engineer has to decide this',
-  unsupported: 'The app cannot design what this needs',
+  unsupported: 'This ground is too weak for this building',
 }
 
 /** Why nothing was found, and what is needed next. */

@@ -57,6 +57,7 @@ def test_strip_bending_by_hand():
     i = _even()
     cols = _placed(i)
     g = raft._ground(i, cols, 0.6)
+    assert raft._carried(i, cols, g)
     middle = next(x for x in g["strips"] if x["way"] == 0 and cols[x["cols"][0]]["at"][1] == 1)
     # A strip 4 m wide and 13.2 m long. Half and full columns: 675 and 1350 kN with load factors.
     q = 8100 / (13.2 * 9.2) * 4
@@ -75,9 +76,8 @@ def test_bending_is_never_below_the_coefficient():
     i = _even()
     cols = _placed(i)
     g = raft._ground(i, cols, 0.6)
-    for strip in g["strips"]:
-        strip["sections"] = raft._forces(strip, cols, g["strength"], g["section"])
-    n = raft._needs(g, cols, 0)
+    assert raft._carried(i, cols, g)
+    n = g["needs"]["x"]
     assert n["least"] == pytest.approx(8100 / (13.2 * 9.2) * 16 / 10)
     assert min(n["top"], n["bottom"]) >= n["least"]
 

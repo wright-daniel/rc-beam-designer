@@ -64,6 +64,7 @@ MOVE = 5.0  # mm sideways at the ground
 BARS = (12, 16, 20, 25)
 BORING = {450: 620.0, 500: 680.0, 600: 2180.0, 750: 2880.0}  # rupees per m for the hole alone: CPWD 2023 (DAR 20.2) without the concrete, with 15%
 WATER = 9.81
+AIM = 2.5
 LEAST = 25  # N/mm2 (Cl. 7.3.3)
 
 SAND = {"looseSand": 28.0, "sand": 32.0, "gravel": 34.0}
@@ -128,9 +129,14 @@ def capacity(s: dict[str, Any], dia: float, length: float, top: float) -> dict[s
     return {"skin": skin, "end": end, "safe": (skin + end) / SAFETY, "pull": skin / SAFETY_PULL + weight, "weight": weight}
 
 
+def hoped(s: dict[str, Any], one: dict[str, float], dia: float, fck: float) -> dict[str, float]:
+    """With "aim" in the soil: what a pile is sized for when firmer ground further down has yet to be proven, up to AIM times the load known now."""
+    return {**one, "safe": min(AIM * one["safe"], 0.2 * fck * math.pi / 4 * dia ** 2 / 1000)} if s.get("aim") else one
+
+
 def block(s, x: float, y: float, length: float) -> float | None:
     """Safe load in kN of a group in clay that sinks as one block, x by y m."""
-    return s["cu"] * (9 * x * y + s["alpha"] * 2 * (x + y) * length) / SAFETY if s["type"] == "clay" else None
+    return s["cu"] * (9 * x * y + s["alpha"] * 2 * (x + y) * length) / SAFETY if s["type"] == "clay" and not s.get("aim") else None
 
 
 def sideways(s, dia: float, length: float, fck: float) -> dict[str, float]:
@@ -281,18 +287,26 @@ def under(col, g, s, one, dia, length) -> dict[str, Any]:
     """The checks of the piles under a cap g. one: what a pile carries."""
     w = _weight(col, g["L"], g["B"], g["D"])
     thick = g["D"] / 1000
-    calm = _spread(col["soil"], g["at"], thick, w)
+    held = None
+    if s["type"] == "clay" and not s.get("aim"):
+        x, y = (max(p[k] for p in g["at"]) - min(p[k] for p in g["at"]) + dia / 1000 for k in (0, 1))
+        held = block(s, x, y, length), max(x["p"] for x in col["soil"]) + w
+    return bear(col, s, one, dia, length, _spread(col["soil"], g["at"], thick, w), _spread(col["strength"], g["at"], thick), w / len(g["at"]), len(g["at"]), held, "cap")
+
+
+def bear(col, s, one, dia, length, calm, hard, w, n, held, name) -> dict[str, Any]:
+    """
+    The checks of n piles under one cap or slab. calm and hard: the load "r" of every pile and the push on each, in the cases
+    for the soil (with the weight w of the cap on each) and the factored ones (without it). held: (safe, there) kN as one block of clay.
+    """
     high, low = max(calm, key=lambda x: max(x["r"])), min(calm, key=lambda x: min(x["r"]))
-    n = len(g["at"])
     c: dict[str, dict[str, Any]] = {}
     most, least = max(high["r"]), min(low["r"])
-    c["load"] = _check("Load on the pile that carries most (IS 2911 Cl. 6.8)", "Load on a pile", one["safe"], most, most <= one["safe"] * (1 + 1e-9), "kN", "≤", f"Worst case: {high['name']}. Includes the cap and the earth on it.", "Use longer, thicker or more piles.")
+    c["load"] = _check("Load on the pile that carries most (IS 2911 Cl. 6.8)", "Load on a pile", one["safe"], most, most <= one["safe"] * (1 + 1e-9), "kN", "≤", f"Worst case: {high['name']}. Includes the {name} and the earth on it.", "Use longer, thicker or more piles.")
     if least < 0:
         c["pull"] = _check("Pull on the pile that is lifted (IS 2911 Cl. 6.3.2)", "Pull on a pile", one["pull"], -least, -least <= one["pull"], "kN", "≤", f"Worst case: {low['name']}.", "Use longer or more piles.")
-    if s["type"] == "clay":
-        x, y = (max(p[k] for p in g["at"]) - min(p[k] for p in g["at"]) + dia / 1000 for k in (0, 1))
-        held, total = block(s, x, y, length), max(x["p"] for x in col["soil"]) + w
-        c["block"] = _check("The group sinking as one block of clay (IS 2911 Cl. 6.7)", "Group of piles", held, total, total <= held, "kN", "≤", None, "Use longer piles.")
+    if held:
+        c["block"] = _check("The group sinking as one block of clay (IS 2911 Cl. 6.7)", "Group of piles", held[0], held[1], held[1] <= held[0], "kN", "≤", None, "Use longer piles.")
     stress = most * 1000 / (math.pi / 4 * dia ** 2)
     c["stress"] = _check("Squeeze in the pile's concrete (IS 2911 Cl. 7.3.5)", "Pile concrete", 0.25 * col["fck"], stress, stress <= 0.25 * col["fck"], "N/mm²", "≤", None, "Use thicker or more piles.")
     lean = sideways(s, dia, length, col["fck"])
@@ -300,11 +314,10 @@ def under(col, g, s, one, dia, length) -> dict[str, Any]:
     c["sideways"] = _check("Sideways movement at the ground (IS 2911 Annex C)", "Sideways movement", MOVE, push * lean["y"], push * lean["y"] <= MOVE, "mm", "≤", f"{push:.0f} kN on each pile.", "Use thicker or more piles.")
     c["long"] = _check("Long enough to be held by the soil (IS 2911 Annex C)", "Pile length", lean["least"], length, length >= lean["least"], "m", "≥", None, "Use longer piles.")
     # Strength of the pile with its load and the bending from the push.
-    hard = _spread(col["strength"], g["at"], thick)
     asks = []
     for x in hard:
         m = x["push"] * lean["m"]
-        asks += [(max(x["r"]) + 1.5 * w / n, m, x["name"]), (min(x["r"]) + 0.9 * w / n, m, x["name"])]
+        asks += [(max(x["r"]) + 1.5 * w, m, x["name"]), (min(x["r"]) + 0.9 * w, m, x["name"])]
     asks = sorted({(round(p, 1), round(m, 1), name) for p, m, name in asks})
     chosen = worst = None
     for bars in _pile_bars(dia, col["fck"], col["fy"]):
@@ -393,7 +406,7 @@ def _plans(cols, ground, limits, dia, length, safe) -> list[tuple]:
         for n in (length,) if length else LENGTHS:
             if not length and n > SLENDER * D / 1000:
                 continue
-            one = capacity(ground, D, n, cols[0]["depth"])
+            one = hoped(ground, capacity(ground, D, n, cols[0]["depth"]), D, cols[0]["fck"])
             if safe:
                 one = {**one, "safe": safe, "pull": min(one["pull"], safe / 2)}
             fit = {c["id"]: _count(c, ground, one, D, n) for c in cols}

@@ -515,14 +515,14 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
       <Result part={part} />
       <Forces part={part} />
       {(beam || column) && <PartBars part={part} loads={loads} />}
-      {column && footing && <Result part={footing} title={footing.shape ? 'The raft, one slab under the whole building' : shared ? `Its footing, shared by ${footing.columns!.join(', ')}` : footing.piles ? `Its ${footing.piles.length} piles and their cap` : 'Its footing'} />}
+      {column && footing && <Result part={footing} title={footing.shape ? `One slab under the whole building${footing.piles ? `, on ${footing.piles.length} piles` : ' (raft)'}` : shared ? `Its footing, shared by ${footing.columns!.join(', ')}` : footing.piles ? `Its ${footing.piles.length} piles and their cap` : 'Its footing'} />}
       {column && footing && !shared && !footing.piles && <FootingPlace part={footing} />}
       {column && footing?.pile && loads.piles && (
-        <p className="row-note">The pile that carries most holds {fmt(footing.pile.most, 0)} kN, and {fmt(loads.piles.safe, 0)} kN is allowed{loads.piles.given ? ' by your soil report' : ', worked out from the soil near the surface'}.
+        <p className="row-note">The pile that carries most holds {fmt(footing.pile.most, 0)} kN{loads.piles.aim ? `. A pile test has to prove ${fmt(loads.piles.aim, 0)} kN, as the soil known now gives about ${fmt(loads.piles.known ?? 0, 0)} kN` : `, and ${fmt(loads.piles.safe, 0)} kN is allowed${loads.piles.given ? ' by your soil report' : ', worked out from the soil near the surface'}`}.
           {' '}Before building, have the soil bored to well below the piles and test-load one pile.</p>
       )}
       {column && footing?.shape && (
-        <p className="row-note">{loads.raft === 'walls' ? 'The concrete lift walls need a raft to stand on. ' : loads.raft === 'needed' ? 'Separate or shared footings would touch or not pass on this soil, so the app chose a raft. ' : ''}It spreads the load of all columns over {fmt(footing.area!, 0)} m² of ground.
+        <p className="row-note">{loads.raft === 'walls' ? 'The concrete lift walls need a raft to stand on. ' : loads.raft === 'needed' ? 'Separate or shared footings would touch or not pass on this soil, so the app chose a raft. ' : loads.raft === 'piles' ? 'Caps under single columns would touch, so one slab joins them. ' : ''}It spreads the load of all columns over {footing.piles ? 'all the piles' : `${fmt(footing.area!, 0)} m² of ground`}.
           {' '}The bars run both ways, at the bottom and at the top. An engineer should confirm it with a plate analysis before building.</p>
       )}
       {column && footing && <FootingSection part={footing} loads={loads} grid={grid} />}

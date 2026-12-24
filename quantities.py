@@ -190,8 +190,8 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
             count("footing", long * wide * p["thick"] / 1e9, 2 * (long + wide) * p["thick"] / 1e6, p.get("kg") or {})
             long, wide = long / 1000 + 2 * BED_LIP, wide / 1000 + 2 * BED_LIP
             count("bed", long * wide * BED, 2 * (long + wide) * BED, {})
-            if one := p.get("pile"):
-                count("pile", piles.volume(one["dia"], one["length"]) * len(p["piles"]), 0.0, one["kg"])
+        if p["kind"] == "footing" and (one := p.get("pile")):
+            count("pile", piles.volume(one["dia"], one["length"]) * len(p["piles"]), 0.0, one["kg"])
 
     for t in r["ties"]:
         ends = sum(size.get(tuple(t[k]), 0.0) for k in ("from", "to")) / 2
