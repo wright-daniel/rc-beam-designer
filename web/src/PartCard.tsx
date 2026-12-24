@@ -333,7 +333,7 @@ function LiftCard({ lift, loads, grid, part, core, onLift, onDeep, onDelete }: {
         </label>
         <button type="button" className="secondary danger" disabled={busy} onClick={onDelete}>Remove the lift</button>
       </div>
-      {lift.core ? <p className="row-note">The door is opposite the back. The concrete walls take part of the earthquake and the wind off the columns and beams, and stand on one slab under the whole building (raft). They cost more than brick, and most buildings of up to 10 floors do not need them. They work best near the middle of the plan: at a side, the building twists in an earthquake. The beams that meet them are pulled along in an earthquake, which an engineer must check.</p>
+      {lift.core ? <p className="row-note">The door is opposite the back. The concrete walls take part of the earthquake and the wind off the columns and beams, and stand on one slab under the whole building (raft). They cost more than brick, and most buildings of up to 10 floors do not need them. They work best near the middle of the plan: at a side, the building twists in an earthquake. The beam over the door, the beams that meet the walls and the ties are in the list above; an engineer must check them.</p>
         : <p className="row-note">The door is opposite the back. Its walls stand on the beams of each floor, and the lift hangs from the top. Both go on to the columns and footings. The pit is a concrete box on its own in the ground.</p>}
       <p className="row-note">These are usual sizes. Every maker needs a little more or less, so get your lift maker’s drawing before you build.</p>
     </section>
@@ -437,7 +437,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
           <h2>Floor past beam {name}</h2>
           <p className="row-note">The wall you drew steps out {fmt(balcony.out * 1000, 0)} mm here. Columns that close to each other cannot be built, so the beam runs straight on and the {balcony.D} mm slab sticks out past it{balcony.bump === 'wall' ? ' and carries the wall at its edge' : ' as the roof'}.</p>
           <div className="size-boxes">
-            <NumberBox key={key} label="How far it sticks out" value={balcony.out} low={0.3} high={Math.min(1.2, balcony.limit)} onChange={(v) => { if (v) onGrid({ ...grid, bumps: { ...grid.bumps, [key]: v } }, `Floor past ${name}: ${v} m`, `bump-${key}`) }} />
+            <NumberBox key={key} label="How far it sticks out" value={balcony.out} low={0.3} high={Math.min(2, balcony.limit)} onChange={(v) => { if (v) onGrid({ ...grid, bumps: { ...grid.bumps, [key]: v } }, `Floor past ${name}: ${v} m`, `bump-${key}`) }} />
           </div>
           <Result part={part} />
           <div className="table-wrap"><table>{head}<tbody><Row name={balcony.bump === 'wall' ? 'With its wall' : 'With its edge'} dead={balcony.dead} live={balcony.live} unit="kN/m²" /></tbody></table></div>

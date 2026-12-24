@@ -27,7 +27,8 @@ Strength (IS 13920:2016 Cl. 10, IS 456)
 - Where the edge is squeezed beyond 0.2 fck, the ends and corners become boundary
   elements with 0.8% steel and close ties.
 
-Not covered: the pull of the beams that meet the walls, and a wall without a raft.
+The beam over the door and the beams that meet the walls are in core_beams.py.
+Not covered: a wall without a raft.
 The clause numbers and limits of IS 13920 come from papers that quote it, not from
 the printed code. An engineer must confirm them.
 
@@ -125,7 +126,7 @@ class Core:
         moment = [0.0] * (self.top + 1)
         for k in range(self.top - 1, -1, -1):
             moment[k] = moment[k + 1] + shear[k] * self.tall[k]
-        return {"push": push, "columns": {}, "beams": {}, "core": {"shear": shear, "moment": moment[:-1]}}
+        return {"push": push, "columns": {}, "beams": {}, "core": {"shear": shear, "moment": moment[:-1], "push": push}}
 
 
 def turning(s: dict[str, Any], way: str, soil: float) -> float:

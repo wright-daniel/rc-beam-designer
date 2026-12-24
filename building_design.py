@@ -45,6 +45,7 @@ from collections import OrderedDict
 from typing import Any
 
 import building
+import core_beams
 import core_wall
 import footing_edge
 import footing_pad
@@ -58,6 +59,8 @@ import piles
 import stairs
 import tank
 import tie_beams
+from code_limits import _check
+from database import get_development_length
 from bar_detail import beam_detail, column_detail
 from column_design_rc import breakdown, verdict as column_verdict
 from load_path import from_column
@@ -686,8 +689,8 @@ def _core_on_raft(b, r, one, lines) -> dict[str, Any]:
             "eqX": building._r(max(f["mx"] for f in forces)), "eqY": building._r(max(f["my"] for f in forces))}
 
 
-def _core_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], thick: float | None) -> dict[str, Any]:
-    """The concrete walls round a lift, with the forces of the frame analysis. thick: of the raft, mm."""
+def _core_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], thick: float | None, joins: dict[str, Any]) -> dict[str, Any]:
+    """The concrete walls round a lift, with the forces of the frame analysis. thick: of the raft, mm. joins: from _core_beams."""
     core = one["core"]
     plan = core_wall.on_plan(lift.well(b, one), one["end"], core["thick"])
     s, u = plan["section"], plan["along"]
@@ -699,12 +702,99 @@ def _core_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], thic
     d = core_wall.design({"wide": one["well"][0], "deep": one["well"][1], "thick": core["thick"], "tall": [r["tall"][0] + r["footDepth"], *r["tall"][1:count]], "up": one["up"], "storeys": storeys,
                           "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or building.FY, "ductile": b["zone"] != "II", "raft": thick})
     low = r["frame"]["cores"][one["id"]][0]
-    bars = [{"label": a, "text": t} for a, t in d["bars"]]
+    fails = _failing({**d["checks"], **joins["checks"]})
+    alone = d["verdict"] != "SAFE"  # thicker walls help only then
+    if not alone and fails:
+        d.update(verdict="UNSAFE", reason=f"Where the lift walls meet the beams this does not pass: {', '.join(f['name'] for f in fails)}.")
+    d["kg"] = {k: d["kg"].get(k, 0.0) + joins["kg"].get(k, 0.0) for k in {**d["kg"], **joins["kg"]}}
+    bars = [{"label": a, "text": t} for a, t in (*d["bars"], *joins["bars"])]
     ways = r["frame"]["sway"]["directions"]
     bars.append({"label": "Share of the earthquake", "text": f"up to {100 * ways['x']['walls']:.0f}% across the plan and {100 * ways['y']['walls']:.0f}% down it"})
-    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form", "zone", "ties", "upright", "ends", "level", "high")}, "bars": bars, "fails": _failing(d["checks"]),
+    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form", "zone", "ties", "upright", "ends", "level", "high")}, "bars": bars, "fails": fails, "walls": alone,
             "wallsAt": [[round(x, 3) for x in w] for w in plan["walls"]], "wallThick": core["thick"],
             "forces": {"moment": round(max(max(f["mx"], f["my"]) for f in low)), "shear": round(max(max(f["vx"], f["vy"]) for f in low))}}
+
+
+def _core_beams(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], strong: dict[str, tuple[float, float]], parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """The beam over the lift door, the frame beams that meet the walls, and the ties: checks, bars, steel, and beams that must grow."""
+    fck, fy = b.get("fck") or building.FCK, b.get("fy") or building.FY
+    core, count, slab = one["core"], len(one["core"]["own"]), r["slab"]
+    left, top, right, bottom = lift.well(b, one)
+    plan = core_wall.on_plan((left, top, right, bottom), one["end"], core["thick"])
+    s, u = plan["section"], plan["along"]
+    v = "y" if u == "x" else "x"
+    rows = r["frame"]["cores"][one["id"]]
+    most = lambda key: max(f[key] for storey in rows for f in storey)  # noqa: E731
+    xs, ys = [0.0], [0.0]
+    for gap in b["xs"]:
+        xs.append(xs[-1] + gap)
+    for gap in b["ys"]:
+        ys.append(ys[-1] + gap)
+    side = {tuple(c["at"]): c["size"] / 1000 for c in r["columns"]}
+    done = {p["id"]: p for p in parts if p["kind"] == "beam"}
+    heavy = lambda form: 1.5 * (form["dead"] + form["live"] + building.CONCRETE * form["b"] * form["D"] / 1e6)  # noqa: E731
+    checks: dict[str, dict[str, Any]] = {}
+    bars, grow, kg = [], [], {}
+
+    def put(got: dict[int, float], times: int) -> None:
+        for dia, w in got.items():
+            kg[dia] = kg.get(dia, 0.0) + w * times
+
+    # The beam along the front: the one that trims the opening, or the frame beam if the lift takes the whole room.
+    front = {"top": bottom, "bottom": top, "left": right, "right": left}[one["end"]]
+    across = (left + right) / 2 if u == "x" else (top + bottom) / 2
+    x1, y1, x2, y2 = plan["outer"]
+    trim = None
+    meets = []
+    for m in r["beams"]:
+        if "from" not in m:
+            if m["id"] == one["id"][:-1] + "s":
+                trim = m
+            continue
+        (i, j), (p, q) = m["from"], m["to"]
+        d = "x" if j == q else "y"
+        line, a, z = (ys[j], xs[i], xs[p]) if d == "x" else (xs[i], ys[j], ys[q])
+        low, high, from_, to = (y1, y2, x1, x2) if d == "x" else (x1, x2, y1, y2)
+        half = m["b"] / 2000
+        if d == u and abs(line - front) < 0.3 and a < across < z:
+            trim = trim or m
+        elif low - half < line < high + half and a < to and z > from_:
+            a, z = a + side[tuple(m["from"])] / 2, z - side[tuple(m["to"])] / 2
+            # A wall that only reaches the column leaves the beam its own span, for which it is designed already.
+            meets += [(m, round(length, 2)) for length in (from_ - a, z - to) if 0.05 < length < 0.95 * (z - a)]
+    if trim:
+        got = core_beams.door({"b": trim["b"], "D": trim["D"], "clear": one["well"][0], "storey": max(r["tall"][:count]), "section": s, "shear": most("v" + u),
+                               "load": heavy(done[trim["id"]]["send"]), "fck": fck, "fy": fy})
+        checks |= {f"door-{k}": c for k, c in got["checks"].items()}
+        bars.append(("Beam over the door, on every floor", got["text"]))
+        put(got["kg"], count)
+        if any(c["status"] != "SAFE" for c in got["checks"].values()):
+            grow.append(trim)
+    worst = None
+    for m, clear in meets:
+        if m["id"] not in strong or clear < 0.3:  # so short a piece is cast solid between the wall and the column
+            continue
+        form = done[m["id"]]["send"]
+        sag, hog = strong[m["id"]]
+        got = core_beams.meeting({"b": m["b"], "D": m["D"], "clear": clear, "sagging": sag, "hogging": hog, "load": heavy(form), "dia": 12, "fck": fck, "fy": fy})
+        put(got["kg"], count)
+        bars.append((f"Beam {m['id']}, from the wall to the column", f"{got['legs']}-legged 10 mm hoops @ {got['gap']} mm c/c over all {clear:g} m, and its bars go {50 * math.ceil(get_development_length(fck, fy, 16) / 50)} mm into the wall"))
+        if worst is None or got["shear"] / min(got["hold"], got["most"] * got["shear"] / got["tau"]) > worst[0]:
+            worst = (got["shear"] / min(got["hold"], got["most"] * got["shear"] / got["tau"]), got, m["id"])
+        if not got["ok"]:
+            grow.append(m)
+    if worst:
+        got = worst[1]
+        checks["meets"] = _check("Shear of the beams that meet the lift walls when they hinge (IS 13920 Cl. 6.3.3)", "Shear beside the lift walls", got["shear"], got["shear"] / worst[0], worst[0] <= 1, "kN", "≥", f"Worst in beam {worst[2]}.")
+    for name, pull, walls in (("back wall", most("p" + u) / 2, 1), ("side walls", most("p" + v) / 2, 2)):
+        got = core_beams.tie(pull / walls, slab, fck, fy)
+        (n, dia) = got["bars"]
+        checks[f"tie-{name}"] = _check(f"Steel that ties the floors to the {name}", f"Ties to the {name}", got["force"], got["strong"], got["strong"] >= got["force"], "kN", "≥")
+        long = s["B"] if walls == 1 else s["H"]
+        sides = 2 if walls == 1 else 1
+        bars.append((f"Ties to the {name}, on every floor", f"{n}-{dia} mm extra along {'the wall' if walls == 1 else 'each wall'}, in the beam or the slab in line with it, running {got['past']:g} m past {'both ends' if sides == 2 else 'the door end'}, or to the last column if that is nearer"))
+        put({dia: n * walls * (long + sides * got["past"]) * math.pi / 4 * dia ** 2 * 7850e-6}, count)
+    return {"checks": checks, "bars": bars, "kg": kg, "grow": grow}
 
 
 def _say_raft(r: dict[str, Any], sbc: float) -> dict[str, Any]:
@@ -865,12 +955,14 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         if add("balcony", s["id"], False, d, form, f"{s['D']} mm thick", storey=s["storey"]) and s["D"] < 300:
             grow[s["id"]] = [max(s["D"] + 10, *grow.get(s["id"], [0]))]
     ends: dict[tuple[int, int], list] = {}
+    strong: dict[str, tuple[float, float]] = {}
     for m in r["beams"]:
         on_columns = "from" in m
         form, d = _beam_design(_beam_form(m, r["frame"]["beams"][m["id"]], b["zone"] != "II") if on_columns else m["send"], clock)
         if add("beam", m["id"], m["mine"], d, form, f"{m['b']} × {m['D']} mm") and (to := _bigger(b, m["span"], (m["b"], m["D"]), tries)):
             grow[m["id"]] = to
         if "from" in m and d.get("strengths"):
+            strong[m["id"]] = d["strengths"]
             for end, col in enumerate((m["from"], m["to"])):
                 # A column has the beam's start on its right (or below), and its end on its left.
                 ends.setdefault(tuple(col), []).append(("x" if m["from"][1] == m["to"][1] else "y", end, d["strengths"]))
@@ -878,11 +970,17 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         d, more = _stair_design(b, one, clock)
         add("stair", one["id"], False, d, {}, f"{one['waist']} mm slab", title=stairs.KINDS[one["kind"]] + " stair")
         grow.update(more)
+    joins: dict[str, dict[str, Any]] = {}
     for one in r["lifts"]:
         add("lift", one["id"], False, _lift_design(b, r, one), {}, f"{one['people']} people", title="Lift")
         if one["core"]:
             name, now = one["id"][:-1] + "w", one["core"]["thick"]
-            if add("core", name, False, _core_design(b, r, one, None), {}, f"{now} mm walls", title="Lift walls") and now < core_wall.THICK[-1]:
+            joins[one["id"]] = _core_beams(b, r, one, strong, parts)
+            for m in joins[one["id"]]["grow"]:
+                if not m["mine"] and (to := _bigger(b, m["span"], (m["b"], m["D"]), tries)):
+                    grow[m["id"]] = to
+            d = _core_design(b, r, one, None, joins[one["id"]])
+            if add("core", name, False, d, {}, f"{now} mm walls", title="Lift walls") and d["walls"] and now < core_wall.THICK[-1]:
                 grow[name] = [core_wall.THICK[core_wall.THICK.index(now) + 1]]
     for one in r["tanks"]:
         d = tank.design(one, b.get("fck") or building.FCK, b.get("fy") or building.FY)
@@ -917,7 +1015,7 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         parts.append({"id": f"{c['id']}/f", "kind": "footing", "mine": False, "send": foot, "size": size, **f,
                       **({} if hand else {"verdict": "DETAILING REQUIRED", "reason": f"Column {c['id']} must pass first, because its footing takes over the column's forces."})})
     if not grow or last:
-        parts = _footings(b, r, parts, clock)
+        parts = _footings(b, r, parts, clock, joins)
     if not grow and (r["frame"]["sway"]["drift"] > frame.DRIFT_LIMIT or r["frame"]["sway"]["wind"]["sway"] > frame.wind.SWAY_LIMIT):  # strong enough, but it moves too far sideways
         grow = {c["id"]: [c["size"] + 50] for c in r["columns"] if not c["mine"] and c["size"] < 900}
     return r, parts, grow
@@ -928,7 +1026,7 @@ def _aim(r: dict[str, Any], bases: list[dict[str, Any]]) -> int:
     return 10 * math.ceil(max(x["design"]["pile"]["most"] for x in bases) / 10)
 
 
-def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]], clock: Clock) -> list[dict[str, Any]]:
+def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]], clock: Clock, joins: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """The footings side by side: shared ones where single ones would touch, and what still clashes. Fills r["bases"] and r["clashes"]."""
     lines = [[sum(gaps[:k]) for k in range(len(gaps) + 1)] for gaps in (b["xs"], b["ys"])]
     at = {c["id"]: (lines[0][c["at"][0]], lines[1][c["at"][1]]) for c in r["columns"]}
@@ -1016,7 +1114,7 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
         name = one["id"][:-1] + "w"
         p = next(p for p in out if p["id"] == name)
         if r["raft"] in ("walls", "piles"):
-            p.update(_core_design(b, r, one, bases[0]["design"]["thick"]))
+            p.update(_core_design(b, r, one, bases[0]["design"]["thick"], joins[one["id"]]))
         elif p["verdict"] == "SAFE":
             p.update(verdict="UNSAFE", reason="Concrete lift walls need one slab under the whole building (raft), and it cannot be worked out for this plan.",
                      fails=[*p["fails"], {"name": "Raft under the lift walls", "status": "UNSAFE", "required": None, "provided": None, "unit": ""}])

@@ -27,3 +27,5 @@ test('it attaches whichever way it was drawn, and when it overlaps a little', ()
 test('a room between two others attaches to both', () => assert.deepEqual(s.attachRoom([...box, [9, 0, 9, 9]], [5.4, 2, 8.6, 4]).room, [5, 2, 9, 4]))
 test('a room across a passage stays where it is', () => assert.deepEqual(s.attachRoom(box, [6, 2, 8, 4]), { room: [6, 2, 8, 4], sides: 0 }))
 test('a room past the end of a wall is not beside it', () => assert.equal(s.attachRoom(box, [5.5, 6, 8, 9]).sides, 0))
+
+test('a point near a slanted wall is on it', () => assert.deepEqual(s.catchPoint([2.1, 1.9], [[0, 0, 4, 4]], 0.5, 0.5), { at: [2, 2], by: 'wall' }))
