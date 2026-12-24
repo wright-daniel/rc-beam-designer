@@ -12,7 +12,7 @@ import { NumberField, SelectField } from './ui'
 const DEFAULTS: Form = {
   shape: 'rect', b: '300', D: '450', height: '3', ends: 'fixed', cover: '40', exposure: 'moderate', fck: '25', fy: '500',
   pDead: '600', pLive: '250', mxDead: '20', mxLive: '10', myDead: '', myLive: '',
-  ductile: '', beamStrength: '', beamBarDia: '16', eqMode: 'estimate', eqBoth: 'yes', eqOrdinary: '', eqAxial: '', eqMx: '', eqMy: '', eqMxWith: '', eqMyWith: '', eqZone: 'III', eqSoil: 'medium',
+  ductile: '', beamStrength: '', beamStrengthX: '', beamStrengthY: '', beamBarDia: '16', eqMode: 'estimate', eqBoth: 'yes', eqOrdinary: '', eqAxial: '', eqMx: '', eqMy: '', eqMxWith: '', eqMyWith: '', eqZone: 'III', eqSoil: 'medium',
   eqImportance: '1', eqStoreys: '3', eqStoreyHeight: '3', eqBays: '3', eqBeamSpan: '4', eqFrameSpacing: '4', eqFloorWeight: '12', eqPosition: 'inner',
 }
 
@@ -40,6 +40,7 @@ function toInput(f: Form): ColumnInput {
   if (f.ductile === 'yes') {
     input.ductile = true
     input.beamStrength = num('beamStrength')
+    if (f.shape === 'rect' && num('beamStrength') !== undefined) for (const k of ['beamStrengthX', 'beamStrengthY'] as const) input[k] = num(k)
     input.beamBarDia = num('beamBarDia')
     const both = f.eqBoth === 'yes'
     if (f.eqMode === 'given') input.earthquake = { both, mode: 'given', axial: num('eqAxial'), mx: num('eqMx'), my: num('eqMy'), ...withs(f) }
@@ -110,6 +111,8 @@ function Fields({ form, set, errors }: FieldsProps) {
           <>
             <SelectField name="beamBarDia" label="Largest beam bar" options={BARS.filter((x) => x >= 12)} unit="mm" error={errors.beamBarDia} {...p} />
             <NumberField name="beamStrength" label="Beam strengths at the joint" unit="kN·m" optional hint="All beams in one line, added" error={errors.beamStrength} {...p} />
+            {form.beamStrengthX !== '' && <NumberField name="beamStrengthX" label="Of these, along the depth" unit="kN·m" optional hint="Empty: the number above" error={errors.beamStrengthX} {...p} />}
+            {form.beamStrengthY !== '' && <NumberField name="beamStrengthY" label="Of these, along the width" unit="kN·m" optional hint="Empty: the number above" error={errors.beamStrengthY} {...p} />}
             <div className="wide">
               <SelectField name="eqMode" label="Earthquake forces" options={['estimate', 'given', 'none']}
                 render={(o) => ({ estimate: 'Estimate from the building', given: 'From my frame analysis', none: 'Leave out' })[o as string] ?? ''} {...p} />

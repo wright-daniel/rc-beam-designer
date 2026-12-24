@@ -28,7 +28,7 @@ export function cutOf(part: Part, loads: BuildingLoads, xs: number[], ys: number
   const rows = [...new Set((part.piles ?? []).map((p) => Math.round((p[axis] - from) * 1000)))].sort((a, b) => a - b)
   return {
     wide: Math.round((part.rect[axis + 2] - from) * 1000), thick: part.thick, top: top * 1000, bottom: bottom * 1000, bed: bed * 1000,
-    columns: on.map((c) => ({ id: c.id, at: (gridAt(axis ? ys : xs, c.at[axis]) - from) * 1000, size: c.size })),
+    columns: on.map((c) => ({ id: c.id, at: (gridAt(axis ? ys : xs, c.at[axis]) - from) * 1000, size: axis ? c.D : c.b })),
     ...(part.pile ? { piles: { at: rows, dia: part.pile.dia, length: part.pile.length } } : {}),
   }
 }
@@ -50,7 +50,7 @@ function acrossRaft(part: Part, on: BuildingLoads['columns'], xs: number[], ys: 
   return {
     ...(part.pile ? { piles: { at: rows.filter((v, k) => !k || v - rows[k - 1] >= 2 * part.pile!.dia), dia: part.pile.dia, length: part.pile.length } } : {}),
     wide: Math.round((to - from) * 1000), thick: part.thick!, top: top * 1000, bottom: bottom * 1000, bed: bed * 1000, raft: true,
-    columns: cols.map((c) => ({ id: c.id, at: (gridAt(gaps, c.at[axis]) - from) * 1000, size: c.size })).filter((c) => c.at <= (to - from) * 1000),
+    columns: cols.map((c) => ({ id: c.id, at: (gridAt(gaps, c.at[axis]) - from) * 1000, size: axis ? c.D : c.b })).filter((c) => c.at <= (to - from) * 1000),
   }
 }
 

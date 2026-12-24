@@ -24,7 +24,7 @@ def _house(floors=5, **more):
 
 def _column(p=1000.0, m=0.0, h=0.0, **more):
     case = lambda f: {"name": "A", "p": f * p, "mx": f * m, "my": 0.0, "hx": f * h, "hy": 0.0}  # noqa: E731
-    return {"id": "A1", "at": [0.0, 0.0], "size": 400, "colB": 400, "colD": 400, "colFck": 25, "colBarDia": 16, "colBars": 8, "fck": 25, "fy": 500, "depth": 1.5,
+    return {"id": "A1", "at": [0.0, 0.0], "sides": [400, 400], "colB": 400, "colD": 400, "colFck": 25, "colBarDia": 16, "colBars": 8, "fck": 25, "fy": 500, "depth": 1.5,
             "soil": [case(1.0)], "strength": [case(1.5)], **more}
 
 

@@ -306,12 +306,12 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
   const columnsOn = (x: number, storey: number, names: boolean) => {
     for (const c of loads.columns.filter((c) => c.storeys.length >= storey)) {
       const [u, v] = [x + mm(input.xs, c.at[0]), -mm(input.ys, c.at[1])]
-      const h = c.size / 2
+      const [w, h] = [c.b / 2, c.D / 2]
       const p = part('column', c.id)
       const layer = layerOf(p, 'COLUMNS')
-      d.solid(layer, u - h, v - h, u + h, v + h)
-      d.rect(layer, u - h, v - h, u + h, v + h)
-      if (names) d.text(layer, [u + h + 60, v - h - 60 - SMALL], SMALL, `${c.id} (${p ? markOf.get(p) : ''})`)
+      d.solid(layer, u - w, v - h, u + w, v + h)
+      d.rect(layer, u - w, v - h, u + w, v + h)
+      if (names) d.text(layer, [u + w + 60, v - h - 60 - SMALL], SMALL, `${c.id} (${p ? markOf.get(p) : ''})`)
     }
   }
 

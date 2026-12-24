@@ -123,7 +123,7 @@ def _column_forms(b: dict[str, Any], r: dict[str, Any], c: dict[str, Any], every
     storeys = r["frame"]["columns"][c["id"]]
     deep = max(r["tall"][:len(storeys)]) - c["height"]
     clear = [h - deep + (r["footDepth"] if k == 0 else 0.0) for k, h in enumerate(r["tall"][:len(storeys)])]
-    side = c["size"] / 1000
+    area, thin = c["b"] * c["D"] / 1e6, min(c["b"], c["D"]) / 1000
     if {_way(t) for t in r["ties"] if t["kind"] == "plinth" and tuple(c["at"]) in (tuple(t["from"]), tuple(t["to"]))} == {"x", "y"}:
         clear[0] = max(clear[0] - r["footDepth"], r["footDepth"])  # held at the ground both ways
     text = lambda v: frame._up(v) if v > 0.05 else ""  # noqa: E731
@@ -131,14 +131,14 @@ def _column_forms(b: dict[str, Any], r: dict[str, Any], c: dict[str, Any], every
     pick = {0}
     if len(storeys) > 1:
         # Bending counts for more where little load presses on the column.
-        pick.add(max(range(1, len(storeys)), key=lambda k: moment(storeys[k]) - 0.9 * storeys[k]["dead"] * 0.35 * side))
+        pick.add(max(range(1, len(storeys)), key=lambda k: moment(storeys[k]) - 0.9 * storeys[k]["dead"] * 0.35 * thin))
         if min(clear[1:]) < clear[0]:
             pick.add(min(range(1, len(storeys)), key=lambda k: clear[k]))
     out = []
     for k in range(len(storeys)) if every else sorted(pick):
         s = storeys[k]
-        own = building.CONCRETE * side ** 2 * clear[k]
-        dead = s["dead"] + (building.CONCRETE * side ** 2 * r["footDepth"] if k == 0 else 0.0)
+        own = building.CONCRETE * area * clear[k]
+        dead = s["dead"] + (building.CONCRETE * area * r["footDepth"] if k == 0 else 0.0)
         out.append({**{f: v for f, v in c["send"].items() if not f.startswith("eq")}, "height": round(clear[k], 2),
                     "ends": "sway" if r["frame"]["sway"]["moves"] else "fixed", "pDead": max(round(dead - own), 1), "pLive": round(s["live"]),
                     "mxDead": text(s["xDead"]), "mxLive": text(s["xLive"]), "myDead": text(s["yDead"]), "myLive": text(s["yLive"]),
@@ -202,7 +202,7 @@ def request(kind: str, f: dict[str, Any]) -> dict[str, Any]:
     if kind == "column":
         out = {**material, "shape": "rect", "b": f["b"], "D": f["D"], "height": f["height"], "ends": f["ends"], "cover": 40, "pDead": f["pDead"], "pLive": f["pLive"], **moments}
         if f["ductile"]:
-            out.update(ductile=True, beamStrength=_n(f, "beamStrength"))
+            out.update(ductile=True, beamStrength=_n(f, "beamStrength"), **_some({k: _n(f, k) for k in ("beamStrengthX", "beamStrengthY")}))
         out.update({k: f[k] for k in ("fixed", "moreSteel") if f.get(k)})
         if f.get("eqMode") == "given":
             out["earthquake"] = _some({"mode": "given", "both": True, "ordinary": None if f["ductile"] else True,
@@ -297,7 +297,7 @@ def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
     if kind == "column" and r.get("bars"):
         out["detail"] = column_detail(i, r)
         out["holds"] = {**{k: r["bars"][k] for k in ("dia", "count", "area", "nx", "ny")}, **_column_holds(i, r["ties"])}
-        out["grid"] = [r["bars"]["nx"], r["bars"]["ny"], r["ties"]["legsY"], r["ties"]["legsX"]]
+        out["grid"] = [r["bars"]["ny"], r["bars"]["nx"], r["ties"]["legsX"], r["ties"]["legsY"]]  # as on the plan, where the depth D runs across
     return {**out, "use": use, "bars": [{"label": a, "text": t.replace("Ø", " mm")} for a, t in bars if t], "fails": fails}
 
 
@@ -396,14 +396,14 @@ def _push_ways(m: dict[str, Any], end: int, strengths: tuple[float, float]) -> l
     return [(d, end if share > 0 else 1 - end, tuple(abs(share) * v for v in strengths)) for d, share in ways.items()]
 
 
-def _beam_strength(c: dict[str, Any], ends: dict[tuple[int, int], list[tuple[str, int, tuple[float, float]]]]) -> float:
+def _beam_strength(c: dict[str, Any], ends: dict[tuple[int, int], list[tuple[str, int, tuple[float, float]]]]) -> tuple[float, float]:
     """kN.m: the beams at a joint of this column bending the same way round, one
-    sagging and one hogging. The larger of the two directions. Not asked for at a roof."""
-    best = 0.0
+    sagging and one hogging. Across the plan, and down it. Not asked for at a roof."""
+    best = []
     for d in "xy":
         one, two = (tuple(sum(s[n] for way, end, s in ends.get(tuple(c["at"]), []) if way == d and end == side) for n in (0, 1)) for side in (0, 1))
-        best = max(best, one[0] + two[1], one[1] + two[0])
-    return best
+        best.append(max(one[0] + two[1], one[1] + two[0]))
+    return best[0], best[1]
 
 
 def _footing_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -459,14 +459,14 @@ def _leaning(form: dict[str, Any], first: dict[str, Any], low: dict[str, Any], c
 def _limits(b: dict[str, Any], r: dict[str, Any], at: dict[str, tuple[float, float]]) -> list[float | None]:
     """Where the footings have to stop: left, top, right, bottom, in m on the plan."""
     out: list[float | None] = []
-    half = {c["id"]: c["size"] / 2000 for c in r["columns"]}
+    half = {c["id"]: (c["b"] / 2000, c["D"] / 2000) for c in r["columns"]}
     for k, free in enumerate(b.get("edges") or [None] * 4):
         if free is None:
             out.append(None)
         elif k < 2:
-            out.append(min(at[n][k] - half[n] for n in at) - free)
+            out.append(min(at[n][k] - half[n][k] for n in at) - free)
         else:
-            out.append(max(at[n][k - 2] + half[n] for n in at) + free)
+            out.append(max(at[n][k - 2] + half[n][k - 2] for n in at) + free)
     return out
 
 
@@ -490,7 +490,7 @@ def _at_line(b, r, name, form, over, limits, at, single, clock) -> dict[str, Any
     """The footing of a column beside a plot line, as a base for foundations.py, with its strap beams."""
     cols = {c["id"]: c for c in r["columns"]}
     me, here = cols[name], at[name]
-    half = me["size"] / 2000
+    own = {"x": me["b"], "y": me["D"]}
     room = {d: _room(here, limits, d) for d in over}
     line = {d: sorted((c["at"]["xy".index(d)], c["id"]) for c in r["columns"] if c["at"][1 - "xy".index(d)] == me["at"][1 - "xy".index(d)]) for d in "xy"}
     next_to = {d: [n for g, n in line[d] if abs(line[d].index((g, n)) - line[d].index((me["at"]["xy".index(d)], name))) == 1] for d in "xy"}
@@ -498,7 +498,7 @@ def _at_line(b, r, name, form, over, limits, at, single, clock) -> dict[str, Any
     sides = {"x": "L", "y": "B"}
     held = {sides[d]: 50 * math.floor(v * 40 + 1e-9) for d, v in room.items()}
     for _ in range(2):
-        if not all(v >= me["size"] + 200 for v in held.values()):
+        if not all(held[sides[d]] >= own[d] + 200 for d in room):
             break
         _, d = _footing_design({**form, **held}, clock)
         if d["verdict"] != "SAFE" or max(d["base"]) > 2.5 * min(d["base"]):
@@ -537,7 +537,7 @@ def _at_line(b, r, name, form, over, limits, at, single, clock) -> dict[str, Any
             beside[d] = min(beside[d], 5.0, 2 * _room(here, limits, d))
         elif next_to[d]:
             ways[d]["most"] = min(ways[d]["most"], room[d] + abs(at[held_by[d]][k] - here[k]) / 2 - 0.05) if len(ways) > 1 else ways[d]["most"]
-    asked = {"need": need, "ways": ways, "side": beside, "column": {"x": me["size"], "y": me["size"]}}
+    asked = {"need": need, "ways": ways, "side": beside, "column": own}
     key = "edge" + json.dumps(asked, sort_keys=True)
     if key not in _done:
         clock.check()
@@ -633,7 +633,8 @@ def _slab_inputs(b: dict[str, Any], r: dict[str, Any], forms: dict[str, dict[str
         # A moment that leans the foot towards larger x presses there.
         sign = {k: math.copysign(1.0, -low["lean" + k.upper()]) for k in "xy"}
         push = _push(r, c["id"])
-        cols.append({"id": c["id"], "at": list(c["at"]), **{k: need[k] for k in ("colB", "colD", "colBarDia", "colBars", "colFck", "pDead", "pLive")},
+        cols.append({"id": c["id"], "at": list(c["at"]), "colB": c["b"], "colD": c["D"],
+                     **{k: need[k] for k in ("colBarDia", "colBars", "colFck", "pDead", "pLive")},
                      **{f"{k}{load}": sign[k] * (need.get(f"m{k}{load}") or 0.0) for k in "xy" for load in ("Dead", "Live")},
                      "eqAxial": eq.get("axial") or 0.0, "eqX": eq.get("mx") or 0.0, "eqY": eq.get("my") or 0.0,
                      **{f"h{k}{load}": round((sign[k] if load != "Eq" else 1.0) * push[f"{k}{load}"], 3) for k in "xy" for load in ("Dead", "Live", "Eq")}})
@@ -717,7 +718,7 @@ def _pile_design(b: dict[str, Any], r: dict[str, Any], forms: dict[str, dict[str
     for c in r["columns"]:
         need = request("footing", forms[c["id"]])
         soil, strength = piles.cases(need, _push(r, c["id"]))
-        cols.append({"id": c["id"], "at": [round(v, 4) for v in at[c["id"]]], "size": c["size"], "soil": soil, "strength": strength,
+        cols.append({"id": c["id"], "at": [round(v, 4) for v in at[c["id"]]], "sides": [c["b"], c["D"]], "soil": soil, "strength": strength,
                      **{k: need[k] for k in ("colB", "colD", "colFck", "colBarDia", "colBars", "fck", "fy", "depth")}})
     asked = [cols, _pile_ground(b, need["sbc"]), limits, *(b.get(k) for k in ("pileDia", "pileLength", "pileSafe"))]
     key = "pile" + json.dumps(asked, sort_keys=True)
@@ -809,7 +810,7 @@ def _core_beams(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], stron
         xs.append(xs[-1] + gap)
     for gap in b["ys"]:
         ys.append(ys[-1] + gap)
-    side = {tuple(c["at"]): c["size"] / 1000 for c in r["columns"]}
+    side = {tuple(c["at"]): {"x": c["b"] / 1000, "y": c["D"] / 1000} for c in r["columns"]}
     done = {p["id"]: p for p in parts if p["kind"] == "beam"}
     heavy = lambda form: 1.5 * (form["dead"] + form["live"] + building.CONCRETE * form["b"] * form["D"] / 1e6)  # noqa: E731
     checks: dict[str, dict[str, Any]] = {}
@@ -838,7 +839,7 @@ def _core_beams(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], stron
         if d == u and abs(line - front) < 0.3 and a < across < z:
             trim = trim or m
         elif low - half < line < high + half and a < to and z > from_:
-            a, z = a + side[tuple(m["from"])] / 2, z - side[tuple(m["to"])] / 2
+            a, z = a + side[tuple(m["from"])][d] / 2, z - side[tuple(m["to"])][d] / 2
             # A wall that only reaches the column leaves the beam its own span, for which it is designed already.
             meets += [(m, round(length, 2)) for length in (from_ - a, z - to) if 0.05 < length < 0.95 * (z - a)]
     if trim:
@@ -906,7 +907,8 @@ def _tie_design(b: dict[str, Any], r: dict[str, Any], t: dict[str, Any]) -> dict
     """A beam in the ground, with the frame's forces if it is part of the frame."""
     cols = {tuple(c["at"]): c for c in r["columns"]}
     ends = [cols.get(tuple(t[k])) for k in ("from", "to")]
-    clear = max(t["span"] - sum(c["size"] / 2000 for c in ends if c), 0.3)
+    faces = [building.across(c, _way(t)) for c in ends if c]
+    clear = max(t["span"] - sum(faces) / 2000, 0.3)
     got = r["frame"]["ties"].get(t["id"])
     hang = 1.2 * max(t["ends"])
     if got:
@@ -923,7 +925,7 @@ def _tie_design(b: dict[str, Any], r: dict[str, Any], t: dict[str, Any]) -> dict
         axial = 1.5 * tie_beams.tie_force(shares[way]["share"] if way in shares else max(one["share"] for one in shares.values()), most)
     goes_on = {tuple(o[k]) for o in r["ties"] if o is not t and _way(o) == way for k in ("from", "to")}
     d = tie_beams.design({
-        "kind": t["kind"], "b": t["b"], "D": t["D"], "span": t["span"], "clear": clear, "column": min((c["size"] for c in ends if c), default=t["b"]),
+        "kind": t["kind"], "b": t["b"], "D": t["D"], "span": t["span"], "clear": clear, "column": min(faces, default=t["b"]),
         "ends": sum(tuple(t[k]) not in goes_on for k in ("from", "to")), **forces, "axial": axial,
         "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or building.FY, "ductile": b["zone"] != "II" and t["kind"] == "plinth"})
     return {"verdict": d["verdict"], "reason": d["reason"], "use": d["use"], "bars": [{"label": a, "text": x} for a, x in d["bars"]], "fails": _failing(d["checks"]), "kg": d["kg"], "detail": d["detail"],
@@ -1081,12 +1083,16 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         return r, parts, grow
     short = _short(r)
     for c in r["columns"]:
-        strength = max(_beam_strength(c, ends) if len(c["storeys"]) > 1 else 0.0, _beam_strength(c, ground)) if c["send"]["ductile"] else 0.0
-        forms, storeys = ([{**form, "beamStrength": round(strength, 1) if strength else ""} for form in _column_forms(b, r, c, every)] for every in (False, True))
+        met = [_beam_strength(c, on) for on in ((ends, ground) if len(c["storeys"]) > 1 else (ground,))] if c["send"]["ductile"] else [(0.0, 0.0)]
+        strong = [max(v) for v in zip(*met)]
+        joint = {"beamStrength": round(max(strong), 1) if max(strong) else ""}
+        if max(strong) and c["b"] != c["D"]:  # each way has its own strength then
+            joint |= {f"beamStrength{k}": max(round(v, 1), 1.0) for k, v in zip("XY", strong)}
+        forms, storeys = ([{**form, **joint} for form in _column_forms(b, r, c, every)] for every in (False, True))
         form, d = _column_design(forms, clock, storeys)
         if c["id"] in short and c["send"]["ductile"]:
             d = _close_ties(d)
-        if add("column", c["id"], c["mine"], d, form, f"{c['size']} × {c['size']} mm") and c["size"] < 900:
+        if add("column", c["id"], c["mine"], d, form, f"{c['b']} × {c['D']} mm") and c["size"] < 900:
             grow[c["id"]] = [c["size"] + 50]
         foot = _footing_form(r, c)
         hand = d.get("hand")
@@ -1238,7 +1244,7 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
     r["cost"] = round(quantities.cost(r["quantities"]), -3)
     r["footConcrete"] = sum((p["area"] * 1e6 if p.get("area") else p["base"][0] * p["base"][1]) * p["thick"] for p in parts if p.get("base") or p.get("area")) / 1e9
     area = lambda m, k: m[k][0] * m[k][1] if isinstance(m[k], (list, tuple)) else m[k] ** 2  # noqa: E731
-    big = {m["id"] for m in r["beams"] if m["mine"] and m["b"] * m["D"] > 1.3 * area(m, "auto")} | {c["id"] for c in r["columns"] if c["mine"] and c["size"] ** 2 > 1.3 * c["auto"] ** 2}
+    big = {m["id"] for m in r["beams"] if m["mine"] and m["b"] * m["D"] > 1.3 * area(m, "auto")} | {c["id"] for c in r["columns"] if c["mine"] and c["b"] * c["D"] > 1.3 * c["auto"] ** 2}
     if r["slabMine"] and r["slab"] >= r["slabAuto"] + 30:
         big |= {s["id"] for s in r["slabs"]}
     for p in parts:

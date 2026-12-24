@@ -621,7 +621,12 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .levels div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .levels dt { opacity: 0.75; }
 .levels dd { margin: 0; text-align: right; }
-.bore-says h4 { margin: 12px 0 4px; }
+.bore-says h4, .bore-read h4 { margin: 12px 0 4px; }
+.bore-file { margin: 8px 0; }
+.bore-file > button { width: auto; margin-right: 10px; }
+.bore-choice button { width: auto; margin: 0 8px 6px 0; }
+.bore-read { padding: 2px 12px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.bore-read ol { margin: 6px 0; padding-left: 20px; font-size: 0.88rem; }
 
 /* Kinds of foundation side by side */
 .kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; margin: 12px 0; padding: 0; list-style: none; }

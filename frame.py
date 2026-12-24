@@ -298,9 +298,9 @@ def analyse(b: dict[str, Any], r: dict[str, Any], apart: bool = False) -> dict[s
     x_at = [sum(b["xs"][:i]) for i in range(len(b["xs"]) + 1)]
     y_at = [sum(b["ys"][:j]) for j in range(len(b["ys"]) + 1)]
     cols = {tuple(c["at"]): c for c in r["columns"]}
-    side = {at: c["size"] / 1000 for at, c in cols.items()}
+    side = {at: (c["b"] / 1000, c["D"] / 1000) for at, c in cols.items()}  # across and down the plan
     top = {at: len(c["storeys"]) for at, c in cols.items()}
-    ei_col = {at: e * s ** 4 / 12 for at, s in side.items()}
+    ei_ways = {d: {at: e * s[1 - n] * s[n] ** 3 / 12 for at, s in side.items()} for n, d in enumerate("xy")}  # bending along x, and along y
     beams = [m for m in r["beams"] if "from" in m and not m.get("slant")]
     slants = [m for m in r["beams"] if m.get("slant")]
     for_level = {(m["id"], load["level"]): load for m in beams for load in m["levels"]}
@@ -332,9 +332,9 @@ def analyse(b: dict[str, Any], r: dict[str, Any], apart: bool = False) -> dict[s
         n = 0 if d == "x" else 1
         for level in sorted({load["level"] for m in members for load in m["levels"]}):
             here = sorted((m for m in members if (m["id"], level) in for_level), key=lambda m: m["from"][n])
-            _floor(here, level, d, for_level, held, ei_col, e, tall, lowest, top, gravity, spans, turns)
+            _floor(here, level, d, for_level, held, ei_ways[d], e, tall, lowest, top, gravity, spans, turns)
     for (at, level, d), both in turns.items():  # no straight beam that way: the column takes it alone
-        long = {k: ei_col[at] / (tall[k - 1] if k > 1 else lowest(at, d)) for k in (level, level + 1) if k <= top[at]}
+        long = {k: ei_ways[d][at] / (tall[k - 1] if k > 1 else lowest(at, d)) for k in (level, level + 1) if k <= top[at]}
         for k, stiff in long.items():
             for name, v in zip(("Dead", "Live"), both):
                 gravity[at][k - 1][d + name][k - level] += v * stiff / sum(long.values())
@@ -342,9 +342,9 @@ def analyse(b: dict[str, Any], r: dict[str, Any], apart: bool = False) -> dict[s
         n = 0 if d == "x" else 1
         mine = [t for t in plinths if (t["from"][1] == t["to"][1]) == (d == "x")]
         for line in sorted({t["from"][1 - n] for t in mine}):
-            _ground(sorted((t for t in mine if t["from"][1 - n] == line), key=lambda t: t["from"][n]), d, ei_col, e, r, gravity, spans)
+            _ground(sorted((t for t in mine if t["from"][1 - n] == line), key=lambda t: t["from"][n]), d, ei_ways[d], e, r, gravity, spans)
 
-    lateral = _sideways(b, r, beams, slants, plinths, on_ground, cols, side, top, held, e, tall, x_at, y_at)
+    lateral = _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top, held, e, tall, x_at, y_at)
     for t in plinths:
         got = _envelope(t, spans[(t["id"], 0)], lateral["beams"].get((t["id"], 0), (0.0, 0.0)), side)
         result["ties"][t["id"]] = {k: _up(v) for k, v in got.items() if k != "reach"}
@@ -465,7 +465,8 @@ def _ground(here, d, ei_col, e, r, gravity, spans) -> None:
 def _steady(m, s, side) -> tuple:
     """Places between the faces of the columns, the moments there of the dead load and of the worst live loads, and the shears at the faces."""
     L = m["span"]
-    faces = [side.get(tuple(m[end]), 0.0) / 2 for end in ("from", "to")]
+    straight = [k for k in (0, 1) if m["from"][1 - k] == m["to"][1 - k]]  # a slanted beam gets no more than half of the thinner side
+    faces = [min(both[k] for k in straight or (0, 1)) / 2 if (both := side.get(tuple(m[end]))) else 0.0 for end in ("from", "to")]
     xs = [faces[0] + (L - sum(faces)) * k / STATIONS for k in range(STATIONS + 1)]
     share = [x / L for x in xs]
     dead = [simple_moment(s["wd"], s["pd"], L, x) - s["dead"][0] * (1 - f) - s["dead"][1] * f for x, f in zip(xs, share)]
@@ -535,7 +536,7 @@ def _envelope(m, s, sway, side) -> dict[str, float]:
     return {**out, "sagging": sag, "hogging": hog, "shear": shear, "reach": min(reach + (L - sum(faces)) / STATIONS, L / 2)}
 
 
-def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, top, held, e, tall, x_at, y_at) -> dict[str, Any]:
+def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top, held, e, tall, x_at, y_at) -> dict[str, Any]:
     """The earthquake both ways on the whole building."""
     floors = max(top.values())
     weight = [0.0] * floors
@@ -571,7 +572,7 @@ def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, top, held, e,
             mine = [at for at in cols if at[1 if d == "x" else 0] == n]
             if not mine:
                 continue
-            columns = {(at, k): (COLUMN_CRACKED * e * side[at] ** 4 / 12, e * side[at] ** 2, tall[k - 1]) for at in mine for k in range(1, top[at] + 1)}
+            columns = {(at, k): (COLUMN_CRACKED * ei_ways[d][at], e * side[at][0] * side[at][1], tall[k - 1]) for at in mine for k in range(1, top[at] + 1)}
             for at in mine:
                 if (at, d) in on_ground:  # cut at the ground, where the plinth beam holds it
                     ei, ea, _ = columns[(at, 1)]

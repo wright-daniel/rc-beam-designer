@@ -127,7 +127,7 @@ def test_single_span_envelope_by_hand():
     """A beam on its own: dead and live moments at the faces of its columns."""
     m = {"span": 5.0, "from": (0, 0), "to": (1, 0)}
     s = {"dead": (20.0, 20.0), "live": [(10.0, 10.0)], "own": 0, "wd": 12.0, "pd": [], "wl": 6.0, "pl": []}
-    side = {(0, 0): 0.4, (1, 0): 0.4}
+    side = {(0, 0): (0.4, 0.4), (1, 0): (0.4, 0.4)}
     got = frame._envelope(m, s, (0.0, 0.0), side)
     at = lambda w, end, x: w * x * (5 - x) / 2 - end  # noqa: E731
     assert got["gravitySagging"] == pytest.approx(1.5 * (at(12, 20, 2.5) + at(6, 10, 2.5)))
