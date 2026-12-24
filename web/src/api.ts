@@ -1,3 +1,4 @@
+import type { LayerInput } from './layers'
 import type { Lane } from './engine'
 
 export type Status = 'SAFE' | 'UNSAFE' | 'DETAILING REQUIRED' | 'NOT EVALUATED'
@@ -411,7 +412,7 @@ export interface BeamResponse extends DesignResponse {
 
 /** A regular building on a column grid (building.py). Gaps in m; `off` lists rooms with fewer storeys ([i, j, storeys]), `sizes` the members sized by hand (mm). */
 export interface BuildingInput {
-  xs: number[]; ys: number[]; off: number[][]; footDepth: number; pileDia: number | null; pileLength: number | null; pileSafe: number | null
+  xs: number[]; ys: number[]; off: number[][]; footDepth: number; pileDia: number | null; pileLength: number | null; pileSafe: number | null; pilePull: number | null; pilePush: number | null; layers: LayerInput[]
   open: number[][]; splits: (number | string)[][]; partitions: number[][]; balconies: (number | string)[][]; bumps: (number | string)[][]
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
@@ -572,7 +573,9 @@ export interface BuildingLoads {
   /** One slab under everything: chosen by the user, or because other footings would not do. */
   raft?: 'asked' | 'needed' | 'walls' | 'piles' | 'impossible' | null
   /** The piles under the building: mm, m, safe load of one in kN, and if that comes from a soil report. slab: they stand under one slab. aim: kN that a test must prove, where known is what the soil gives now. */
-  piles?: { dia: number; length: number; safe: number; count: number; given: boolean; bad: number; slab?: boolean; aim?: number; known?: number } | null
+  piles?: { dia: number; length: number; safe: number; count: number; given: boolean; bad: number; slab?: boolean; aim?: number; known?: number
+    /** From the layers of a borehole (borehole.py): kN at failure on the side in each and under the end, why it cannot count on it, and what the report leaves out. */
+    bored?: { layers: { kind: string; top: number; bottom: number; by: 'cu' | 'phi' | 'n' | null; skin: number }[]; end: number; stop: 'rock' | 'depth' | null; missing: string[] } } | null
 }
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */

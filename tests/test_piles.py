@@ -35,7 +35,7 @@ def test_a_block_of_sixteen_piles_sinks_before_the_piles_do():
     """Textbook case: 16 piles 0.4 m wide, 12 m long, 1.5 m apart, c = 50, alpha 0.7: the sides of the block carry 8232 kN, the piles alone 8445."""
     side = 3 * 1.5 + 0.4
     tip = 9 * 50 * side ** 2
-    assert piles.block(CLAY, side, side, 12) * 2.5 - tip == pytest.approx(8232, abs=1)
+    assert piles.mass(CLAY, side * side, 4 * side, 0, 12) * 2.5 - tip == pytest.approx(8232, abs=1)
     assert 16 * piles.capacity(CLAY, 400, 12, 1.5)["skin"] == pytest.approx(8445, abs=5)
 
 

@@ -47,6 +47,8 @@ are lists of what differs from a plain building, with s the storey from 1:
   saved before this existed) puts a wall on every inner beam line.
 - soilKind, water (m below ground), sbcSource: see ground(). sbc may be left
   out if soilKind is known. soil may be "auto".
+- layers: what a borehole found (borehole.py), used for piles and warnings.
+  pilePull, pilePush: safe loads of one pile from the soil report, like pileSafe.
 - ties: beams in the ground (tie_beams.py). "auto" puts one wherever a wall, the
   earthquake zone or the soil asks for it, "all" between all neighbours, "own"
   only where tieSet says so. tieSet [dir, i, j, on]: added (1) or left out (0) by
@@ -96,6 +98,7 @@ import math
 import re
 from typing import Any
 
+import borehole
 import earthquake as quake
 import core_wall
 import lift
@@ -156,8 +159,12 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
             err(k, "Choose one from the list")
     if b.get("foot") in ("pile", "aim") and b.get("soilKind") == "rock":
         err("foot", "Rock carries footings well, so piles are not worked out for it. Choose another kind of footing")
-    if b.get("pileSafe") is not None and (b.get("pileDia") is None or b.get("pileLength") is None):
-        err("pileSafe", "Type the width and length of the pile this load belongs to")
+    for k in ("pileSafe", "pilePull", "pilePush"):
+        if b.get(k) is not None and (b.get("pileDia") is None or b.get("pileLength") is None):
+            err(k, "Type the width and length of the pile this load belongs to")
+    if b.get("layers"):
+        for message in borehole.problems(b["layers"]):
+            err("layers", message)
     for o in b.get("stairs") or []:
         if o[3] not in stairs.KINDS or o[4] not in _ENDS or not (o[6] == 0 or 0.6 <= o[6] <= 4) or not (o[7] == 0 or 0.6 <= o[7] <= 4):
             err("stairs", "A stair can be 0.6 to 4 m wide, with a landing of 0.6 to 4 m")
@@ -1554,6 +1561,8 @@ def _warnings(b, shape, columns, slab, beams, balconies, untied) -> list[str]:
         out.append("Salts or chemicals in the soil attack concrete. Use the cement and concrete grade that IS 456 Table 4 gives for the amount found.")
     if b.get("slope") == "yes":
         out.append("On a slope or beside a deep cut the ground can slide. A soil engineer must check the slope before the footings are placed.")
+    if b.get("layers"):
+        out += borehole.warnings(borehole.rows(b["layers"]), b["footDepth"])
     for x in balconies:
         if x["out"] > x["limit"] + 1e-9:
             out.append(f"The {'part that sticks out' if x['bump'] else 'balcony'} at {x['id'].replace('/b', '')} sticks out {x['out']:g} m. The room behind can hold at most {x['limit']:g} m.")
