@@ -215,13 +215,15 @@ def _punching(i, rows, L, B, cb, cd, d) -> dict[str, Any]:
     out = {"d": d, "b0": b0, "ks": ks, "allowed": allowed, "side1": c1, "side2": c2, "tau": 0.0, "vu": 0.0, "case": rows[0]["name"]}
     if c1 >= L or c2 >= B:
         return out
+    net, area = 1 - c1 * c2 / (L * B), b0 * d
+    turn = {}  # the stress for each kN.m, which only depends on the size
+    for m, x, y in (("mx", c1, c2), ("my", c2, c1)):
+        share = 1 - 1 / (1 + 2 / 3 * math.sqrt(x / y))
+        turn[m] = share * 1e6 * (x / 2) / (d * x ** 3 / 6 + x * d ** 3 / 6 + d * y * x * x / 2)
+    tx, ty = turn["mx"], turn["my"]
     for row in rows:
-        vu = row["p"] * (1 - c1 * c2 / (L * B))
-        tau = vu * 1000 / (b0 * d)
-        for m, x, y in ((row["mx"], c1, c2), (row["my"], c2, c1)):
-            share = 1 - 1 / (1 + 2 / 3 * math.sqrt(x / y))
-            j = d * x ** 3 / 6 + x * d ** 3 / 6 + d * y * x * x / 2
-            tau += share * m * 1e6 * (x / 2) / j
+        vu = row["p"] * net
+        tau = vu * 1000 / area + tx * row["mx"] + ty * row["my"]
         if tau > out["tau"]:
             out.update(tau=tau, vu=vu, case=row["name"])
     return out

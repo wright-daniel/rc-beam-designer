@@ -65,6 +65,7 @@ RUN = {"slab": slab_service.run_design, "beam": beam_service.run_design, "column
 ANSWER = {"slab": slab_service.design_response, "beam": beam_service.design_response, "column": column_footing_service.column_response,
           "footing": column_footing_service.footing_response}
 _done: OrderedDict[str, Any] = OrderedDict()
+_grown: OrderedDict[str, tuple[int, dict[str, list[int]]]] = OrderedDict()  # designs that were cut short: the round, and the sizes grown by then
 
 
 _loads: OrderedDict[str, Any] = OrderedDict()
@@ -81,8 +82,9 @@ class Clock:
         self.seconds, self.start = seconds, None
 
     def check(self) -> None:
-        self.start = self.start or time.monotonic()
-        if self.seconds is not None and time.monotonic() - self.start > self.seconds:
+        if self.start is None:
+            self.start = time.monotonic()
+        elif self.seconds is not None and time.monotonic() - self.start > self.seconds:
             raise OutOfTime
 
 
@@ -874,17 +876,21 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
     return out + feet
 
 
-def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
-    """Every part of the building designed, with the loads that go with it."""
-    clock = Clock(seconds)
-    least: dict[str, list[int]] = {}
+def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None = None) -> dict[str, Any]:
+    """Every part of the building designed, with the loads that go with it. If the time runs out, the next call goes on from there."""
+    clock = clock or Clock(seconds)
+    key = json.dumps(b, sort_keys=True)
+    first, least = _grown.pop(key, (0, {}))
     try:
-        for tries in range(ROUNDS):
+        for tries in range(first, ROUNDS):
             r, parts, grow = _all({**b, "least": least}, clock, tries)
             if not grow:
                 break
             least = {**least, **grow}
     except OutOfTime:
+        _grown[key] = (tries, least)
+        while len(_grown) > 20:
+            _grown.popitem(last=False)
         return {"done": False}
     if not any(p["kind"] == "column" for p in parts):  # still growing after the last round
         r, parts, _ = _all({**b, "least": least}, Clock(None), ROUNDS, last=True)

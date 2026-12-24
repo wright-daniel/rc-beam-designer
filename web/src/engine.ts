@@ -8,19 +8,28 @@ import type { Answer, Ask } from './engine.worker'
 import type { Reply } from './runtime'
 
 export type Lane = 'now' | 'ahead'
+/** An engine that says nothing for this long is stopped, and a new one is started the next time. */
+const SILENT = 90_000
 type Call = (fn: EngineCall, args: string[]) => Promise<string>
 
 const base = () => document.baseURI
 
-/** The engine in a worker of its own. */
-function inWorker(): Promise<Call> {
+/** The engine in a worker of its own. onStop: it broke down, so the next call needs a new one. */
+function inWorker(onStop: () => void): Promise<Call> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' })
     const waiting = new Map<number, { resolve: (reply: string) => void; reject: (e: Error) => void }>()
     const post = (a: Ask) => worker.postMessage(a)
     let next = 0
+    let silence: ReturnType<typeof setTimeout> | undefined
+    const heard = () => {
+      clearTimeout(silence)
+      if (waiting.size) silence = setTimeout(() => stop('The engine did not answer'), SILENT)
+    }
     const stop = (why: string) => {
+      clearTimeout(silence)
       worker.terminate()
+      onStop()
       reject(new Error(why))
       for (const w of waiting.values()) w.reject(new Error(why))
       waiting.clear()
@@ -30,12 +39,14 @@ function inWorker(): Promise<Call> {
       if ('ready' in data) {
         return resolve((fn, args) => new Promise((resolve, reject) => {
           waiting.set(++next, { resolve, reject })
+          heard()
           post({ id: next, fn, args })
         }))
       }
       if ('failed' in data) return stop(data.failed)
       const w = waiting.get(data.id)
       waiting.delete(data.id)
+      heard()
       if ('reply' in data) w?.resolve(data.reply)
       else w?.reject(new Error(data.error))
     }
@@ -52,7 +63,7 @@ const engines: Partial<Record<Lane, Promise<Call>>> = {}
 
 /** Start loading the engine. */
 export function loadEngine(): Promise<Call> {
-  engines.now ??= inWorker().catch((err) => {
+  engines.now ??= inWorker(() => { delete engines.now }).catch((err) => {
     console.error('The engine could not start in a worker:', err)
     return onPage()
   }).catch((err) => {
@@ -67,7 +78,7 @@ async function ahead(): Promise<Call> {
   const first = await loadEngine()
   const { deviceMemory = 8, hardwareConcurrency = 4 } = navigator as Navigator & { deviceMemory?: number }
   if (deviceMemory < 4 || hardwareConcurrency < 4) return first
-  engines.ahead ??= inWorker().catch(() => first)
+  engines.ahead ??= inWorker(() => { delete engines.ahead }).catch(() => first)
   return engines.ahead
 }
 

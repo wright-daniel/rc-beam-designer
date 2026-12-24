@@ -77,3 +77,27 @@ def test_stairs_follow_a_new_drawing_and_say_when_there_is_no_room():
     got = fixes.rehoused(b, {"xs": [3.5, 4, 4], "ys": [4.5]}, (-3.5, 0.0))
     assert got["lost"] == 0 and got["set"]["lifts"][0][:2] == [2, 0] and got["set"]["stairs"][0][:2] == [1, 0]
     assert fixes.rehoused(b, {"xs": [4], "ys": [4.5]})["lost"] == 1
+
+
+def test_a_big_plan_is_never_searched_for_ever():
+    """Even when only one new part fits in each turn, as on a slow computer, the search gets to its end."""
+    b = dict(xs=[3.4, 3.3, 2.7], ys=[3, 3.7, 4.2], off=[[1, 0, 1]], floors=2, storeyHeight=3, use="home", walls="brick", zone="V", soil="medium", sbc=60, foot="single")
+    want = fixes.fixes(b)
+    assert want["before"] > 0
+    for memory in (building_design._done, building_design._grown, building_design._loads, fixes._kept):
+        memory.clear()
+    said = []
+    for _ in range(6000):
+        known = len(building_design._done)
+        r = fixes.fixes(b, 0.0)
+        if r["done"]:
+            break
+        assert len(building_design._done) > known, "a turn did nothing new"
+        said.append(r)
+    assert r["done"] and r["plan"] == want["plan"]
+    tried = [x["tried"] for x in said]
+    assert tried == sorted(tried)
+    # What it offers on the way can be applied as it is.
+    early = next((x["plan"] for x in said if x["plan"]), None)
+    if early:
+        assert _bad({**b, **early["set"]}) == early["left"] < want["before"]

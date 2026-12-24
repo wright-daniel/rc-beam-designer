@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, buildingIdeas, buildingLoads, describeBuilding, designBuilding, findFixes, isDesigned, rearrangeBuilding, rehouse, sketchBuilding } from './api'
-import type { BuildingDesign, BuildingInput, BuildingLoads, Fixes as Fixed, Idea, Changes, Member, Part, ReportMeta, Sketched, Spacing } from './api'
+import type { BuildingDesign, BuildingInput, BuildingLoads, Fixes as Fixed, FixProgress, Idea, Changes, Member, Part, ReportMeta, Sketched, Spacing } from './api'
 import { Checks, Legend } from './Checks'
 import { Fixes } from './Fixes'
 import { ColumnRange } from './ColumnRange'
@@ -240,9 +240,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     commit(label, { ...gridText(id && size ? { ...grid, sizes: { ...grid.sizes, [id]: size } } : grid), ...more })
   }
   /** Fixes, and then each one designed in full, so that applying it shows its result at once. */
-  const findFor = useCallback(async (live: () => boolean, show: (f: Fixed) => void) => {
+  const findFor = useCallback(async (live: () => boolean, show: (f: Fixed) => void, onTurn: (p: FixProgress) => void) => {
     const now = JSON.parse(key) as Form
-    const found = await findFixes(toInput(now), live)
+    const found = await findFixes(toInput(now), live, onTurn)
     if (!found) return
     show(found)
     for (const set of [found.plan?.set, ...found.issues.map((i) => i.options[0]?.set)]) {

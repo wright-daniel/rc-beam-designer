@@ -12,11 +12,16 @@ and it is only offered if fewer parts need attention afterwards.
 
 fixes() returns the problems one by one with their options, and "plan": all
 the changes together that leave the fewest problems.
+
+With a time limit it stops when the time is up and says how far it got. The
+next call starts again, but finds everything finished so far in memory. The
+clock only runs from the first new piece of work, so every call gets further.
 """
 
 from __future__ import annotations
 
-import time
+import json
+from collections import OrderedDict
 from typing import Any
 
 import building
@@ -144,25 +149,45 @@ def _middle(lines, one) -> tuple[float, float]:
     return {"top": (x1 + across, y1 + along), "bottom": (x1 + across, y2 - along), "left": (x1 + along, y1 + across), "right": (x2 - along, y1 + across)}[one["end"]]
 
 
+_kept: OrderedDict[str, Any] = OrderedDict()  # finished designs and layouts of the last searches
+
+
+def _remember(name: str, b: dict[str, Any], make) -> Any:
+    key = name + json.dumps(b, sort_keys=True)
+    if key not in _kept:
+        _kept[key] = make()
+        while len(_kept) > 60:
+            _kept.popitem(last=False)
+    _kept.move_to_end(key)
+    return _kept[key]
+
+
 class _Tries:
-    """Full designs of the building with changes, remembered for this call."""
+    """Full designs of the building with changes, and the best of them so far."""
 
     def __init__(self, b: dict[str, Any], seconds: float | None):
         self.b, self.clock = b, building_design.Clock(seconds)
+        self.seen: set[str] = set()
+        self.now: dict[str, Any] | None = None
+        self.best: tuple[dict[str, Any], list[str]] | None = None
+
+    def offer(self, then: dict[str, Any], steps: list[str]) -> None:
+        """A change of the whole building that could be applied as it is."""
+        if self.now and len(then["bad"]) < len(self.now["bad"]) and (not self.best or then["score"] < self.best[0]["score"]):
+            self.best = (then, steps)
+
+    def _design(self, b: dict[str, Any]) -> dict[str, Any]:
+        d = building_design.design(b, clock=self.clock)
+        if not d["done"]:
+            raise building_design.OutOfTime
+        return d
 
     def __call__(self, change: dict[str, Any]) -> dict[str, Any] | None:
         b = {**self.b, **change}
         if building.validate(b):
             return None
-        left = None
-        if self.clock.seconds is not None:
-            self.clock.start = self.clock.start or time.monotonic()
-            left = self.clock.seconds - (time.monotonic() - self.clock.start)
-            if left <= 0:
-                raise building_design.OutOfTime
-        d = building_design.design(b, left)
-        if not d["done"]:
-            raise building_design.OutOfTime
+        d = _remember("design", b, lambda: self._design(b))
+        self.seen.add(json.dumps(change, sort_keys=True))
         bad = [p for p in d["parts"] if p["state"] != "ok"]
         return {"set": change, "design": d, "bad": bad, "score": (len(bad), d["loads"]["cost"])}
 
@@ -204,16 +229,19 @@ def _option(title, why, now, then) -> dict[str, Any]:
     return {"title": title, "why": why, "set": then["set"], "left": len(then["bad"]), "change": _change(now, then), "cost": then["design"]["loads"]["cost"]}
 
 
-def _layouts(b, tries, now, base: dict[str, Any]) -> list[dict[str, Any]]:
+def _layouts(b, tries, now, base: dict[str, Any], steps: list[str]) -> list[dict[str, Any]]:
     """Other layouts that leave fewer problems, the best first."""
     out = []
-    for idea in building.ideas({**b, **base}):
+    start = {**b, **base}
+    for idea in _remember("ideas", start, lambda: building.ideas(start)):
         if "splits" in idea["set"]:
             if then := tries({**base, **idea["set"]}):
+                tries.offer(then, [*steps, idea["title"]])
                 out.append((then, idea["title"], idea["why"]))
     for spacing, (title, how) in SPACING.items():
-        change = rearranged({**b, **base}, spacing)
+        change = _remember(spacing, start, lambda: rearranged(start, spacing))  # noqa: B023
         if change and (then := tries({**base, **change})):
+            tries.offer(then, [*steps, title])
             out.append((then, title, f"The rooms stay as they are. Columns stand at the corners and {how}. Very short beams and columns close together are what often cannot pass. "
                                      "Sizes, extra beams and inner walls you placed by hand are worked out again."))
     good = sorted((x for x in out if len(x[0]["bad"]) < len(now["bad"])), key=lambda x: x[0]["score"])
@@ -225,13 +253,19 @@ def fixes(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
     try:
         return {"done": True, **_find(b, tries)}
     except building_design.OutOfTime:
-        return {"done": False}
+        return {"done": False, "tried": max(len(tries.seen) - 1, 0), "before": len(tries.now["bad"]) if tries.now else None,
+                "plan": _plan(tries.now, *tries.best) if tries.best else None}
+
+
+def _plan(now, then, steps: list[str]) -> dict[str, Any]:
+    return {"set": then["set"], "steps": steps, "left": len(then["bad"]), "change": _change(now, then), "still": [_name(p) for p in then["bad"][:8]]}
 
 
 def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
     now = tries({})
     if not now or not now["bad"]:
         return {"before": 0, "issues": [], "plan": None}
+    tries.now = now
     sizes = b.get("sizes") or {}
     key = lambda p: "slab" if p["kind"] == "slab" else p["id"]  # noqa: E731
     issues: list[dict[str, Any]] = []
@@ -256,7 +290,7 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
     clashes = now["design"]["loads"]["clashes"]
     if clashes and (b.get("foot") or "auto") != "auto":
         options = []
-        for foot, title in (("auto", "Join the ones that touch"), ("x", "Join across the plan only"), ("y", "Join down the plan only"), ("raft", "One slab under the whole building (raft)")):
+        for foot, title in (("auto", "Join the ones that touch"), ("raft", "One slab under the whole building (raft)")):
             then = tries({"foot": foot})
             slab = then["design"]["loads"]["raft"] in ("asked", "needed")
             if foot == "raft" and not slab:
@@ -272,27 +306,32 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
                        "why": f"The footings of {c['a']} and {c['b']} {'overlap by ' + str(-c['gap']) if c['gap'] < 0 else 'are only ' + str(c['gap'])} mm{'' if c['gap'] < 0 else ' apart'}. Each would pass on its own, but they cannot both be built."})
         change["foot"] = "auto"
         steps.append("Shared footings where single ones touch, or one slab under everything if they still do")
-    # 3. Footings in the way of a lift pit. Deeper ones can grow, so look twice.
-    pits = [p for p in now["bad"] if p.get("needs")]
+    # 3. Footings in the way of a lift pit, once the footings are joined. Deeper ones can grow, so look again.
+    then = tries(change) if change else now
+    pits = [p for p in then["bad"] if p.get("needs")]
     if pits:
-        deep, then = max(p["needs"] for p in pits), None
+        deep, deeper = max(p["needs"] for p in pits), None
         for _ in range(3):
-            then = tries({"footDepth": deep})
-            more = [p["needs"] for p in then["bad"] if p.get("needs")] if then else []
+            deeper = tries({**change, "footDepth": deep})
+            more = [p["needs"] for p in deeper["bad"] if p.get("needs")] if deeper else []
             if not more:
                 break
             deep = max(more)
-        if then:
-            issues.append({"title": "The lift pit and the footings are in the same place", "why": pits[0]["reason"], "part": {"kind": "lift", "id": pits[0]["id"]},
-                           "options": [_option(f"Put the footings {deep:g} m deep", "They then lie under the pit. It costs more digging and longer columns in the ground.", now, then)]})
+        issue = {"title": "The lift pit and the footings are in the same place", "why": pits[0]["reason"], "part": {"kind": "lift", "id": pits[0]["id"]}, "options": []}
+        if deeper and len(deeper["bad"]) < len(then["bad"]):
             change["footDepth"] = deep
             steps.append(f"Footings {deep:g} m deep, under the lift pit")
+            issue["options"] = [_option(steps[-1] if len(steps) == 1 else "; ".join(steps), "The footings then lie under the pit. It costs more digging and longer columns in the ground.", now, deeper)]
+            then = deeper
+        else:
+            issue["why"] += f" Footings {deep:g} m deep would lie under it, but then more parts would not pass on this soil. Move the lift to a room with lighter columns around it, or ask an engineer."
+        issues.append(issue)
     # 4. What no size can put right
-    then = tries(change) if change else now
-    stuck = then["bad"]
+    stuck = [p for p in then["bad"] if not p.get("needs")]  # other columns do not move a lift pit out of the way
     plan = then
+    tries.offer(then, list(steps))
     if stuck:
-        options = _layouts(b, tries, then, change)
+        options = _layouts(b, tries, then, change, steps)
         # A footing that waits for its column is not a problem of its own.
         first = [p for p in stuck if not p["reason"].startswith("Column ")] or stuck
         soil = [p for p in first if p["kind"] == "footing"]
@@ -313,5 +352,4 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
             steps.append(options[0]["title"])
     good = plan is not now and len(plan["bad"]) < len(now["bad"])
     return {"before": len(now["bad"]), "issues": issues,
-            "plan": {"set": plan["set"], "steps": steps, "left": len(plan["bad"]), "change": _change(now, plan),
-                     "still": [_name(p) for p in plan["bad"][:8]]} if good else None}
+            "plan": _plan(now, plan, steps) if good else None}
