@@ -1,5 +1,7 @@
 import { designColumn } from './api'
 import type { ColumnInput, ColumnResponse } from './api'
+import { BarsCard } from './BarDrawing'
+import { columnPageDrawing } from './barDrawing'
 import { ColumnDiagram } from './Diagrams'
 import { MemberPage } from './MemberPage'
 import type { FieldsProps } from './MemberPage'
@@ -179,7 +181,7 @@ function Summary({ data }: { data: ColumnResponse }) {
 export function ColumnPage(page: PageProps) {
   return (
     <MemberPage<ColumnResponse> {...page} member="column" name="column" mark="C1" code="IS 456 and IS 13920" defaults={DEFAULTS}
-      design={(f) => designColumn(toInput(f))} fields={(p) => <Fields {...p} />} summary={(data) => <Summary data={data} />}
+      design={(f) => designColumn(toInput(f))} fields={(p) => <Fields {...p} />} summary={(data) => <><Summary data={data} /><BarsCard drawing={columnPageDrawing(data)} /></>}
       promise="The app picks economical bars that work. You'll get the bars and ties, every check with its clause, a drawing with the strength curve, a bar bending schedule and a PDF calculation report." />
   )
 }

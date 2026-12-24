@@ -32,6 +32,7 @@ const Scene = lazy(() => import('./Scene'))
 const DEFAULTS: Form = {
   text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
   heights: '', goneColumns: '', goneBeams: '', stairs: '', ties: 'auto', tieSet: '', foot: 'auto', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
+  edgeLeft: '', edgeTop: '', edgeRight: '', edgeBottom: '',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
   rateConcrete: '', rateSteel: '', rateForm: '', rateSpill: '', rateLaps: '',
 }
@@ -41,6 +42,8 @@ const BEFORE: Form = { inner: 'beams', soilKind: '', sbcSource: 'own', soil: 'me
 const USUAL_WALLS: Record<string, [number, number]> = { brick: [230, 115], block: [200, 100] }
 const INNER: Record<string, string> = { usual: 'Not decided yet (usual amount)', many: 'Many small rooms', none: 'None, open floor', beams: 'One on every inner beam' }
 const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own figure' }
+/** Free ground up to the plot line, in the order the engine wants. */
+const EDGES = [['edgeLeft', 'Left side'], ['edgeTop', 'Top side'], ['edgeRight', 'Right side'], ['edgeBottom', 'Bottom side']] as const
 const FEET: Record<string, string> = { auto: 'Join them under one footing', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
 const TIES: Record<string, string> = { auto: 'Where they are needed', all: 'Between all columns', own: 'Only the ones I place' }
 const MODES: Record<string, string> = { guided: 'Guided', pro: 'Professional' }
@@ -59,7 +62,7 @@ function toInput(f: Form): BuildingInput {
     xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'),
     footDepth: n('footDepth'), floors: n('floors'), storeyHeight: n('storeyHeight'), use: f.use, walls: f.walls, zone: f.zone, soil: f.soil,
     sbc: maybe('sbc'), sbcSource: f.sbcSource || null, soilKind: f.soilKind || null, water: maybe('water'), settlement: maybe('settlement'), salts: f.salts || null, slope: f.slope || null,
-    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), ties: f.ties || 'auto', tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto',
+    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), ties: f.ties || 'auto', tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', edges: EDGES.map(([k]) => maybe(k)),
   }
 }
 
@@ -91,7 +94,7 @@ const REACH: Record<Exclude<Tool, 'loads'>, string> = { rooms: 'With floors belo
 const FIELD: Record<string, string> = {
   storeyHeight: 'Usual floor height', footDepth: 'Footing depth', sbc: 'Safe bearing capacity', use: 'Used as', walls: 'Walls', zone: 'Earthquake zone', soil: 'Soil for earthquakes',
   wallOut: 'Outer walls', wallIn: 'Inner walls', inner: 'Inner walls', fck: 'Concrete', fy: 'Steel', mode: 'Way of working', soilKind: 'Kind of soil', sbcSource: 'Soil strength from', water: 'Ground water',
-  settlement: 'Settlement', foot: 'Footings that would touch', ties: 'Beams in the ground', salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
+  settlement: 'Settlement', foot: 'Footings that would touch', ties: 'Beams in the ground', ...Object.fromEntries(EDGES.map(([k, name]) => [k, `Room outside, ${name.toLowerCase()}`])), salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
   ...Object.fromEntries(Object.values(RATE_FIELDS).map((r) => [r.field, r.label])),
 }
 const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, foot: FEET, ties: TIES, mode: MODES }
@@ -113,7 +116,7 @@ function Steps({ steps, at, go }: { steps: Step[]; at: number; go: (k: number) =
 export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: PageProps) {
   const [form, setForm] = useState<Form>(() => ({ ...DEFAULTS, ...(saved?.form && !saved.form.inner ? BEFORE : {}), ...saved?.form }))
   const [meta, setMeta] = useState<ReportMeta>(() => ({ member: 'House 1', ...saved?.meta }))
-  const [loads, setLoads] = useState<BuildingLoads | null>(null)
+  const [first, setLoads] = useState<BuildingLoads | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [general, setGeneral] = useState<string | null>(null)
   const [picked, setPicked] = useState<Pick | null>(null)
@@ -176,6 +179,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     return () => { live = false; clearTimeout(wait) }
   }, [key])
   const design = designed?.key === key ? designed.design : null
+  // The design makes some parts bigger and finds the strap beams, so its loads are the final ones.
+  const loads = design?.loads ?? first
   const parts = useMemo(() => partsOf(design?.parts ?? []), [design])
 
   useEffect(() => {
@@ -213,7 +218,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   }
   function onSize(id: string, size: number[] | null) {
     const { [id]: _, ...rest } = grid.sizes
-    const name = id.replace('/s', ' (extra beam)').replace('/t', ' (in the ground)')
+    const name = id.replace('/s', ' (extra beam)').replace(/\/[te]$/, ' (in the ground)')
     setGrid({ ...grid, sizes: size ? { ...rest, [id]: size } : rest }, `${name === 'slab' ? 'All slabs' : name}: ${size ? `${size.join(' × ')} mm` : 'automatic size'}`)
   }
   function floors(n: number) {
@@ -280,7 +285,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   }
   const drawnPlans = () => Array.from({ length: grid.floors }, (_, k) => wallsOf(planFor(k + 1)))
   // Everything but the layout that decides how the choices compare.
-  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.foot])
+  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.foot, ...EDGES.map(([k]) => form[k])])
   async function make(spacing: Spacing) {
     setSpacing(spacing)
     try {
@@ -353,7 +358,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     const [i, j] = ends[0]
     if (kind === 'tie') {
       const tie = loads?.ties.find((t) => t.id === id)
-      return tie && done({ ...grid, tieSet: { ...grid.tieSet, [tie.at.join(',')]: 0 } }, `Took out beam ${id.replace('/t', '')} in the ground`, 'Beam in the ground taken out. Tap its dashed line to put it back.')
+      if (tie && !tie.at) return say('This strap beam holds the footing at the plot line. It goes away if you give that side more room under Ground.')
+      return tie?.at && done({ ...grid, tieSet: { ...grid.tieSet, [tie.at.join(',')]: 0 } }, `Took out beam ${id.replace('/t', '')} in the ground`, 'Beam in the ground taken out. Tap its dashed line to put it back.')
     }
     if (kind === 'stair') {
       const stair = loads?.stairs.find((s) => s.id === id)
@@ -610,7 +616,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               )}
             </div>
             <Legend looks={['ok', 'mine', 'check', 'fail', 'wait']} />
-            {(level === 1 || ground) && <p className="row-note">The dotted squares are the footings.</p>}
+            {(level === 1 || ground) && <p className="row-note">The dotted squares are the footings.{EDGES.some(([k]) => form[k]) && ' The long dashes are your plot line.'} Tap a column to see why its footing stands where it does.</p>}
           </section>
           <div className="card form">
             <SaveRow meta={meta} setMeta={setMeta} onSave={onSave} note={note} />
@@ -644,6 +650,13 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 </p>
               )}
             </fieldset>
+            <details className="ground">
+              <summary>Plot line or neighbour close by</summary>
+              <fieldset>
+                {EDGES.map(([k, name]) => <NumberField key={k} name={k} label={name} unit="m" optional hint="Empty: plenty of room" {...p} />)}
+              </fieldset>
+              <p className="row-note">Free ground from the outside of the outer columns to the plot line, for the sides as you see them on the plan. Type 0 if the columns stand on the line. Footings then stay inside your plot. Where they cannot stand in the middle, a strap beam holds them.</p>
+            </details>
             <details className="ground">
               <summary>More from the soil report or survey</summary>
               <fieldset>

@@ -9,7 +9,7 @@ import { NumberField, SelectField } from './ui'
 
 const DEFAULTS: Form = {
   colShape: 'rect', colB: '300', colD: '450', colFck: '25', colBarDia: '16', colBars: '8', pDead: '600', pLive: '250', mxDead: '', mxLive: '',
-  myDead: '', myLive: '', sbc: '200', depth: '1.5', L: '', B: '', D: '', fck: '25', fy: '500', cover: '50', exposure: 'moderate',
+  myDead: '', myLive: '', sbc: '200', depth: '1.5', L: '', B: '', D: '', offL: '', offB: '', fck: '25', fy: '500', cover: '50', exposure: 'moderate',
   quake: '', eqBoth: 'yes', eqAxial: '', eqMx: '', eqMy: '',
 }
 
@@ -21,7 +21,7 @@ function toInput(f: Form): FootingInput {
   return {
     colShape: f.colShape as FootingInput['colShape'], ...(round ? {} : { colB: Number(f.colB) }), colD: Number(f.colD), colFck: Number(f.colFck),
     colBarDia: Number(f.colBarDia), colBars: Number(f.colBars), pDead: Number(f.pDead), pLive: Number(f.pLive), mxDead: num('mxDead'),
-    mxLive: num('mxLive'), myDead: num('myDead'), myLive: num('myLive'), sbc: Number(f.sbc), depth: Number(f.depth), L: num('L'), B: num('B'), D: num('D'),
+    mxLive: num('mxLive'), myDead: num('myDead'), myLive: num('myLive'), sbc: Number(f.sbc), depth: Number(f.depth), L: num('L'), B: num('B'), D: num('D'), offL: num('offL'), offB: num('offB'),
     fck: Number(f.fck), fy: Number(f.fy), cover: Number(f.cover), exposure: (f.exposure || undefined) as FootingInput['exposure'],
     ...(f.quake === 'yes' ? { earthquake: { axial: Number(f.eqAxial), mx: Number(f.eqMx), my: Number(f.eqMy), both: f.eqBoth === 'yes' } } : {}),
   }
@@ -78,6 +78,8 @@ function Fields({ form, set, errors }: FieldsProps) {
         <NumberField name="L" label="Length" unit="mm" optional hint="Along the column depth" error={errors.L} {...p} />
         <NumberField name="B" label="Width" unit="mm" optional error={errors.B} {...p} />
         <NumberField name="D" label="Thickness" unit="mm" optional error={errors.D} {...p} />
+        <NumberField name="offL" label="Column off the middle, along the length" unit="mm" optional hint="Then give the moments about the middle" error={errors.offL} {...p} />
+        <NumberField name="offB" label="Column off the middle, along the width" unit="mm" optional error={errors.offB} {...p} />
       </fieldset>
       <fieldset>
         <legend>Materials</legend>

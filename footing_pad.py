@@ -1,7 +1,7 @@
 """
 footing_pad.py
 
-One isolated pad footing with the column at its centre, IS 456:2000 Cl. 34.
+One isolated pad footing under a column, IS 456:2000 Cl. 34.
 (footing_design.py is the older desktop version.)
 
 Inputs: colShape ("rect" or "circ"), colB and colD (mm), colFck, colBarDia
@@ -11,6 +11,8 @@ colD, so along the length L), myDead, myLive (along the width B); soil: sbc
 (safe bearing capacity, kN/m2) and depth (m, ground to underside); fck, fy,
 cover, exposure; earthquake: {"axial", "mx", "my", "both"} unfactored, or None
 (both as in column_design_rc.py).
+offL, offB (mm): how far the middle of the footing is from the column along L and
+B, 0 if left out. The moments given are then about the middle of the footing.
 L, B and D (mm) fix the size; each one left out is chosen here.
 
 Method
@@ -19,6 +21,8 @@ Method
   edges. Both are on the safe side.
 - Factored net pressure varies in a straight line. Along each direction the
   strip at the more loaded edge is designed.
+- Off the middle, the longer overhang is designed as if it were also at the more
+  loaded edge.
 - Bending at the column face, one-way shear at d, punching at d/2 with the
   share of the moment that passes by shear (Cl. 31.6.2.2, 31.6.3, 34.2).
 - The short-way bars are spaced everywhere as the central band needs
@@ -152,6 +156,8 @@ def _plan_sizes(i, soil, thick, cb, cd) -> list[tuple[int, int]]:
         for side in range(max(STEP * math.ceil((max(cb, cd) + 300) / STEP), 600), MAX_SIDE + 1, STEP):
             L = i.get("L") or (side if i.get("B") else STEP * round((side + even + shift) / STEP))
             B = i.get("B") or side
+            if L < cd + 200 + 2 * (i.get("offL") or 0) or B < cb + 200 + 2 * (i.get("offB") or 0):
+                continue
             if not cd + 200 <= L <= MAX_SIDE or not 0.5 <= L / B <= 2.0 and not (i.get("L") or i.get("B")):
                 continue
             if _soil_ok(i, soil, L, B, thick):
@@ -162,7 +168,7 @@ def _plan_sizes(i, soil, thick, cb, cd) -> list[tuple[int, int]]:
 
 def _direction(i, rows, side, other, col, d, dia, thick, along, band) -> dict[str, Any]:
     """Bending and one-way shear per metre width, for bars running along `side`."""
-    a = (side - col) / 2 / 1000
+    a = ((side - col) / 2 + (i.get("off" + along) or 0)) / 1000
     s, o = side / 1000, other / 1000
     m_long, m_other = ("mx", "my") if along == "L" else ("my", "mx")
     best = {"mu": 0.0, "vu": 0.0}
@@ -224,7 +230,7 @@ def _punching(i, rows, L, B, cb, cd, d) -> dict[str, Any]:
 def _transfer(i, rows, L, B, cb, cd, D, d) -> dict[str, Any]:
     """Load from column to footing, Cl. 34.4."""
     a1 = cb * cd
-    grow = min(4 * D, L - cd, B - cb)
+    grow = min(4 * D, L - cd - 2 * (i.get("offL") or 0), B - cb - 2 * (i.get("offB") or 0))
     a2 = (cb + grow) * (cd + grow)
     spread = min(math.sqrt(a2 / a1), 2.0)
     pu = max(r["p"] for r in rows)
@@ -331,7 +337,7 @@ def _checks(i, r) -> dict[str, dict[str, Any]]:
                                s["astProvided"] >= s["astMin"] * (1 - 1e-9), "mm\u00b2/m", "\u2265")
     ld = get_development_length(i["fck"], i["fy"], r["barDia"])
     r["ld"] = ld
-    run = min(r["alongL"]["a"], r["alongB"]["a"]) - i["cover"]
+    run = min(r["along" + k]["a"] - 2 * (i.get("off" + k) or 0) for k in "LB") - i["cover"]
     bend = run < ld
     r["bend"] = bend
     c["anchorage"] = _check("Bars past the column face \u2265 Ld (Cl. 34.2.4.3)", "Anchorage", ld, run + (8 * r["barDia"] if bend else 0),

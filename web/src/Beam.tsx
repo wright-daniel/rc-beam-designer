@@ -8,6 +8,8 @@ import { LoadDiagram } from './LoadDiagram'
 import { PassOnCard } from './PassOn'
 import { SaveRow } from './Project'
 import { Economy, Suggestions } from './Suggestions'
+import { BarsCard } from './BarDrawing'
+import { beamPageDrawing } from './barDrawing'
 import { BARS, CONCRETE, EXPOSURE, LIMITS, STEEL, fmt, readErrors } from './shared'
 import type { Form, PageProps } from './shared'
 import { Badge, BbsTable, ChecksTable, Exports, Notes, NumberField, SelectField, Verdict, ViewSwitch } from './ui'
@@ -217,6 +219,7 @@ function Results({ data, meta, setMeta, onUse, onSend, busy }: {
       <PassOnCard key={data.passOn?.ways[0].label} data={data.passOn} from={meta.member || 'the beam'} onSend={onSend} />
       <Exports member="beam" data={data} meta={meta} setMeta={setMeta} />
 
+      <BarsCard drawing={beamPageDrawing(data)} />
       {data.svg && (
         <section className="card">
           <h2>Cross-section</h2>

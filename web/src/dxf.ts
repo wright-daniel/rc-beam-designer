@@ -4,6 +4,8 @@
 // size and its bars. Made from the design that is on the screen.
 
 import type { BuildingDesign, BuildingInput, Part, ReportMeta, Stair } from './api'
+import { barText, beamCross, beamSide, columnCross, columnSide, placeOf } from './barDrawing'
+import type { Cross, Side, Tall } from './barDrawing'
 import { memberName, num, pdfText, today } from './browserExports'
 import { cutOf, level } from './footingSection'
 import type { FootingCut } from './footingSection'
@@ -22,9 +24,6 @@ const TEXT = 250
 const TITLE = 500
 /** Sections are drawn this many times full size, to be readable beside the plans. */
 const ENLARGE = 4
-const COVER = { beam: 30, column: 40 }
-/** Least clear gap for bars side by side. */
-const GAP = 25
 
 /** Collects shapes and writes them as DXF. Up is +y, as in CAD. */
 class Drawing {
@@ -102,7 +101,7 @@ class Drawing {
 interface Type { mark: string; parts: Part[] }
 const MARKS: [Type['mark'], Part['kind'][]][] = [['SL', ['slab', 'balcony']], ['BM', ['beam']], ['CL', ['column']], ['FT', ['footing']], ['GB', ['tie']], ['ST', ['stair']]]
 
-function typesOf(parts: Part[]): Type[] {
+export function typesOf(parts: Part[]): Type[] {
   return MARKS.flatMap(([mark, kinds]) => {
     const seen = new Map<string, Part[]>()
     for (const p of parts.filter((p) => kinds.includes(p.kind))) {
@@ -113,68 +112,44 @@ function typesOf(parts: Part[]): Type[] {
   })
 }
 
-const barText = (p: Part, label: string) => p.bars.find((b) => b.label === label)?.text ?? ''
-/** "2-16 mm + 2-12 mm" as one [count, diameter] for each layer. */
-const layersOf = (text: string) => [...text.matchAll(/(\d+)-(\d+)/g)].map((m) => [Number(m[1]), Number(m[2])] as const)
-
-/** A cross-section of a beam: middle of the span or at a column. Top left corner at (x, y). */
-function beamSection(d: Drawing, p: Part, end: boolean, x: number, y: number) {
-  const [b, D] = p.size.split('×').map((v) => parseFloat(v))
-  const stirrup = barText(p, 'Stirrups')
-  const legs = Number(/(\d+)-legged/.exec(stirrup)?.[1] ?? 2)
-  const tie = Number(/legged (\d+)/.exec(stirrup)?.[1] ?? 8)
+/** A beam or column cut through, with its bars. Top left corner at (x, y). */
+function crossSection(d: Drawing, c: Cross, x: number, y: number) {
   const at = (u: number, v: number): Spot => [x + u * ENLARGE, y - v * ENLARGE]
-  const box = (layer: Layer, u: number, v: number, u2: number, v2: number) => { const [a, c] = [at(u, v), at(u2, v2)]; d.rect(layer, a[0], c[1], c[0], a[1]) }
-  box('SECTIONS', 0, 0, b, D)
-  box('STIRRUPS', COVER.beam, COVER.beam, b - COVER.beam, D - COVER.beam)
-  box('STIRRUPS', COVER.beam + tie, COVER.beam + tie, b - COVER.beam - tie, D - COVER.beam - tie)
-  const inner = COVER.beam + tie
-  const clear = b - 2 * inner
-  for (let k = 1; k < legs - 1; k++) { const u = inner + (clear * k) / (legs - 1); d.line('STIRRUPS', at(u, inner), at(u, D - inner)) }
-  const row = (bars: number[], depth: number, top: boolean) => bars.forEach((dia, k) => {
-    const u = bars.length === 1 ? b / 2 : inner + bars[0] / 2 + ((clear - bars[0] / 2 - bars.at(-1)! / 2) * k) / (bars.length - 1)
-    d.circle('BARS', at(u, top ? depth + dia / 2 : D - depth - dia / 2), (dia / 2) * ENLARGE)
-  })
-  const stack = (rows: number[][], top: boolean) => {
-    let depth = inner
-    for (const r of rows) { row(r, depth, top); depth += Math.max(...r) + Math.max(GAP, ...r) }
-  }
-  const many = (text: string) => layersOf(text).map(([n, dia]) => Array<number>(n).fill(dia))
-  const through = many(barText(p, 'Top bars in the middle'))
-  const extra = end ? many(barText(p, 'Top bars at the columns')) : []
-  // The extra bars stand between the ones that run through if there is room, or else under them.
-  const [one, two] = [through[0], extra[0]]
-  if (one && two && one.length >= 2) {
-    const all = [one[0], ...one.slice(2), ...two, one[1]]
-    if ((clear - all.reduce((a, v) => a + v, 0)) / (all.length - 1) >= Math.max(GAP, ...all)) { through[0] = all; extra.shift() }
-  }
-  stack([...through, ...extra], true)
-  stack(many(barText(p, 'Bottom bars')), false)
-  const h = SMALL * 0.7
-  d.size(at(0, D), at(b, D), -300, h, String(b))
-  d.size(at(0, D), at(0, 0), -300, h, String(D))
+  const box = (layer: Layer, a: number) => { const [p, q] = [at(a, a), at(c.b - a, c.D - a)]; d.rect(layer, p[0], q[1], q[0], p[1]) }
+  box('SECTIONS', 0)
+  box('STIRRUPS', c.cover)
+  box('STIRRUPS', c.cover + c.link)
+  for (const [u, v, u2, v2] of c.links) d.line('STIRRUPS', at(u, v), at(u2, v2))
+  for (const o of c.dots) d.circle('BARS', at(o.x, o.y), (o.dia / 2) * ENLARGE)
+  d.size(at(0, c.D), at(c.b, c.D), -300, SMALL * 0.7, String(c.b))
+  d.size(at(0, c.D), at(0, 0), -300, SMALL * 0.7, String(c.D))
 }
 
-function columnSection(d: Drawing, p: Part, x: number, y: number) {
-  const side = parseFloat(p.size)
-  const [count, dia] = layersOf(barText(p, 'Bars'))[0] ?? [4, 16]
-  const tie = Number(/(\d+) mm every/.exec(barText(p, 'Ties'))?.[1] ?? 8)
-  const [nx, ny, legsAcross, legsDown] = p.grid ?? [count / 4 + 1, count / 4 + 1, 2, 2]
-  const at = (u: number, v: number): Spot => [x + u * ENLARGE, y - v * ENLARGE]
-  const box = (layer: Layer, a: number) => { const [p1, p2] = [at(a, a), at(side - a, side - a)]; d.rect(layer, p1[0], p2[1], p2[0], p1[1]) }
-  box('SECTIONS', 0)
-  box('STIRRUPS', COVER.column)
-  box('STIRRUPS', COVER.column + tie)
-  const edge = COVER.column + tie + dia / 2
-  const place = (k: number, n: number) => edge + ((side - 2 * edge) * k) / (n - 1)
-  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (i === 0 || j === 0 || i === nx - 1 || j === ny - 1) d.circle('BARS', at(place(i, nx), place(j, ny)), (dia / 2) * ENLARGE)
-  // Cross ties hold the inner bars, spread as evenly as the bars allow.
-  const held = (legs: number, n: number) => [...new Set(Array.from({ length: Math.max(legs - 2, 0) }, (_, k) => Math.round(((k + 1) * (n - 1)) / (legs - 1))))]
-  const [from, to] = [COVER.column + tie, side - COVER.column - tie]
-  for (const k of held(legsAcross, nx)) d.line('STIRRUPS', at(place(k, nx) + dia / 2, from), at(place(k, nx) + dia / 2, to))
-  for (const k of held(legsDown, ny)) d.line('STIRRUPS', at(from, place(k, ny) + dia / 2), at(to, place(k, ny) + dia / 2))
-  d.size(at(0, side), at(side, side), -300, SMALL * 0.7, String(side))
-  d.size(at(0, side), at(0, 0), -300, SMALL * 0.7, String(side))
+/** A beam from the side at full size. The middle of its left support is at x, its top at y. */
+function beamElevation(d: Drawing, s: Side, x: number, y: number) {
+  const [left, right] = [s.ends[0].width / 2, s.span - s.ends[1].width / 2]
+  s.ends.forEach((e, k) => {
+    const c = x + (k ? s.span : 0)
+    d.rect('SECTIONS', c - e.width / 2, y - s.D - (s.onBeam ? 60 : 400), c + e.width / 2, y + (s.onBeam ? 0 : 400))
+    if (e.name) d.text('TEXT', [c, y + 550], SMALL, e.name, 'middle')
+  })
+  d.rect('SECTIONS', x + left, y - s.D, x + right, y)
+  for (const u of s.links) d.line('STIRRUPS', [x + u, y - 30], [x + u, y - s.D + 30])
+  for (const b of s.bars) d.line('BARS', [x + b.at[0], y - b.at[1]], [x + b.at[2], y - b.at[3]])
+  if (s.over) for (const [a, b] of [[left, left + s.over], [right - s.over, right]]) d.size([x + a, y], [x + b, y], 200, SMALL * 0.7, num(s.over, 0))
+  for (const z of s.zones) d.size([x + z.from, y - s.D], [x + z.to, y - s.D], -500, SMALL * 0.7, `${num(z.to - z.from, 0)}, every ${num(z.every, 0)}`)
+}
+
+/** One storey of a column at full size. Its left side is at x, the floor at y. */
+function columnElevation(d: Drawing, s: Tall, bars: number[], x: number, y: number) {
+  d.line('SECTIONS', [x, y - 300], [x, y + s.clear + 300]); d.line('SECTIONS', [x + s.side, y - 300], [x + s.side, y + s.clear + 300])
+  for (const h of [0, s.clear]) d.line('SECTIONS', [x - 400, y + h], [x + s.side + 400, y + h], 'CENTER')
+  for (const u of bars) d.line('BARS', [x + u, y - 300], [x + u, y + s.clear + 300])
+  for (const h of s.links) d.line('STIRRUPS', [x + 40, y + h], [x + s.side - 40, y + h])
+  for (const z of s.zones) {
+    d.size([x + s.side, y + z.from], [x + s.side, y + z.to], 600, SMALL * 0.7)
+    d.text('TEXT', [x + s.side + 800, y + (z.from + z.to) / 2], SMALL * 0.7, `every ${num(z.every, 0)}`)
+  }
 }
 
 /** A cut through a footing at full size. The ground is at (x, y), x at the left end of the footing. */
@@ -322,7 +297,7 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
     const [u, v, u2, v2] = [x + mm(input.xs, t.from[0]), -mm(input.ys, t.from[1]), x + mm(input.xs, t.to[0]), -mm(input.ys, t.to[1])]
     const [cut, cut2, w] = [half.get(String(t.from)) ?? 0, half.get(String(t.to)) ?? 0, t.b / 2]
     const text = `${p ? markOf.get(p) : ''} ${t.b}x${t.D}`
-    const style = t.kind === 'tie' ? 'DASHED' : undefined
+    const style = t.kind !== 'plinth' ? 'DASHED' : undefined
     if (v === v2) {
       for (const s of [-w, w]) d.line(layer, [u + cut, v + s], [u2 - cut2, v + s], style)
       d.text(layer, [(u + u2) / 2, v + w + SMALL * 0.8], SMALL, text, 'middle')
@@ -438,19 +413,32 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
       const framed = barText(p, 'Top bars at the columns')
       d.text('TEXT', [sx, sy], TEXT, `${t.mark}: ${p.size.replace(' mm', '')}`)
       d.text('TEXT', [sx, sy - 500], SMALL, 'Middle of the span')
-      beamSection(d, p, false, sx, sy - 700)
+      crossSection(d, beamCross(p, false), sx, sy - 700)
       if (framed) {
         d.text('TEXT', [sx + gap, sy - 500], SMALL, 'At a column')
-        beamSection(d, p, true, sx + gap, sy - 700)
+        crossSection(d, beamCross(p, true), sx + gap, sy - 700)
       }
     })
   }
+  const long = [...beams, ...of('GB')].flatMap((t) => { const at = placeOf(t.parts[0], loads), s = at && beamSide(t.parts[0], at); return s ? [{ ...t, s }] : [] })
+  if (long.length) sections('BEAMS FROM THE SIDE, FULL SIZE. THE FIRST OF EACH KIND', long, Math.max(...long.map((t) => t.s.span)) + 1800, Math.max(...long.map((t) => t.s.D)) + 3400, (t, sx, sy) => {
+    const { s } = long.find((o) => o.mark === t.mark)!
+    d.text('TEXT', [sx, sy], TEXT, `${t.mark}: ${t.parts[0].id.replace(/\/.*/, '')}`)
+    beamElevation(d, s, sx + 400, sy - 1400)
+  })
   const columns = of('CL')
   if (columns.length) {
     const most = Math.max(...columns.map(breadth)) * ENLARGE
     sections(`COLUMN SECTIONS, DRAWN ${ENLARGE} TIMES FULL SIZE`, columns, most + 3000, most + 2200, (t, sx, sy) => {
       d.text('TEXT', [sx, sy], TEXT, `${t.mark}: ${t.parts[0].size.replace(' mm', '')}`)
-      columnSection(d, t.parts[0], sx, sy - 350)
+      crossSection(d, columnCross(t.parts[0]), sx, sy - 350)
+    })
+    const tall = columns.flatMap((t) => { const s = columnSide(t.parts[0]); return s ? [{ ...t, s }] : [] })
+    if (tall.length) sections('COLUMNS FROM THE SIDE, ONE STOREY, FULL SIZE', tall, Math.max(...tall.map((t) => t.s.side)) + 3400, Math.max(...tall.map((t) => t.s.clear)) + 2200, (t, sx, sy) => {
+      const one = tall.find((o) => o.mark === t.mark)!
+      d.text('TEXT', [sx, sy], TEXT, t.mark)
+      columnElevation(d, one.s, [...new Set(columnCross(t.parts[0]).dots.map((o) => Math.round(o.x)))], sx + 400, sy - 800 - one.s.clear)
+      if (one.s.lap) d.text('TEXT', [sx, sy - 1600 - one.s.clear], SMALL * 0.7, `Lap ${num(one.s.lap, 0)}, near mid-height`)
     })
   }
 
@@ -460,7 +448,7 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
       const p = t.parts[0]
       d.text('TEXT', [sx, sy], TEXT, `${t.mark}: ${p.size.replace(' mm', '')}`)
       d.text('TEXT', [sx, sy - 500], SMALL, p.title ?? '')
-      beamSection(d, p, false, sx, sy - 700)
+      crossSection(d, beamCross(p, false), sx, sy - 700)
     })
   }
 

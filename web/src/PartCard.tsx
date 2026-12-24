@@ -3,6 +3,7 @@ import { partAdvice } from './api'
 import type { BuildingBeam, BuildingLoads, Changes, EconomyData, GroundBeam, Member, Part, Stair, Suggestions, Wall } from './api'
 import { NEW_BALCONY, cutRange, floorName, piecesOf, roomAt, sizeOf } from './grid'
 import type { Grid, Pick, StairWish } from './grid'
+import { PartBars } from './BarDrawing'
 import { FootingSection } from './FootingSection'
 import { StairSection } from './StairSection'
 import type { Edit } from './Plan'
@@ -266,17 +267,36 @@ function StairCard({ stair, loads, grid, level, part, onStair, onDelete }: {
   )
 }
 
-function TieCard({ tie, part, onSize, onDelete }: { tie: GroundBeam; part?: Part; onSize: (id: string, size: number[] | null) => void; onDelete: () => void }) {
+function TieCard({ tie, loads, part, onSize, onDelete }: { tie: GroundBeam; loads: BuildingLoads; part?: Part; onSize: (id: string, size: number[] | null) => void; onDelete: () => void }) {
   const forces = part?.forces
   return (
     <section className="card part">
-      <h2>{tie.name} {tie.id.replace('/t', '')}</h2>
-      <p className="row-note">{tie.why} {fmt(tie.span, 2)} m long. {tie.kind === 'plinth' ? 'Its top is level with the ground.' : `It lies just above the footings${part?.levels ? `, with its top ${fmt(-part.levels.top, 2)} m below the ground` : ''}.`}</p>
+      <h2>{tie.name} {tie.id.replace(/\/[te]$/, '')}</h2>
+      <p className="row-note">{tie.why} {fmt(tie.span, 2)} m long. {tie.kind === 'strap' ? 'Its underside is level with the underside of the footings.' : tie.kind === 'plinth' ? 'Its top is level with the ground.' : `It lies just above the footings${part?.levels ? `, with its top ${fmt(-part.levels.top, 2)} m below the ground` : ''}.`}</p>
       <Result part={part} />
+      <PartBars part={part} loads={loads} />
       {forces && <p className="row-note">With load factors: bending {fmt(forces.sag, 0)} kN·m in the span and {fmt(forces.hog, 0)} kN·m at the columns, shear {fmt(forces.shear, 0)} kN{forces.axial ? `, and a pull or push of ${fmt(forces.axial, 0)} kN in an earthquake` : ''}.</p>}
-      <SizeRow id={tie.id} lists={[WIDTHS, DEPTHS]} names={['Width', 'Depth']} size={[tie.b, tie.D]} auto={tie.auto} mine={tie.mine} onSize={onSize} />
-      <div className="size-boxes"><button type="button" className="secondary danger" onClick={onDelete}>Take this beam out</button></div>
+      {tie.kind === 'strap' ? <p className="row-note">The app sets its size with the footing. It goes away if you give the footing more room outside the columns.</p> : <SizeRow id={tie.id} lists={[WIDTHS, DEPTHS]} names={['Width', 'Depth']} size={[tie.b, tie.D]} auto={tie.auto} mine={tie.mine} onSize={onSize} />}
+      {tie.kind !== 'strap' && <div className="size-boxes"><button type="button" className="secondary danger" onClick={onDelete}>Take this beam out</button></div>}
     </section>
+  )
+}
+
+/** Why a footing is, or is not, in the middle under its column. */
+function FootingPlace({ part }: { part: Part }) {
+  if (!part.off || !part.lean) return null
+  const [x, y] = part.off
+  const where = [x ? `${Math.abs(x)} mm to the ${x > 0 ? 'right' : 'left'}` : '', y ? `${Math.abs(y)} mm to the ${y > 0 ? 'bottom' : 'top'} of the plan` : ''].filter(Boolean).join(' and ')
+  const lean = Math.max(...part.lean)
+  return (
+    <p className="row-note"><strong>{where ? 'Why it is off the middle: ' : 'Why it is in the middle: '}</strong>
+      {part.line === 'strap' ? `the plot line is close, so it reaches ${where} instead. A strap beam to the next column keeps it from tipping.`
+        : part.line === 'lean' ? `the everyday load presses about ${lean} mm to one side of the column, because the beams on its sides are not equal. The footing is moved ${where}, part of the way, and is checked for loads on both sides. That costs less.`
+          : part.line === 'narrow' ? 'the plot line is close, so it is kept narrow that way and longer the other way.'
+            : where ? `it reaches ${where}.`
+              : lean < 50 ? `the everyday load presses only about ${lean} mm from the column, too little to matter. An earthquake pushes both ways, so moving the footing one way would make the other way worse.`
+                : `the everyday load presses about ${lean} mm to one side, but a moved footing did not come out cheaper here. An earthquake pushes both ways.`}
+    </p>
   )
 }
 
@@ -321,7 +341,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
   const stair = picked?.kind === 'stair' ? loads.stairs.find((s) => s.id === picked.id) : undefined
   if (stair) return <StairCard key={stair.id} stair={stair} loads={loads} grid={grid} level={level} part={parts.get(partKey('stair', stair.id))} onStair={onStair} onDelete={onDelete} />
   const tie = picked?.kind === 'tie' ? loads.ties.find((t) => t.id === picked.id) : undefined
-  if (tie) return <TieCard tie={tie} part={parts.get(partKey('tie', tie.id))} onSize={onSize} onDelete={onDelete} />
+  if (tie) return <TieCard tie={tie} loads={loads} part={parts.get(partKey('tie', tie.id))} onSize={onSize} onDelete={onDelete} />
   if (!slab && !beam && !column) {
     return (
       <section className="card empty part">
@@ -361,7 +381,9 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
       </p>
       <Result part={part} />
       <Forces part={part} />
+      {(beam || column) && <PartBars part={part} loads={loads} />}
       {column && footing && <Result part={footing} title={shared ? `Its footing, shared by ${footing.columns!.join(', ')}` : 'Its footing'} />}
+      {column && footing && !shared && <FootingPlace part={footing} />}
       {column && footing && <FootingSection part={footing} loads={loads} grid={grid} />}
       {slab && <SizeRow id="slab" lists={[SLABS]} names={['Thickness of all slabs']} size={[loads.slab]} auto={[loads.slabAuto]} mine={loads.slabMine} onSize={onSize} />}
       {beam && <SizeRow id={beam.id} lists={[WIDTHS, DEPTHS]} names={['Width', 'Depth']} size={[beam.b, beam.D]} auto={beam.auto} mine={beam.mine} onSize={onSize}
@@ -396,7 +418,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
         {slab && <button type="button" onClick={() => open('slab', part?.send ?? slab.send, `slab ${slab.id}`)}>Open its full design</button>}
         {beam && <button type="button" onClick={() => open('beam', part?.send ?? beam.send, `beam ${beam.id}`)}>Open its full design</button>}
         {column && <button type="button" onClick={() => open('column', part?.send ?? column.send, `column ${column.id}`)}>Open its full design</button>}
-        {column && !shared && <button type="button" className="secondary" onClick={() => open('footing', footing?.send ?? column.footing.send, `column ${column.id}`)}>Open its footing</button>}
+        {column && !shared && footing?.line !== 'strap' && footing?.line !== 'stuck' && <button type="button" className="secondary" onClick={() => open('footing', footing?.send ?? column.footing.send, `column ${column.id}`)}>Open its footing</button>}
       </div>
       {beam && beam.levels.some((l) => l.points.length > 0) && <p className="row-note">It also holds the end of an extra beam, or a column above, as a point load.</p>}
       {leave.length > 0 && <Remove key={`remove ${picked!.id} ${level}`} options={leave} onTry={onTry} onDo={onGrid} />}

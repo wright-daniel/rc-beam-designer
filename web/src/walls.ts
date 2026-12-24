@@ -162,6 +162,44 @@ export function joinWalls(walls: Wall[], chosen: number[]): { walls: Wall[]; ids
   return { walls: all, ids: mine.map((w) => all.indexOf(w)) }
 }
 
+/** Gaps up to this many m are closed by themselves. It is less than a door, so an opening someone meant stays open. */
+export const NEAR = 0.6
+
+/**
+ * Add walls and close the small gaps between them and the walls that stand
+ * already: ends that stop short of a wall, of a corner or of the next wall in
+ * their line. `closed` is how many gaps that were.
+ */
+export function addJoined(walls: Wall[], fresh: Wall[]): { walls: Wall[]; closed: number } {
+  const old = walls.map((w) => [...w]), mine = fresh.map((w) => [...w])
+  let closed = 0
+  const point = (w: Wall, end: number) => { const [at, a, z] = span(w); const u = end ? z : a; return isDown(w) ? [at, u] : [u, at] }
+  const free = (w: Wall, end: number) => { const [x, y] = point(w, end); return ![...old, ...mine].some((o) => o !== w && on(o, x, y)) }
+  const set = (w: Wall, a: number, z: number) => { wall(isDown(w), span(w)[0], a, z).forEach((v, k) => { w[k] = cm(v) }) }
+  const grow = (w: Wall, end: number, to: number) => { const [, a, z] = span(w); if (end ? to > z : to < a) set(w, end ? a : to, end ? to : z) }
+  const close = (w: Wall, end: number, others: Wall[]) => {
+    if (!free(w, end)) return
+    const [at, a, z] = span(w), here = end ? z : a
+    const ahead = (to: number) => (end ? to - here : here - to)
+    let best: { far: number; to: number; whole?: number; other?: Wall } | null = null
+    for (const o of others) {
+      if (o === w) continue
+      const [p, from, till] = span(o)
+      const to = isDown(o) !== isDown(w) ? p : end ? from : till
+      const aside = isDown(o) !== isDown(w) ? Math.max(from - at, at - till, 0) : Math.abs(p - at) < 0.005 ? 0 : Infinity
+      const far = Math.max(ahead(to), aside)
+      if (ahead(to) > -0.005 && far <= NEAR + 0.005 && (!best || far < best.far)) best = { far, to, whole: isDown(o) === isDown(w) ? (end ? till : from) : undefined, other: aside ? o : undefined }
+    }
+    if (!best) return
+    grow(w, end, best.whole ?? best.to) // over the whole of a wall in the same line, so that the two become one
+    if (best.other) for (const e of [0, 1]) grow(best.other, e, at) // the other one stops short of the corner too
+    closed += 1
+  }
+  for (const w of mine) for (const end of [0, 1]) close(w, end, [...old, ...mine])
+  for (const w of old) for (const end of [0, 1]) close(w, end, mine)
+  return { walls: addWalls(old, mine), closed }
+}
+
 /** This wall and all that hang together with it. */
 export function connected(walls: Wall[], n: number): number[] {
   const got = [n]

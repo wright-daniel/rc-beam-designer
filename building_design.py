@@ -23,6 +23,11 @@ and beams, then columns, then footings.
 - Stairs (stairs.py) with the beam of their half-way landing. That beam makes two
   short columns out of each one it rests on, so these are also designed at half
   height, and keep their close ties from floor to floor.
+- A footing stands off its column's middle where the steady load leans, half as
+  far as the moment asks for, because the ground gives a little and the moment is
+  never exactly known. It is designed for both: the full moment and none.
+- At a plot line it is kept narrow, or the column stands near its edge and a
+  strap beam to the next column inside holds it level (footing_edge.py).
 - Footings that would touch are joined under one shared footing (foundations.py).
 - Designs are kept by their inputs, so after a change only the parts it reaches
   are designed again. With a time limit the answer can be partial ("done" is
@@ -32,16 +37,20 @@ and beams, then columns, then footings.
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections import OrderedDict
 from typing import Any
 
 import building
+import footing_edge
+import footing_pad
 import foundations
 import frame
 import quantities
 import stairs
 import tie_beams
+from bar_detail import beam_detail, column_detail
 from load_path import from_column
 from service import beam_service, column_footing_service, slab_service
 from footing_shared import design_shared
@@ -183,7 +192,7 @@ def request(kind: str, f: dict[str, Any]) -> dict[str, Any]:
             out["earthquake"] = _quake(f, True)
         return _some(out)
     out = {**material, "colShape": "rect", **{k: f[k] for k in ("colB", "colD", "colFck", "colBarDia", "colBars", "pDead", "pLive", "sbc", "depth")}, "cover": 50, **moments}
-    out.update({k: f[k] for k in ("L", "B") if f.get(k)})
+    out.update({k: f[k] for k in ("L", "B", "offL", "offB") if f.get(k)})
     if f.get("quake"):
         out["earthquake"] = _some({"axial": _n(f, "eqAxial"), "mx": _n(f, "eqMx"), "my": _n(f, "eqMy"), "both": bool(f.get("eqBoth"))})
     return _some(out)
@@ -231,6 +240,7 @@ def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
         bars = [("Bottom bars", _bars(r.get("tensionBars"))), ("Top bars in the middle", _bars(r.get("compressionBars")) or _bars(r.get("topBars"))),
                 ("Top bars at the columns", _bars(sup["topBars"]) if sup else None), ("Stirrups", links)]
         out["strengths"] = _strengths(r)
+        out["detail"] = beam_detail(i, r)
     elif kind == "slab":
         use = max((s["mu"] / s["muR"] for s in r["strips"] if s.get("muR")), default=0.0)
         bars = [(s["label"], s["notation"]) for s in r["strips"]]
@@ -245,6 +255,7 @@ def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
         out["base"], out["thick"] = (r["L"], r["B"]), r["D"]
     out["kg"] = {"beam": quantities.beam_steel, "slab": quantities.slab_steel, "column": quantities.column_steel, "footing": quantities.footing_steel}[kind](i, r)
     if kind == "column" and r.get("bars"):
+        out["detail"] = column_detail(i, r)
         out["grid"] = [r["bars"]["nx"], r["bars"]["ny"], r["ties"]["legsY"], r["ties"]["legsX"]]
     return {**out, "use": use, "bars": [{"label": a, "text": t.replace("Ø", " mm")} for a, t in bars if t], "fails": fails}
 
@@ -283,7 +294,7 @@ def _column_design(forms: list[dict[str, Any]], clock: Clock) -> tuple[dict[str,
     ties = next((x for x in tight["bars"] if x["label"] == "Ties"), None)
     bars = [ties if ties and x["label"] == "Ties" else x for x in d["bars"]]
     kg = {**d["kg"], "ties": tight["kg"]["ties"]} if d.get("kg") and tight.get("kg") else d.get("kg")
-    return form, {**d, "bars": bars, "kg": kg, "use": max(x["use"] for _, x in all_), "hand": d.get("hand") if not bad else None}
+    return form, {**d, "bars": bars, "kg": kg, "use": max(x["use"] for _, x in all_), **({"detail": {**tight["detail"], "lap": d["detail"]["lap"]}} if d.get("detail") and tight.get("detail") else {}), "hand": d.get("hand") if not bad else None}
 
 
 def _close_ties(d: dict[str, Any]) -> dict[str, Any]:
@@ -294,7 +305,7 @@ def _close_ties(d: dict[str, Any]) -> dict[str, Any]:
     close, usual = pair
     text = lambda x: f"{x['text'].split(' every ')[0]} every {close:g} mm over the whole height, because a stair landing meets it half-way up"  # noqa: E731
     kg = d.get("kg") and {**d["kg"], "ties": {k: v * usual / close for k, v in d["kg"]["ties"].items()}}
-    return {**d, "bars": [{**x, "text": text(x)} if x["label"] == "Ties" else x for x in d["bars"]], "kg": kg}
+    return {**d, "bars": [{**x, "text": text(x)} if x["label"] == "Ties" else x for x in d["bars"]], "kg": kg, "detail": {**d["detail"], "usual": close, "close": None}}
 
 
 def _slab_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -333,6 +344,173 @@ def _footing_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any],
             if d["verdict"] == "SAFE":
                 return larger, d
     return form, first
+
+
+def _cost(d: dict[str, Any]) -> float:
+    return d["base"][0] * d["base"][1] * d["thick"] / 1e9 * footing_pad.CONCRETE_COST + sum((d.get("kg") or {}).values()) * footing_pad.STEEL_COST if d.get("base") else math.inf
+
+
+def _moved(form: dict[str, Any], off: dict[str, float], steady: bool) -> dict[str, Any]:
+    """The form with the middle of the footing off the column by these mm along x and y, and the moments about it.
+    steady: towards the side the dead load presses, which takes its moment off again."""
+    out = dict(form)
+    for d, side in (("x", "L"), ("y", "B")):
+        e = off[d] / 1000
+        if not e:
+            continue
+        dead, live, quake_ = (_n(form, k) or 0.0 for k in (f"m{d}Dead", f"m{d}Live", f"eqM{d}"))
+        by = form["pDead"] * e
+        out[f"m{d}Dead"] = frame._up(max(abs(dead - by), by) if steady else dead + by)
+        out[f"m{d}Live"] = frame._up(live + form["pLive"] * e)
+        out[f"eqM{d}"] = frame._up(quake_ + (_n(form, "eqAxial") or 0.0) * e)
+        out["off" + side] = off[d]
+    return out
+
+
+def _leaning(form: dict[str, Any], first: dict[str, Any], low: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], tuple[float, float]]:
+    """(design, its middle from the column in m along x and y): off the middle if that is cheaper."""
+    off = {d: min(50 * math.floor(abs(low["lean" + d.upper()]) / 4 / form["pDead"] * 20 + 1e-9), 300) for d in "xy"}  # half of the foot's moment, which is half of the top's
+    if not any(off.values()):
+        return first, (0.0, 0.0)
+    form_ = _moved(form, off, True)
+    _, d = _footing_design(form_, clock)
+    if d["verdict"] != "SAFE" or (first["verdict"] == "SAFE" and _cost(d) > 0.99 * _cost(first)):
+        return first, (0.0, 0.0)
+    return {**d, "send": form_}, tuple(-math.copysign(off[k] / 1000, low["lean" + k.upper()]) for k in "xy")
+
+
+def _limits(b: dict[str, Any], r: dict[str, Any], at: dict[str, tuple[float, float]]) -> list[float | None]:
+    """Where the footings have to stop: left, top, right, bottom, in m on the plan."""
+    out: list[float | None] = []
+    half = {c["id"]: c["size"] / 2000 for c in r["columns"]}
+    for k, free in enumerate(b.get("edges") or [None] * 4):
+        if free is None:
+            out.append(None)
+        elif k < 2:
+            out.append(min(at[n][k] - half[n] for n in at) - free)
+        else:
+            out.append(max(at[n][k - 2] + half[n] for n in at) + free)
+    return out
+
+
+def _over(rect, limits) -> dict[str, float]:
+    """{"x": -1 or 1, "y": ...}: the ways in which a footing goes past a line. 2 if on both sides."""
+    out = {}
+    for k, d in enumerate("xy"):
+        low, high = limits[k] is not None and rect[k] < limits[k] - 1e-6, limits[k + 2] is not None and rect[k + 2] > limits[k + 2] + 1e-6
+        if low or high:
+            out[d] = 2 if low and high else -1 if low else 1
+    return out
+
+
+def _room(at, limits, way: str) -> float:
+    """m from a column to the nearer line on this way across the plan."""
+    k = "xy".index(way)
+    return min((math.inf if limits[k] is None else at[k] - limits[k]), (math.inf if limits[k + 2] is None else limits[k + 2] - at[k]))
+
+
+def _at_line(b, r, name, form, over, limits, at, single, clock) -> dict[str, Any]:
+    """The footing of a column beside a plot line, as a base for foundations.py, with its strap beams."""
+    cols = {c["id"]: c for c in r["columns"]}
+    me, here = cols[name], at[name]
+    half = me["size"] / 2000
+    room = {d: _room(here, limits, d) for d in over}
+    line = {d: sorted((c["at"]["xy".index(d)], c["id"]) for c in r["columns"] if c["at"][1 - "xy".index(d)] == me["at"][1 - "xy".index(d)]) for d in "xy"}
+    next_to = {d: [n for g, n in line[d] if abs(line[d].index((g, n)) - line[d].index((me["at"]["xy".index(d)], name))) == 1] for d in "xy"}
+    # First a narrow one with the column still in its middle.
+    sides = {"x": "L", "y": "B"}
+    held = {sides[d]: 50 * math.floor(v * 40 + 1e-9) for d, v in room.items()}
+    for _ in range(2):
+        if not all(v >= me["size"] + 200 for v in held.values()):
+            break
+        _, d = _footing_design({**form, **held}, clock)
+        if d["verdict"] != "SAFE" or max(d["base"]) > 2.5 * min(d["base"]):
+            break
+        rect = _rect(here, d["base"])
+        more = _over(rect, limits)
+        if more:  # longer the other way, it reaches the line there
+            held.update({sides[w]: 50 * math.floor(_room(here, limits, w) * 40 + 1e-9) for w in more})
+            continue
+        if all(abs(at[n]["xy".index(w)] - here["xy".index(w)]) - d["base"]["xy".index(w)] / 1000 >= foundations.CLEAR for w in "xy" if w not in over for n in next_to[w]):
+            return {"columns": [name], "way": None, "design": {**d, "line": "narrow", "send": {**form, **held}}, "rect": rect}
+        break
+    ways, held_by = {}, {}
+    size_of = lambda n: (single[n].get("base") or (1000, 1000))  # noqa: E731
+    for d, side in over.items():
+        k = "xy".index(d)
+        inside = [n for n in next_to[d] if (at[n][k] - here[k]) * side < 0]
+        if side == 2 or not inside:
+            return _stuck(name, single[name], here, "There is no column further inside to hold it with a strap beam. It needs a raft or piles, designed by an engineer.")
+        far = inside[0]
+        span = abs(at[far][k] - here[k])
+        # A column on the opposite line has its footing off its middle too.
+        across = _over(_rect(at[far], size_of(far)), limits).get(d)
+        low = r["frame"]["columns"][far][0]
+        most = room[d] + (span / 2 - 0.05 if across else span - size_of(far)[k] / 2000 - foundations.CLEAR)
+        share = r["frame"]["sway"]["directions"][d]["share"]
+        loads_ = [r["frame"]["columns"][n][0] for n in (name, far)]
+        ways[d] = {"c0": room[d], "span": span, "both": bool(across), "hold": 0.9 * low["dead"] - low["eqAxial"], "most": min(most, 5.0),
+                   "axial": 1.5 * tie_beams.tie_force(share, max(x["dead"] + x["live"] for x in loads_)) if tie_beams.ties_needed(b["zone"], b.get("soilKind")) else 0.0}
+        held_by[d] = far
+    need = request("footing", form)
+    beside = {d: min([abs(at[n]["xy".index(d)] - here["xy".index(d)]) for n in next_to[d]] or [5.0]) - foundations.CLEAR for d in "xy"}
+    for d in "xy":  # the line can also limit the other direction without the footing having reached it
+        k = "xy".index(d)
+        if d not in ways:
+            beside[d] = min(beside[d], 5.0, 2 * _room(here, limits, d))
+        elif next_to[d]:
+            ways[d]["most"] = min(ways[d]["most"], room[d] + abs(at[held_by[d]][k] - here[k]) / 2 - 0.05) if len(ways) > 1 else ways[d]["most"]
+    asked = {"need": need, "ways": ways, "side": beside, "column": {"x": me["size"], "y": me["size"]}}
+    key = "edge" + json.dumps(asked, sort_keys=True)
+    if key not in _done:
+        clock.check()
+        soil, rows = footing_pad._cases(need)
+        plain = lambda group: [{"name": x["name"], "p": x["p"], "mx": abs(x["mx"]), "my": abs(x["my"])} for x in group]  # noqa: E731
+        _done[key] = footing_edge.design({**{k: need[k] for k in ("fck", "fy", "cover", "sbc", "depth")}, **asked, "soil": plain(soil), "strength": plain(rows)})
+    _done.move_to_end(key)
+    d = _done[key]
+    if d is None:
+        return _stuck(name, single[name], here, "No footing fits between the plot line and the next one, even with a strap beam. It needs a raft or piles, designed by an engineer.")
+    rect = [0.0] * 4
+    for k, w in enumerate("xy"):
+        long = d["size"][w]
+        if w in over:
+            rect[k], rect[k + 2] = (limits[k], limits[k] + long) if over[w] < 0 else (limits[k + 2] - long, limits[k + 2])
+        else:
+            rect[k], rect[k + 2] = here[k] - long / 2, here[k] + long / 2
+    bad = d["bad"]
+    steep = [s["notation"] for s in d["slabs"].values()]
+    x, y = round(d["size"]["x"] * 1000), round(d["size"]["y"] * 1000)
+    said = {"verdict": "UNSAFE" if any(c["status"] == "UNSAFE" for c in bad) else "DETAILING REQUIRED" if bad else "SAFE",
+            "reason": f"The footing with its strap beam does not pass: {', '.join(sorted({c['shortName'].lower() for c in bad}))}." if bad else "All checks satisfied.",
+            "use": d["high"] / need["sbc"], "base": (x, y), "thick": d["thick"], "kg": d["kg"], "fails": _failing({str(k): c for k, c in enumerate(bad)}), "line": "strap",
+            "bars": [{"label": "Size", "text": f"{x} × {y} mm, {d['thick']} mm thick"}, {"label": "Bottom bars across the plan", "text": steep[0]}, {"label": "Bottom bars down the plan", "text": steep[1]},
+                     *({"label": f"Strap beam to {held_by[w]}", "text": f"{s['b']} × {s['D']} mm, {s['design']['bars'][1][1]} at the top and at the bottom"} for w, s in d["straps"].items())]}
+    straps = []
+    for w, s in d["straps"].items():
+        far = cols[held_by[w]]
+        start, end = sorted((me, far), key=lambda c: c["at"])
+        straps.append({"id": f"{start['id']}-{end['id']}/e", "kind": "strap", "name": tie_beams.NAMES["strap"], "hand": False, "mine": False, "from": start["at"], "to": end["at"], "b": s["b"], "D": s["D"], "auto": [s["b"], s["D"]],
+                       "span": round(ways[w]["span"], 3), "even": 0.0, "full": 0.0, "dead": 0.0, "ends": [0.0, 0.0], "points": [], "axial": bool(ways[w]["axial"]),
+                       "why": f"The footing of {name} stops at the plot line, so its column stands near the edge. This beam to {held_by[w]} keeps the footing from tipping. It must not rest on the ground: put 50 mm of loose sand or foam under it.",
+                       "design": s})
+    return {"columns": [name], "way": None, "design": said, "rect": tuple(rect), "straps": straps}
+
+
+def _rect(at, base) -> tuple[float, float, float, float]:
+    return (at[0] - base[0] / 2000, at[1] - base[1] / 2000, at[0] + base[0] / 2000, at[1] + base[1] / 2000)
+
+
+def _stuck(name, p, at, why) -> dict[str, Any]:
+    keep = {k: p[k] for k in ("use", "base", "thick", "kg", "bars", "fails") if k in p}
+    return {"columns": [name], "way": None, "rect": _rect(at, p.get("base") or (1000, 1000)), "design": {**keep, "verdict": "UNSAFE", "reason": why, "line": "stuck"}}
+
+
+def _strap_part(t: dict[str, Any]) -> dict[str, Any]:
+    d = t["design"]["design"]
+    return {"id": t["id"], "kind": "tie", "mine": False, "send": {}, "size": f"{t['b']} × {t['D']} mm", "title": t["name"], "why": t["why"], "verdict": d["verdict"], "reason": d["reason"], "use": d["use"],
+            "bars": [{"label": a, "text": x} for a, x in d["bars"]], "fails": _failing(d["checks"]), "kg": d["kg"], "detail": d["detail"],
+            "forces": {"sag": 0.0, "hog": round(t["design"]["m"], 1), "shear": round(t["design"]["v"], 1), "hang": 0.0, "axial": 0.0}}
 
 
 def _shared_design(ids: tuple[str, ...], way: str, widest: int | None, forms: dict[str, dict[str, Any]], at: dict[str, tuple[float, float]], clock: Clock) -> dict[str, Any]:
@@ -407,7 +585,7 @@ def _tie_design(b: dict[str, Any], r: dict[str, Any], t: dict[str, Any]) -> dict
         "kind": t["kind"], "b": t["b"], "D": t["D"], "span": t["span"], "clear": clear, "column": min((c["size"] for c in ends if c), default=t["b"]),
         "ends": sum(tuple(t[k]) not in goes_on for k in ("from", "to")), **forces, "axial": axial,
         "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or building.FY, "ductile": b["zone"] != "II" and t["kind"] == "plinth"})
-    return {"verdict": d["verdict"], "reason": d["reason"], "use": d["use"], "bars": [{"label": a, "text": x} for a, x in d["bars"]], "fails": _failing(d["checks"]), "kg": d["kg"],
+    return {"verdict": d["verdict"], "reason": d["reason"], "use": d["use"], "bars": [{"label": a, "text": x} for a, x in d["bars"]], "fails": _failing(d["checks"]), "kg": d["kg"], "detail": d["detail"],
             "strengths": (d["strength"], d["strength"]), "forces": {**{k: round(v, 1) for k, v in forces.items()}, "axial": round(axial, 1)}}
 
 
@@ -503,6 +681,7 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         add("stair", one["id"], False, d, {}, f"{one['waist']} mm slab", title=stairs.KINDS[one["kind"]] + " stair")
         grow.update(more)
     ground: dict[tuple[int, int], list] = {}
+    r["ties"] = [t for t in r["ties"] if t["kind"] != "strap"]  # they are found again with the footings
     for t in r["ties"]:
         d = _tie_design(b, r, t)
         if add("tie", t["id"], t["mine"], d, {}, f"{t['b']} × {t['D']} mm", title=t["name"], why=t["why"]) and (to := _bigger(b, t["span"], (t["b"], t["D"]), tries, building.tie_choices)):
@@ -541,20 +720,34 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
     lines = [[sum(gaps[:k]) for k in range(len(gaps) + 1)] for gaps in (b["xs"], b["ys"])]
     at = {c["id"]: (lines[0][c["at"][0]], lines[1][c["at"][1]]) for c in r["columns"]}
     single = {p["id"].split("/")[0]: p for p in parts if p["kind"] == "footing"}
-    columns = {}
+    columns, edge = {}, []
+    limits = r["plot"] = _limits(b, r, at)
     for name, p in single.items():
-        (x, y), size = at[name], p.get("base")
-        if size is None:  # its input could not be designed at all
-            size = (1000, 1000)
-        columns[name] = {"at": (x, y), "base": {"columns": [name], "way": None, "design": p, "rect": (x - size[0] / 2000, y - size[1] / 2000, x + size[0] / 2000, y + size[1] / 2000)}}
+        size = p.get("base") or (1000, 1000)  # or its input could not be designed at all
+        d, off = _leaning(p["send"], p, r["frame"]["columns"][name][0], clock) if p.get("base") else (p, (0.0, 0.0))
+        middle = lambda o: (at[name][0] + o[0], at[name][1] + o[1])  # noqa: E731, B023
+        rect = _rect(middle(off), d.get("base") or size)
+        if any(off) and _over(rect, limits):
+            d, rect = p, _rect(at[name], size)
+        over = _over(rect, limits)
+        if over:
+            edge.append(_at_line(b, r, name, p["send"], over, limits, at, single, clock))
+        else:
+            columns[name] = {"at": at[name], "base": {"columns": [name], "way": None, "rect": rect,
+                             "design": d if d is p else {**p, **{k: d[k] for k in ("verdict", "reason", "use", "bars", "fails", "base", "thick", "kg")}, "line": "lean", "send": {**p["send"], **d["send"]}}}}
     forms = {name: p["send"] for name, p in single.items()}
-    bases = foundations.arrange(columns, lambda ids, way, widest: _shared_design(ids, way, widest, forms, at, clock), b.get("foot") or "auto")
+    bases = foundations.arrange(columns, lambda ids, way, widest: _shared_design(ids, way, widest, forms, at, clock), b.get("foot") or "auto") if columns else []
+    bases = [*bases, *edge]
+    straps = {t["id"]: t for x in edge for t in x.get("straps", [])}
     names = [("-".join((x["columns"][0], x["columns"][-1])) if len(x["columns"]) > 1 else x["columns"][0]) for x in bases]
     out = [p for p in parts if p["kind"] != "footing"]
     feet = []
     for name, x in zip(names, bases):
         if x["way"] is None:
-            p = dict(x["design"])
+            p = {**single[name], **x["design"]}
+            if single[name]["reason"].startswith("Column ") and p["verdict"] == "SAFE":
+                p.update(verdict="DETAILING REQUIRED", reason=single[name]["reason"])
+            p["size"] = f"{p['base'][0]:g} × {p['base'][1]:g} mm" if p.get("base") else p["size"]
         else:
             d = {k: v for k, v in x["design"].items() if k not in ("start", "middle")}
             waits = [k for k in x["columns"] if single[k]["reason"].startswith("Column ")]
@@ -562,13 +755,21 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
                 d = {**d, "verdict": "DETAILING REQUIRED", "reason": single[waits[0]]["reason"]}
             p = {"id": f"{name}/f", "kind": "footing", "mine": False, "size": f"{x['design']['base'][0]:g} × {x['design']['base'][1]:g} mm",
                  "send": {k: sum(forms[c][k] for c in x["columns"]) for k in ("pDead", "pLive")}, **d}
+        if _over(x["rect"], limits) and p["verdict"] == "SAFE":
+            p["fails"] = [*p["fails"], {"name": "Room up to the plot line", "status": "UNSAFE", "required": None, "provided": None, "unit": ""}]
+            p.update(verdict="UNSAFE", reason="This footing goes past the plot line. Use a raft, or other columns.")
         feet.append({**p, "columns": x["columns"], "rect": [round(v, 3) for v in x["rect"]]})
+        if len(x["columns"]) == 1:
+            feet[-1]["off"] = [round(1000 * ((x["rect"][k] + x["rect"][k + 2]) / 2 - at[name][k])) for k in (0, 1)]
+            low = r["frame"]["columns"][name][0]
+            feet[-1]["lean"] = [round(1000 * abs(low["lean" + k]) / 2 / max(p["send"]["pDead"], 1)) for k in "XY"]
     # Two columns on one footing cannot move apart.
     together = {name: n for n, x in enumerate(bases) for name in x["columns"]}
     name_at = {tuple(c["at"]): c["id"] for c in r["columns"]}
     spare = {t["id"] for t in r["ties"] if t["kind"] == "tie" and not t["hand"] and together[name_at[tuple(t["from"])]] == together[name_at[tuple(t["to"])]]}
-    r["ties"] = [t for t in r["ties"] if t["id"] not in spare]
-    out = [p for p in out if p["id"] not in spare]
+    spare |= {t["id"] for t in r["ties"] if t["kind"] == "tie" and any(t["from"] == s["from"] and t["to"] == s["to"] for s in straps.values())}  # the strap ties them
+    r["ties"] = [t for t in r["ties"] if t["id"] not in spare] + list(straps.values())
+    out = [p for p in out if p["id"] not in spare] + [_strap_part(t) for t in straps.values()]
     r["clashes"] = []
     for g, i, j in foundations.clashes(bases):
         r["clashes"].append({"a": names[j], "b": names[i], "gap": round(g * 1000)})
@@ -622,7 +823,9 @@ def _levels(r: dict[str, Any], parts: list[dict[str, Any]]) -> None:
     of = {p["id"]: p for p in parts if p["kind"] == "tie"}
     for t in r["ties"]:
         under = -t["D"] / 1000
-        if t["kind"] == "tie":
+        if t["kind"] == "strap":
+            under = -r["footDepth"]
+        elif t["kind"] == "tie":
             under = min(max(top.get(name_at[tuple(t[k])], -r["footDepth"]) for k in ("from", "to")), under)
         t["levels"] = of[t["id"]]["levels"] = {"top": round(under + t["D"] / 1000, 3), "bottom": round(under, 3)}
 
@@ -646,7 +849,7 @@ def _tie_todo(r, parts) -> dict[str, Any]:
         return {"name": name, "done": False, "text": f"{len(loose)} missing, such as between {building.node(*t['from'])} and {building.node(*t['to'])}. {t['why']}"}
     if not r["ties"]:
         return {"name": name, "done": True, "text": "None needed: no walls on the ground, and this zone and soil do not ask for ties."}
-    count = [(sum(t["kind"] == k for t in r["ties"]), word) for k, word in (("plinth", "plinth beam"), ("tie", "foundation tie beam"))]
+    count = [(sum(t["kind"] == k for t in r["ties"]), word) for k, word in (("plinth", "plinth beam"), ("tie", "foundation tie beam"), ("strap", "strap beam"))]
     text = " and ".join(f"{n} {word}{'s' if n > 1 else ''}" for n, word in count if n)
     ok = all(p["state"] == "ok" for p in parts if p["kind"] == "tie")
     return {"name": name, "done": ok, "text": f"{text}. {'All pass their own checks.' if ok else 'Some need attention.'}"}
