@@ -108,9 +108,8 @@ def test_the_earthquake_force_reaches_the_ground():
     way = f["sway"]["directions"]["x"]
     assert way["base"] == pytest.approx(way["share"] * way["weight"]) == pytest.approx(sum(way["push"]))
     assert way["weight"] == pytest.approx(r["earthquake"]["weight"])
-    # Twisting only adds to the largest forces, so the columns together resist at least the whole push.
-    h = r["tall"][0] + r["footDepth"]
-    assert sum(s[0]["eqX"] + s[0]["eqX"] for s in f["columns"].values()) / h >= way["base"] * 0.99
+    # The columns of the ground storey, down to the plinth beams, resist the whole push with the moments at their two ends.
+    assert sum(2 * s[0]["eqX"] for s in f["columns"].values()) / r["tall"][0] >= way["base"]
 
 
 def test_an_uneven_building_twists():

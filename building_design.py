@@ -1084,6 +1084,11 @@ def _sway_todo(sway) -> dict[str, Any]:
     worst = f"one part in {1 / sway['drift']:.0f} of a floor's height, and the limit is one in {limit:.0f} (IS 1893 Cl. 7.11.1)"
     if sway["drift"] > frame.DRIFT_LIMIT:
         return {"name": "Frame analysis of the whole building", "done": False, "text": f"Done, but the building moves too far sideways in an earthquake: {worst}. Use bigger columns or deeper beams."}
+    first = min((sum(m["share"] for m in one["modes"][:3]) for one in sway["directions"].values()), default=1.0) if sway["exact"] else 1.0
+    if first < frame.FIRST_THREE:
+        return {"name": "Frame analysis of the whole building", "done": False,
+                "text": f"Done, and every part is designed for it, but the building shakes unevenly: its first three ways of shaking move only {100 * first:.0f}% of the weight, and the code wants 65% (IS 1893 Table 6). "
+                        "Make the plan or the columns more even, or have an engineer check it."}
     if sway["twist"] > frame.TWIST_LIMIT and any("walls" in one for one in sway["directions"].values()):
         return {"name": "Frame analysis of the whole building", "done": False,
                 "text": "Done, and every part is designed for it, but the building twists: one side moves more than 1.5 times as far as the other (IS 1893 Table 5). The concrete lift walls are far from the middle. "
@@ -1091,7 +1096,7 @@ def _sway_todo(sway) -> dict[str, Any]:
     if sway["twist"] > frame.TWIST_LIMIT:
         return {"name": "Frame analysis of the whole building", "done": False,
                 "text": "Done, but the building twists: one side moves more than 1.5 times as far as the other (IS 1893 Table 5). Make the plan or the columns more even, or have an engineer check it."}
-    return {"name": "Frame analysis of the whole building", "done": True, "text": f"All moments come from it. In an earthquake it moves at most {worst}."}
+    return {"name": "Frame analysis of the whole building", "done": True, "text": f"All moments come from it. {'The earthquake is worked out from the ways this building sways and twists by itself (IS 1893 Cl. 7.7).' if sway['exact'] else 'The building is low and regular in a mild earthquake zone, so the simple earthquake method is allowed (IS 1893 Cl. 7.7.1).'} It moves at most {worst}."}
 
 
 def _foot_todo(r, parts) -> dict[str, Any]:

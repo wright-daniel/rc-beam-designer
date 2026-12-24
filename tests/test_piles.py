@@ -126,7 +126,7 @@ def test_a_report_load_needs_its_size():
 
 
 def test_piles_are_offered_and_really_pass():
-    b = _house(6, zone="V")
+    b = _house(7, zone="V")
     f = fixes.fixes(b)
     assert f["plan"]["left"] == 0 and f["plan"]["set"]["foot"] == "pile"
     assert any("test-loaded" in x for x in f["plan"]["open"]) and any("only assumed" in x for x in f["plan"]["open"])
