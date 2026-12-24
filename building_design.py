@@ -33,11 +33,11 @@ from typing import Any
 import building
 import foundations
 import frame
+import quantities
 from load_path import from_column
 from service import beam_service, column_footing_service, slab_service
 from footing_shared import design_shared
 from service.beam_service import FRAME_FIELDS, InputError
-from suggestions import _beam_cost, _column_cost, _footing_cost, _slab_cost
 
 KEEP = 3000
 ROUNDS = 40
@@ -187,6 +187,11 @@ def _bars(sel: dict[str, Any] | None) -> str | None:
     return sel["notation"].replace("Ø", " mm").replace("×", "") if sel and sel.get("fits") else None
 
 
+def _ties(t: dict[str, Any]) -> str:
+    ends = t.get("confining")
+    return f"{t['dia']} mm every {t['spacing']:g} mm" + (f", and every {ends['spacing']:g} mm over {building._up(ends['length'], 50):.0f} mm at both ends of a storey" if ends and ends["spacing"] > 0 else "")
+
+
 def _moment_use(section: dict[str, Any], need: float) -> float:
     have = (section.get("providedSection") or {}).get("muR")
     return need / have if have else 0.0
@@ -220,14 +225,14 @@ def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
         use = r["use"]
         ties = r.get("ties") or {}
         bars = [("Bars", (r.get("bars") or {}).get("notation", "").replace("Ø", " mm").replace("×", "") or None),
-                ("Ties", f"{ties['dia']} mm every {ties['spacing']:g} mm" if ties.get("spacing") else None)]
+                ("Ties", _ties(ties) if ties.get("spacing") else None)]
     else:
         use = max(r["soil"]["high"] / i["sbc"], 0.0)
         bars = [("Size", f"{r['L']:g} × {r['B']:g} mm, {r['D']:g} mm thick"), ("Bars along the length", r["alongL"].get("notation")), ("Bars across", r["alongB"].get("notation"))]
         out["base"], out["thick"] = (r["L"], r["B"]), r["D"]
-    cost = {"beam": _beam_cost(i), "slab": _slab_cost, "column": _column_cost, "footing": _footing_cost}[kind](i, r)
-    # Per metre or square metre, so that it can be added up over the building
-    out["cost"] = cost / {"beam": i.get("span") or 1.0, "slab": i["lx"] * (i.get("ly") or 1.0) if kind == "slab" else 1.0, "column": i.get("height") or 1.0, "footing": 1.0}[kind]
+    out["kg"] = {"beam": quantities.beam_steel, "slab": quantities.slab_steel, "column": quantities.column_steel, "footing": quantities.footing_steel}[kind](i, r)
+    if kind == "column" and r.get("bars"):
+        out["grid"] = [r["bars"]["nx"], r["bars"]["ny"], r["ties"]["legsY"], r["ties"]["legsX"]]
     return {**out, "use": use, "bars": [{"label": a, "text": t.replace("Ø", " mm")} for a, t in bars if t], "fails": fails}
 
 
@@ -246,7 +251,8 @@ def _design(kind: str, form: dict[str, Any], clock: Clock) -> dict[str, Any]:
             hand = from_column(i, r)
             out["hand"] = hand and hand["ways"][0]["set"]
             out["steel"] = (r.get("bars") or {}).get("area") or 0.0
-            out["ties"] = (r.get("ties") or {}).get("spacing") or 0
+            ties = r.get("ties") or {}
+            out["ties"] = ties.get("spacing") and (((ties.get("confining") or {}).get("spacing") or ties["spacing"]), ties["spacing"])
     except InputError as exc:
         out = {"verdict": "UNSAFE", "reason": exc.errors[0]["message"], "use": 0.0, "bars": [], "fails": []}
     _done[key] = out
@@ -263,7 +269,8 @@ def _column_design(forms: list[dict[str, Any]], clock: Clock) -> tuple[dict[str,
     tight = min((x for _, x in all_ if x.get("ties")), key=lambda x: x["ties"], default=d)
     ties = next((x for x in tight["bars"] if x["label"] == "Ties"), None)
     bars = [ties if ties and x["label"] == "Ties" else x for x in d["bars"]]
-    return form, {**d, "bars": bars, "use": max(x["use"] for _, x in all_), "hand": d.get("hand") if not bad else None}
+    kg = {**d["kg"], "ties": tight["kg"]["ties"]} if d.get("kg") and tight.get("kg") else d.get("kg")
+    return form, {**d, "bars": bars, "kg": kg, "use": max(x["use"] for _, x in all_), "hand": d.get("hand") if not bad else None}
 
 
 def _slab_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -337,7 +344,7 @@ def _say_shared(r: dict[str, Any], sbc: float) -> dict[str, Any]:
     bars = [("Size", f"{r['L']:g} × {r['B']:g} mm, {r['D']:g} mm thick"), ("Bottom bars along", r["bottom"]["notation"]), ("Top bars along", r["top"]["notation"]),
             ("Bottom bars across, under the columns", f"{r['side']['notation']}, over {r['side']['strip']:.0f} mm at each column"), ("Bottom bars across, elsewhere", r["rest"]["notation"])]
     return {"verdict": r["verdict"], "reason": r["verdictReason"], "use": r["soil"]["high"] / sbc, "bars": [{"label": a, "text": t} for a, t in bars], "fails": _failing(r["checks"]),
-            "base": (r["L"], r["B"]), "start": r["start"], "middle": r["middle"], "cost": r["cost"], "thick": r["D"]}
+            "base": (r["L"], r["B"]), "start": r["start"], "middle": r["middle"], "kg": {r["barDia"]: r["steel"]}, "thick": r["D"]}
 
 
 def _beam_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -451,15 +458,6 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
     return out + feet
 
 
-def _cost(r: dict[str, Any], parts: list[dict[str, Any]]) -> float:
-    """Rough cost of the frame, floors and footings, only for comparing layouts."""
-    of = {(p["kind"], p["id"]): p.get("cost") or 0.0 for p in parts}
-    out = sum(m["span"] * len(m["levels"]) * of[("beam", m["id"])] for m in r["beams"])
-    out += sum(s["lx"] * s["ly"] * len(s["areas"]) * of[("slab", s["id"])] for s in r["slabs"])
-    out += sum((c["height"] + r["footDepth"]) * of[("column", c["id"])] for c in ({**c, "height": sum(r["tall"][:len(c["storeys"])])} for c in r["columns"]))
-    return out + sum(v for (kind, _), v in of.items() if kind == "footing")
-
-
 def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
     """Every part of the building designed, with the loads that go with it."""
     clock = Clock(seconds)
@@ -474,7 +472,8 @@ def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
         return {"done": False}
     if not any(p["kind"] == "column" for p in parts):  # still growing after the last round
         r, parts, _ = _all({**b, "least": least}, Clock(None), ROUNDS, last=True)
-    r["cost"] = round(_cost(r, parts), -3)
+    r["quantities"] = quantities.take_off(b, r, parts)
+    r["cost"] = round(quantities.cost(r["quantities"]), -3)
     r["footConcrete"] = sum(p["base"][0] * p["base"][1] * p["thick"] for p in parts if p.get("base")) / 1e9
     area = lambda m, k: m[k][0] * m[k][1] if isinstance(m[k], (list, tuple)) else m[k] ** 2  # noqa: E731
     big = {m["id"] for m in r["beams"] if m["mine"] and m["b"] * m["D"] > 1.3 * area(m, "auto")} | {c["id"] for c in r["columns"] if c["mine"] and c["size"] ** 2 > 1.3 * c["auto"] ** 2}
@@ -483,7 +482,7 @@ def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
     for p in parts:
         p["state"] = {"SAFE": "ok", "DETAILING REQUIRED": "check"}.get(p["verdict"], "fail")
         p["big"] = p["id"] in big and p["state"] == "ok"
-        p.pop("cost", None)
+        p.pop("kg", None)
         p.pop("base", None)
         p.pop("thick", None)
     return {"done": True, "loads": r, "parts": parts, "todo": _todo(b, r, parts)}

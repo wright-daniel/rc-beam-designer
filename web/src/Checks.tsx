@@ -36,16 +36,20 @@ function Movement({ frame }: { frame: FrameAnalysis }) {
 }
 
 /** The whole building at a glance: how many parts pass, which need attention, and what is still open. */
-export function Checks({ design, pro, onPick, onAuto, onReport }: {
+export function Checks({ design, pro, onPick, onAuto, onReport, onDrawing }: {
   design: BuildingDesign | null; pro: boolean; onPick: (p: Part) => void
   /** Let the software size these parts again. */
   onAuto: (parts: Part[]) => void
   onReport: () => Promise<void>
+  onDrawing: () => Promise<void>
 }) {
-  const [report, setReport] = useState<'busy' | string | null>(null)
-  function make() {
-    setReport('busy')
-    onReport().then(() => setReport(null), (e: unknown) => setReport(e instanceof Error ? e.message : 'The report could not be made. Try again.'))
+  const [busy, setBusy] = useState<'report' | 'drawing' | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  function make(what: 'report' | 'drawing') {
+    setBusy(what)
+    setFailed(null)
+    const work = what === 'report' ? onReport() : onDrawing()
+    work.catch((e: unknown) => setFailed(e instanceof Error ? e.message : 'The file could not be made. Try again.')).finally(() => setBusy(null))
   }
   const parts = design?.parts ?? []
   const bad = parts.filter((p) => p.state !== 'ok')
@@ -76,9 +80,11 @@ export function Checks({ design, pro, onPick, onAuto, onReport }: {
             {mine.length > 0 && <button type="button" className="secondary small-button" onClick={() => onAuto(mine)}>Let the software size {mine.length === 1 ? 'the one' : `the ${mine.length}`} you sized</button>}</>}
           {big.length > 0 && <><h3>Safe, but bigger than needed</h3>{chips(big)}</>}
           <div className="export-buttons">
-            <button type="button" disabled={report === 'busy'} onClick={make}>{report === 'busy' ? 'Making the report…' : 'Download the building report (PDF)'}</button>
+            <button type="button" disabled={busy !== null} onClick={() => make('report')}>{busy === 'report' ? 'Making the report…' : 'Download the building report (PDF)'}</button>
+            <button type="button" className="secondary" disabled={busy !== null} onClick={() => make('drawing')}>{busy === 'drawing' ? 'Making the drawings…' : 'Download the drawings for AutoCAD (DXF)'}</button>
           </div>
-          {report && report !== 'busy' && <p className="error-text" role="alert">{report}</p>}
+          <p className="row-note">The drawings have the plans, sections and bar schedules, in millimetres. AutoCAD and most free CAD programs open them.</p>
+          {failed && <p className="error-text" role="alert">{failed}</p>}
           {design.loads.frame && <Movement frame={design.loads.frame} />}
           <h3>Still to do before building</h3>
           <ul className="todo">{design.todo.map((t) => <li key={t.name} className={t.done ? 'done' : ''}><strong>{t.name}</strong>: {t.text}</li>)}</ul>

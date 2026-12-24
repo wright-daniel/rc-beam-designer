@@ -24,6 +24,8 @@ import { NumberBox, NumberField, SelectField } from './ui'
 import { floorsOf, floorsText, planOf, wallsOf } from './walls'
 
 import type { View3d } from './Scene'
+import { QuantitiesCard } from './QuantitiesCard'
+import { RATE_FIELDS, ratesOf } from './quantities'
 
 const Scene = lazy(() => import('./Scene'))
 
@@ -31,6 +33,7 @@ const DEFAULTS: Form = {
   text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
   heights: '', goneColumns: '', goneBeams: '', foot: 'auto', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
+  rateConcrete: '', rateSteel: '', rateForm: '', rateSpill: '', rateLaps: '',
 }
 /** For buildings saved before these boxes existed: what was assumed then. */
 const BEFORE: Form = { inner: 'beams', soilKind: '', sbcSource: 'own', soil: 'medium' }
@@ -87,6 +90,7 @@ const FIELD: Record<string, string> = {
   storeyHeight: 'Usual floor height', footDepth: 'Footing depth', sbc: 'Safe bearing capacity', use: 'Used as', walls: 'Walls', zone: 'Earthquake zone', soil: 'Soil for earthquakes',
   wallOut: 'Outer walls', wallIn: 'Inner walls', inner: 'Inner walls', fck: 'Concrete', fy: 'Steel', mode: 'Way of working', soilKind: 'Kind of soil', sbcSource: 'Soil strength from', water: 'Ground water',
   settlement: 'Settlement', foot: 'Footings that would touch', salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
+  ...Object.fromEntries(Object.values(RATE_FIELDS).map((r) => [r.field, r.label])),
 }
 const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, foot: FEET, mode: MODES }
 
@@ -138,7 +142,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const turn = useRef(0)
   useEffect(() => { onChange({ form, meta }) }, [form, meta, onChange])
 
-  const { text: words, sketch: _sketch, sketchFloors: _own, sketchAt: _at, sketchUsed: _used, mode, soilRef: _ref, soilNotes: _notes, ...shape } = form
+  const { text: words, sketch: _sketch, sketchFloors: _own, sketchAt: _at, sketchUsed: _used, mode, soilRef: _ref, soilNotes: _notes, rateConcrete: _r1, rateSteel: _r2, rateForm: _r3, rateSpill: _r4, rateLaps: _r5, ...shape } = form
   const pro = mode === 'pro'
   const key = JSON.stringify(shape)
   const grid = useMemo(() => gridOf(JSON.parse(key)), [key])
@@ -627,12 +631,18 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
           {loads && <Checks design={design} pro={pro} onPick={show} onReport={async () => {
             if (!design) return
             const [{ buildBuildingPdf }, { saveFile }] = await Promise.all([import('./buildingReport'), import('./engine')])
-            const file = await buildBuildingPdf(design, toInput(shape), meta, { soilRef: form.soilRef, soilNotes: form.soilNotes })
+            const file = await buildBuildingPdf(design, toInput(shape), meta, { soilRef: form.soilRef, soilNotes: form.soilNotes }, ratesOf(form, design.loads.quantities!.rates))
+            await saveFile(file.filename, file.bytes)
+          }} onDrawing={async () => {
+            if (!design) return
+            const [{ buildingDrawing }, { saveFile }] = await Promise.all([import('./dxf'), import('./engine')])
+            const file = buildingDrawing(design, toInput(shape), meta)
             await saveFile(file.filename, file.bytes)
           }} onAuto={(list) => {
             const ids = new Set(list.map((p) => (p.kind === 'slab' ? 'slab' : p.id)))
             setGrid({ ...grid, sizes: Object.fromEntries(Object.entries(grid.sizes).filter(([id]) => !ids.has(id))) }, `Automatic size for ${[...ids].join(', ')}`)
           }} />}
+          {design && <QuantitiesCard design={design} form={form} set={set} meta={meta} />}
           {loads && (
             <section className="card ideas">
               <h2>Suggestions</h2>
