@@ -145,7 +145,7 @@ export function BbsTable({ bbs }: { bbs: Bbs }) {
 }
 
 const MARKS: Record<Member, [string, string]> = {
-  beam: ['Beam mark', 'e.g. B12'], slab: ['Slab mark', 'e.g. S3'], column: ['Column mark', 'e.g. C4'], footing: ['Footing mark', 'e.g. F2'],
+  beam: ['Beam mark', 'e.g. B12'], slab: ['Slab mark', 'e.g. S3'], column: ['Column mark', 'e.g. C4'], footing: ['Footing mark', 'e.g. F2'], wall: ['Wall mark', 'e.g. W1'],
 }
 
 export function Exports(props: { member: Member; data: DesignResponse; meta: ReportMeta; setMeta: (m: ReportMeta) => void }) {

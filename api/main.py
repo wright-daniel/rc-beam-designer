@@ -27,7 +27,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from service import beam_service, building_service, column_footing_service, slab_service
+from service import beam_service, building_service, column_footing_service, slab_service, wall_service
 from service.beam_service import DESIGN_CODE, ENGINE_VERSION, InputError
 
 API_VERSION = "0.1.0"
@@ -233,6 +233,30 @@ class FootingInput(AxialLoads):
     offB: float = Field(0, ge=0, le=2000, description="The same along B (mm)")
 
 
+class WallInput(BaseModel):
+    """One metre of a cantilever retaining wall. Leave out a size to have it chosen."""
+
+    height: float = Field(..., gt=0, description="Ground in front to the ground behind (m)")
+    depth: float = Field(..., gt=0, description="Ground in front to the underside of the base (m)")
+    gamma: float = Field(..., gt=0, description="Weight of the earth (kN/m³)")
+    phi: float = Field(..., gt=0, description="Angle of friction of the earth (degrees)")
+    mu: float = Field(..., gt=0, description="Friction between the base and the ground")
+    sbc: float = Field(..., gt=0, description="Safe bearing capacity of the soil (kN/m²)")
+    surcharge: float = Field(0, ge=0, description="Load on the ground behind (kN/m²)")
+    water: float = Field(0, ge=0, description="Water behind the wall, above the underside of the base (m)")
+    zone: Optional[Literal["II", "III", "IV", "V"]] = None
+    length: Optional[float] = Field(None, gt=0, description="Length of the wall, for the bar schedule (m)")
+    fck: int
+    fy: int
+    cover: float = Field(50, gt=0)
+    exposure: Optional[Exposure] = None
+    stem: Optional[float] = Field(None, gt=0, description="Thickness at the foot (mm)")
+    base: Optional[float] = Field(None, gt=0, description="Thickness of the base (mm)")
+    B: Optional[float] = Field(None, gt=0, description="Width of the base (mm)")
+    toe: Optional[float] = Field(None, ge=0, description="Base in front of the wall (mm)")
+    key: Optional[float] = Field(None, ge=0, description="Key below the base, 0 for none (mm)")
+
+
 class ReportMeta(BaseModel):
     """Optional title-block details printed on the report and schedule."""
 
@@ -253,6 +277,11 @@ class ColumnExportRequest(BaseModel):
 
 class FootingExportRequest(BaseModel):
     footing: FootingInput
+    meta: ReportMeta = ReportMeta()
+
+
+class WallExportRequest(BaseModel):
+    wall: WallInput
     meta: ReportMeta = ReportMeta()
 
 
@@ -337,6 +366,16 @@ def footing_design(payload: FootingInput) -> dict[str, Any]:
 @app.post("/api/footing/bbs.xlsx")
 def footing_bbs(req: FootingExportRequest) -> Response:
     return _schedule(column_footing_service.footing_xlsx, req.footing.model_dump(exclude_none=True), req.meta)
+
+
+@app.post("/api/wall/design")
+def wall_design(payload: WallInput) -> dict[str, Any]:
+    return _call(wall_service.wall_response, payload.model_dump(exclude_none=True))
+
+
+@app.post("/api/wall/bbs.xlsx")
+def wall_bbs(req: WallExportRequest) -> Response:
+    return _schedule(wall_service.wall_xlsx, req.wall.model_dump(exclude_none=True), req.meta)
 
 
 class BuildingInput(BaseModel):

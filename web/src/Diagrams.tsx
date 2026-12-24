@@ -133,3 +133,67 @@ export function FootingDiagram({ f }: { f: Form }) {
     </figure>
   )
 }
+
+/** The wall, the ground and what pushes on it, to scale; dashed where the app still chooses. */
+export function WallDiagram({ f }: { f: Form }) {
+  const h = Math.max(num(f, 'height'), 0.5)
+  const depth = num(f, 'depth')
+  const H = h + depth
+  const phi = (num(f, 'phi') * Math.PI) / 180
+  const ka = (1 - Math.sin(phi)) / (1 + Math.sin(phi))
+  const water = Math.min(num(f, 'water'), H)
+  const load = num(f, 'surcharge')
+  const g = num(f, 'gamma')
+  const foot = ka * (g * H - 8 * water + load) + 10 * water
+  const push = ka * (0.5 * g * H * H + load * H) - 0.5 * ka * 8 * water * water + 5 * water * water
+  const chosen = !(f.stem && f.base && f.B)
+  const stem = num(f, 'stem') / 1000 || H / 12
+  const base = Math.min(num(f, 'base') / 1000 || H / 12, depth || H / 12)
+  const B = num(f, 'B') / 1000 || 0.6 * H
+  const toe = f.toe ? num(f, 'toe') / 1000 : 0.15 * B
+  const key = num(f, 'key') / 1000
+  const k = Math.min(150 / (H + key), 150 / Math.max(B, 1))
+  const x0 = 62
+  const ground = 34
+  const y = (v: number) => ground + v * k
+  const back = x0 + (toe + stem) * k
+  const front = back - Math.min(stem, 0.2) * k
+  const right = Math.max(x0 + B * k + 8, back + 50)
+  const wide = Math.min(foot > 0 ? 70 : 0, 330 - right)
+  const p = (v: number) => (foot > 0 ? (ka * (g * v + load) + Math.max(v - (H - water), 0) * (10 - ka * 8)) / foot : 0) * wide
+  const levels = Array.from({ length: 6 }, (_, n) => (H * (n + 1)) / 6)
+  return (
+    <figure className="wide load-diagram">
+      <svg viewBox="0 0 340 226" role="img" aria-label={`Wall holding ${fmt(h, 2)} m of earth, base ${fmt(depth, 2)} m deep, push ${fmt(push, 0)} kN on every metre`}>
+        <rect className="earth" x={back} y={ground} width={right - back} height={H * k} />
+        <rect className="earth" x={8} y={y(h)} width={back - 8} height={depth * k} />
+        <line className="ground" x1={back} y1={ground} x2={right} y2={ground} />
+        <line className="ground" x1={8} y1={y(h)} x2={back} y2={y(h)} />
+        {load > 0 && Array.from({ length: 4 }, (_, n) => <Down key={n} x={back + 8 + ((right - back - 16) * n) / 3} y1={ground - 20} y2={ground - 1} kind="live" />)}
+        {water > 0 && <line className="water" x1={back} y1={y(H - water)} x2={right} y2={y(H - water)} />}
+        <path className="shape" strokeDasharray={chosen ? '4 3' : undefined}
+          d={`M${front} ${ground} H${back} V${y(H - base)} H${x0 + B * k} V${y(H)} ${key ? `H${back} V${y(H + key)} H${back - stem * k} V${y(H)}` : ''} H${x0} V${y(H - base)} H${back - stem * k} Z`} />
+        {wide > 0 && (
+          <g className="push">
+            <path className="band" d={`M${right + 4} ${ground} H${right + 4 + p(0)} ${water > 0 ? `L${right + 4 + p(H - water)} ${y(H - water)}` : ''} L${right + 4 + p(H)} ${y(H)} H${right + 4} Z`} />
+            {levels.map((v) => (p(v) > 9 ? (
+              <g key={v}><line x1={right + 4 + p(v)} y1={y(v)} x2={right + 12} y2={y(v)} /><path className="tip" d={`M${right + 13} ${y(v) - 3} L${right + 6} ${y(v)} L${right + 13} ${y(v) + 3} Z`} /></g>
+            ) : null))}
+          </g>
+        )}
+        <g className="dim">
+          <line x1={14} y1={ground} x2={14} y2={y(H)} />
+          {[0, h, H].map((v) => <line key={v} x1={10} y1={y(v)} x2={18} y2={y(v)} />)}
+          <text x={20} y={y(h / 2) + 4}>{fmt(h, 2)} m</text>
+          <text x={20} y={y(h + depth / 2) + 4}>{fmt(depth, 2)} m</text>
+          <text x={170} y={y(H + key) + 20} textAnchor="middle">pushed forward by {fmt(push, 0)} kN on every metre</text>
+        </g>
+      </svg>
+      <figcaption>
+        {load > 0 && <span className="live"><span className="key">Load on the ground behind {fmt(load, 1)} kN/m²</span></span>}
+        <span className="push"><span className="key">Push of the earth{water > 0 ? ' and water' : ''}, strongest at the bottom</span></span>
+        {chosen && <span>Dashed: a first guess. The app works out the real sizes.</span>}
+      </figcaption>
+    </figure>
+  )
+}

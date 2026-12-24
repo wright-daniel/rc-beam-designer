@@ -23,15 +23,15 @@ ROOT = Path(__file__).resolve().parent.parent
 # reports/beam_pdf.py is left out.
 FILES = [
     "bar_detail.py", "beam_analysis.py", "beam_design.py", "beam_loads.py", "building.py", "building_design.py", "frame.py", "layout.py", "sketch.py", "code_limits.py", "column_design_rc.py", "column_section.py", "constants.py", "crack_width.py", "database.py",
-    "ductile_beam.py", "earthquake.py", "flanged_beam.py", "fixes.py", "footing_edge.py", "footing_pad.py", "footing_shared.py", "foundations.py", "input_limits.json", "limits.py", "lift.py", "load_path.py", "quantities.py", "raft.py", "reinforcement_optimizer.py", "schema.py", "slab_panel.py", "suggestions.py", "stairs.py", "tank.py", "tie_beams.py", "torsion.py", "validation.py", "wind.py",
+    "ductile_beam.py", "earthquake.py", "flanged_beam.py", "fixes.py", "footing_edge.py", "footing_pad.py", "footing_shared.py", "foundations.py", "input_limits.json", "limits.py", "lift.py", "load_path.py", "quantities.py", "raft.py", "reinforcement_optimizer.py", "retaining_wall.py", "schema.py", "slab_panel.py", "suggestions.py", "stairs.py", "tank.py", "tie_beams.py", "torsion.py", "validation.py", "wind.py",
     "drawing/__init__.py", "drawing/column_footing.py", "drawing/context_builder.py", "drawing/geometry_builder.py",
-    "drawing/layout.py", "drawing/metadata_builder.py", "drawing/slab_section.py", "drawing/svg_renderer.py",
+    "drawing/layout.py", "drawing/metadata_builder.py", "drawing/retaining_wall.py", "drawing/slab_section.py", "drawing/svg_renderer.py",
     "engineering/__init__.py", "engineering/rules/__init__.py", "engineering/rules/beam_rules.py",
     "engineering/rules/column_rules.py", "engineering/rules/footing_rules.py",
     "engineering/rules/slab_rules.py",
     "reports/__init__.py", "reports/beam_bbs.py", "reports/beam_calc_steps.py", "reports/beam_learn.py",
-    "reports/column_report.py", "reports/footing_report.py", "reports/slab_bbs.py", "reports/slab_calc_steps.py",
-    "service/__init__.py", "service/beam_service.py", "service/browser.py", "service/building_service.py", "service/column_footing_service.py", "service/slab_service.py",
+    "reports/column_report.py", "reports/footing_report.py", "reports/slab_bbs.py", "reports/slab_calc_steps.py", "reports/wall_report.py",
+    "service/__init__.py", "service/beam_service.py", "service/browser.py", "service/building_service.py", "service/column_footing_service.py", "service/slab_service.py", "service/wall_service.py",
     "ui/__init__.py", "ui/notes.py", "ui/recommendations.py",
 ]
 

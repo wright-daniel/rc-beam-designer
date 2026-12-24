@@ -40,6 +40,8 @@ _TOPICS = [
     ("slender", ("slenderLimit",), "It is too tall for its thickness, so it could buckle."),
     ("strongColumn", ("strongColumn",), "The beams are stronger than the column, so in an earthquake the column would fail first."),
     ("ties", ("tie", "confin"), "The ties cannot hold the bars and the concrete core firmly enough."),
+    ("overturning", ("overturning",), "The earth behind could tip the wall over."),
+    ("sliding", ("sliding",), "The earth behind could push the wall forward."),
     ("soil", ("soil", "uplift"), "It presses on the ground harder than the ground can safely take, or lifts at one side."),
     ("punching", ("punching",), "The column could punch through the footing."),
     ("transfer", ("transfer",), "The column load cannot pass safely into the footing."),
@@ -120,6 +122,27 @@ _WHY = {
     },
 }
 _WHY["both"] = _WHY["D"]
+_WHY["stem"] = {
+    "bending": "A thicker wall holds the steel further from the squeezed face, like a longer lever.",
+    "shear": "A thicker wall has more concrete to carry the shear.",
+    "anchorage": "The bars have more length to grip.",
+    **{k: "A thicker wall is heavier, and its base grows with it." for k in ("overturning", "sliding", "soil")},
+}
+_WHY["wallBase"] = {
+    "bending": "A thicker base holds the steel further from the squeezed face, like a longer lever.",
+    "shear": "A thicker base has more concrete to carry the shear.",
+    "anchorage": "The bars are pulled less hard, and the wall bars go deeper.",
+    **{k: "A thicker base is heavier, so the wall sits more firmly." for k in ("overturning", "sliding", "soil")},
+}
+_WHY["wide"] = {
+    "overturning": "More earth stands on the wider heel and holds the wall down, further from the edge it would tip over.",
+    "sliding": "More earth stands on the wider heel, so the base rubs harder on the ground.",
+    "soil": "A wider base spreads the load over more ground.",
+}
+_WHY["key"] = {"sliding": "The key bites into the ground, which then pushes back."}
+_WHY["drain"] = {k: "Water pushes harder than earth. Once it drains away, only the earth pushes." for k in ("overturning", "sliding", "soil", "bending", "shear")}
+_WHY["deeper"] = {k: "A deeper base has room to be thicker." for k in ("bending", "shear", "anchorage")}
+_WHY["auto"] = {**_WHY["stem"], **_WHY["wide"], "bending": "Each part gets the thickness and steel its load needs.", "anchorage": "The bars have more length to grip."}
 _CAUTION = {
     "D": "Check the headroom below it.",
     "b": "Check that it still lines up with the wall or column.",
@@ -583,7 +606,7 @@ _SAVES = {
     "b": "Less concrete. The bars still fit side by side with room for the concrete to flow between them.",
     "both": "A smaller section needs less concrete, less shuttering and shorter ties. More of its strength is then used.",
     "bars": "Bars of this size come closer to the steel that is needed, so less is left over.",
-    "auto": "The smallest base and thickness that the soil and the column load allow.",
+    "auto": "The smallest size that the ground and the load allow.",
 }
 
 
@@ -740,3 +763,80 @@ def suggest_footing(raw: dict[str, Any], inputs: dict[str, Any], result: dict[st
                              "depth": "Deeper digging costs more than shown here. Check the soil report for that depth."},
                     hopeless="No single footing up to 6 x 6 m keeps the soil within its limit. Join the footings into a raft, use piles down to firmer ground, or "
                              "add columns so each one carries less. A deeper level with firmer soil may also do: check the soil report.")
+
+
+# ---------------------------------------------------------------- retaining walls
+
+_WALL_SIZES = ("stem", "base", "B", "toe", "key")
+_WALL_NAMES = {"stem": "wall thickness", "base": "base thickness", "B": "base width", "toe": "part in front", "cover": "cover"}
+
+
+def _wall_cost(i, r):
+    return r["cost"]
+
+
+def _wall_label(result):
+    now = {k: result[k] for k in _WALL_SIZES}
+
+    def label(c, i):
+        if "water" in c:
+            return "Drain the ground behind: gravel against the wall and weep holes through it"
+        if "depth" in c:
+            return f"Go down to {c['depth']:g} m, so there is room for a thicker base"
+        parts = [t for t in (_describe(c, {**i, **now}, _WALL_NAMES) if any(k in c and c[k] != now.get(k) for k in (*_WALL_NAMES, "fck")) else "",) if t]
+        if "key" in c and c["key"] != now["key"]:
+            parts.append(f"a key {c['key']:g} mm deep under the wall" if c["key"] else "no key")
+        text = ", ".join(parts)
+        return text[:1].upper() + text[1:]
+    return label
+
+
+def _wall_auto(raw, run) -> dict[str, Any] | None:
+    try:
+        _, best = run({**raw, **{k: None for k in _WALL_SIZES}})
+    except Exception:
+        return None
+    return {k: best[k] for k in _WALL_SIZES} if best["verdict"] == "SAFE" else None
+
+
+def suggest_wall(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+    if result["verdict"] == "SAFE":
+        return None
+    fixes = _durability_fixes(result, inputs)
+    now = {k: result[k] for k in _WALL_SIZES}
+    given = any(inputs.get(k) is not None for k in _WALL_SIZES)
+    levers: dict[str, list[dict[str, Any]]] = {}
+    if given:  # one size at a time, the others as they are, then all of them together
+        deepest = int(inputs["depth"] * 1000)
+        levers = {"wide": [{**now, "B": x} for x in _steps(now["B"], 100, min(9000, now["B"] + 4000))], "key": [{**now, "key": x} for x in (300, 400, 500, 600) if x > now["key"]],
+                  "stem": [{**now, "stem": x, "B": now["B"] + x - now["stem"]} for x in _steps(now["stem"], 50, 900)],
+                  "wallBase": [{**now, "base": x} for x in _steps(now["base"], 50, min(1200, deepest))]}
+        best = _wall_auto({**raw, **fixes}, run)
+        if best:
+            levers["auto"] = [best]
+    if inputs.get("water"):
+        levers["drain"] = [{"water": 0}]
+    if not given:
+        levers["deeper"] = [{"depth": x} for x in (1.0, 1.25, 1.5, 1.75, 2.0) if x > inputs["depth"]]
+        levers["fck"] = _grades(inputs, fixes)
+    return _suggest(raw, inputs, result, run, levers, fixes, _wall_cost, _wall_label(result), patience=2,
+                    texts={"soil": "It presses on the ground harder than the ground can safely take, or the heel lifts.", "shear": "Where the wall meets the base, the load would crack it diagonally.",
+                           "anchorage": "The bars are too short past the wall to grip the concrete."},
+                    caution={"wide": "Check that there is room to dig behind the wall.", "auto": "Check that there is room to dig behind the wall.",
+                             "key": "Cast it against undisturbed ground, and never dig in front of the wall.", "drain": "The drains must stay open for the life of the wall. Their cost is not included.",
+                             "deeper": "Deeper digging costs more. Check the soil report for that depth."},
+                    hopeless="No ordinary wall of this kind holds this. Build two lower walls in steps with a level strip between them, drain the ground behind, or ask an engineer about "
+                             "a wall with ribs or anchors. The push grows with the square of the height, so a lower wall helps most.")
+
+
+def economy_wall(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+    if result["verdict"] != "SAFE":
+        return None
+
+    def use(r):
+        return max(r["checks"][k]["required"] / r["checks"][k]["provided"] for k in ("overturning", "sliding"))
+
+    if all(inputs.get(k) is None for k in _WALL_SIZES):  # the design already looks for the cheapest
+        return {"level": "good", "saving": 0.0, "cost": round(result["cost"], -1), "use": use(result), "costNote": "", "options": []}
+    best = _wall_auto(raw, run)
+    return _economy(raw, inputs, result, run, [("auto", best)] if best else [], _wall_cost, _wall_label(result), use, lambda i, r: False, caution={})

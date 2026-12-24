@@ -1,0 +1,119 @@
+import { designWall } from './api'
+import type { WallInput, WallResponse } from './api'
+import { WallDiagram } from './Diagrams'
+import { MemberPage } from './MemberPage'
+import type { FieldsProps } from './MemberPage'
+import { EXPOSURE, LIMITS, STEEL, fmt } from './shared'
+import type { Form, PageProps } from './shared'
+import { NumberField, SelectField } from './ui'
+
+const DEFAULTS: Form = {
+  height: '3', depth: '1', earth: 'sand', gamma: '18', phi: '30', mu: '0.5', sbc: '200', surcharge: '5', water: '', zone: '', length: '',
+  stem: '', base: '', B: '', toe: '', key: '', fck: '25', fy: '500', cover: '50', exposure: 'moderate',
+}
+
+/** Usual values for the earth behind, until there is a soil report. */
+const EARTH: Record<string, { label: string; gamma: string; phi: string; mu: string }> = {
+  gravel: { label: 'Gravel or coarse sand', gamma: '19', phi: '34', mu: '0.55' },
+  sand: { label: 'Ordinary sand', gamma: '18', phi: '30', mu: '0.5' },
+  silty: { label: 'Silty or fine sand', gamma: '18', phi: '27', mu: '0.4' },
+  own: { label: 'From my soil report', gamma: '', phi: '', mu: '' },
+}
+
+function toInput(f: Form): WallInput {
+  const num = (k: string) => (f[k] === '' ? undefined : Number(f[k]))
+  return {
+    height: Number(f.height), depth: Number(f.depth), gamma: Number(f.gamma), phi: Number(f.phi), mu: Number(f.mu), sbc: Number(f.sbc),
+    surcharge: num('surcharge'), water: num('water'), zone: f.zone || undefined, length: num('length'),
+    stem: num('stem'), base: num('base'), B: num('B'), toe: num('toe'), key: num('key'),
+    fck: Number(f.fck), fy: Number(f.fy), cover: Number(f.cover), exposure: (f.exposure || undefined) as WallInput['exposure'],
+  }
+}
+
+function Fields({ form, set, errors }: FieldsProps) {
+  const p = { form, set, limits: LIMITS.wall }
+  function pick(_: string, v: string) {
+    set('earth', v)
+    const e = EARTH[v]
+    if (e?.gamma) for (const k of ['gamma', 'phi', 'mu'] as const) set(k, e[k])
+  }
+  const own = (k: string, v: string) => { set(k, v); set('earth', 'own') }
+  return (
+    <>
+      <fieldset>
+        <legend>The wall</legend>
+        <WallDiagram f={form} />
+        <NumberField name="height" label="Height of earth to hold" unit="m" hint="From the ground in front to the ground behind" error={errors.height} {...p} />
+        <NumberField name="depth" label="Depth of the base" unit="m" hint="From the ground in front to the underside" error={errors.depth} {...p} />
+        <NumberField name="length" label="Length of the wall" unit="m" optional hint="For the full bar list" error={errors.length} {...p} />
+      </fieldset>
+      <fieldset>
+        <legend>Ground</legend>
+        <div className="wide">
+          <SelectField name="earth" label="Earth behind the wall" options={Object.keys(EARTH)} render={(o) => EARTH[o as string].label} form={form} set={pick} />
+        </div>
+        <NumberField name="gamma" label="Weight of the earth" unit="kN/m³" error={errors.gamma} {...p} set={own} />
+        <NumberField name="phi" label="Friction angle of the earth" unit="°" error={errors.phi} {...p} set={own} />
+        <NumberField name="mu" label="Friction under the base" unit="" error={errors.mu} {...p} set={own} />
+        <NumberField name="sbc" label="Safe bearing capacity" unit="kN/m²" hint="From the soil report" error={errors.sbc} {...p} />
+      </fieldset>
+      <fieldset>
+        <legend>What pushes on it</legend>
+        <NumberField name="surcharge" label="Load on the ground behind" unit="kN/m²" optional hint="5 for people, 10 or more for vehicles" error={errors.surcharge} {...p} />
+        <NumberField name="water" label="Water behind the wall" unit="m" optional hint="Height above the underside. Empty if it drains away" error={errors.water} {...p} />
+        <div className="wide">
+          <SelectField name="zone" label="Earthquake zone" options={['II', 'III', 'IV', 'V']} render={(o) => `Zone ${o}`} allowBlank="Leave earthquakes out" error={errors.zone} {...p} />
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Size (leave empty and the app chooses)</legend>
+        <NumberField name="stem" label="Wall thickness at the foot" unit="mm" optional error={errors.stem} {...p} />
+        <NumberField name="base" label="Base thickness" unit="mm" optional error={errors.base} {...p} />
+        <NumberField name="B" label="Base width" unit="mm" optional error={errors.B} {...p} />
+        <NumberField name="toe" label="Base in front of the wall" unit="mm" optional error={errors.toe} {...p} />
+        <NumberField name="key" label="Key under the wall" unit="mm" optional hint="0 for none" error={errors.key} {...p} />
+      </fieldset>
+      <fieldset>
+        <legend>Materials</legend>
+        <SelectField name="fck" label="Concrete" options={[20, 25, 30, 35, 40]} render={(o) => `M${o}`} error={errors.fck} {...p} />
+        <SelectField name="fy" label="Steel" options={STEEL} render={(o) => `Fe${o}`} error={errors.fy} {...p} />
+        <NumberField name="cover" label="Nominal cover" unit="mm" hint="50 or more against earth" error={errors.cover} {...p} />
+        <div className="wide">
+          <SelectField name="exposure" label="Surroundings (exposure)" options={Object.keys(EXPOSURE)} allowBlank="Do not check cover for this"
+            render={(o) => EXPOSURE[o as string]} error={errors.exposure} {...p} />
+        </div>
+      </fieldset>
+    </>
+  )
+}
+
+function Summary({ data }: { data: WallResponse }) {
+  const r = data.result
+  const { overturning: tip, sliding: slide } = r.checks
+  return (
+    <section className="card">
+      <h2>Design summary</h2>
+      <dl className="summary">
+        <div><dt>Wall thickness</dt><dd>{r.top === r.stem ? `${fmt(r.stem, 0)} mm` : `${fmt(r.stem, 0)} mm at the foot, ${fmt(r.top, 0)} at the top`}</dd></div>
+        <div><dt>Base (width × thickness)</dt><dd>{fmt(r.B, 0)} × {fmt(r.base, 0)} mm</dd></div>
+        <div><dt>In front / behind the wall</dt><dd>{fmt(r.toe, 0)} / {fmt(r.heel, 0)} mm</dd></div>
+        <div><dt>Key under the wall</dt><dd>{r.key ? `${fmt(r.key, 0)} mm deep` : 'None needed'}</dd></div>
+        <div><dt>Main bars, earth side</dt><dd>{r.stemBars.notation}{r.stemBars.stop ? `, every second one stops ${fmt(r.stemBars.stop, 0)} mm up` : ''}</dd></div>
+        <div><dt>Toe bars, bottom</dt><dd>{r.toeBars.notation}</dd></div>
+        <div><dt>Heel bars, top</dt><dd>{r.heelBars.notation}</dd></div>
+        <div><dt>Safety against tipping</dt><dd>{fmt(tip.provided, 2)} times (at least {fmt(tip.required, 2)})</dd></div>
+        <div><dt>Safety against sliding</dt><dd>{fmt(slide.provided, 2)} times (at least {fmt(slide.required, 2)})</dd></div>
+        <div><dt>Highest soil pressure</dt><dd>{fmt(r.pressure.high, 0)} of {fmt(data.input.sbc, 0)} kN/m²</dd></div>
+        <div><dt>For every metre of wall</dt><dd>{fmt(r.concrete, 2)} m³ concrete, about {fmt(r.steel, 0)} kg steel</dd></div>
+      </dl>
+    </section>
+  )
+}
+
+export function WallPage(page: PageProps) {
+  return (
+    <MemberPage<WallResponse> {...page} member="wall" name="retaining wall" mark="W1" code="IS 456" defaults={DEFAULTS}
+      design={(f) => designWall(toInput(f))} fields={(p) => <Fields {...p} />} summary={(data) => <Summary data={data} />}
+      promise="The app picks the cheapest wall that cannot tip over, slide or press too hard on the ground. You'll get the sizes, bars and drainage, every check with its clause, a drawing, a bar bending schedule and a PDF calculation report." />
+  )
+}

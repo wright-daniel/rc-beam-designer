@@ -4,6 +4,7 @@ import { BeamPage } from './Beam'
 import { BuildingPage } from './Building'
 import { ColumnPage } from './Column'
 import { FootingPage } from './Footing'
+import { WallPage } from './Wall'
 import { ProjectBar } from './Project'
 import { SlabPage } from './Slab'
 import { Shortcuts, Toast } from './Shortcuts'
@@ -47,12 +48,13 @@ export interface Saved extends PageState {
   slab?: PageState
   column?: PageState
   footing?: PageState
+  wall?: PageState
   building?: PageState
   member?: PageName
   items?: Item[]
 }
 
-const PAGES = { building: BuildingPage, beam: BeamPage, slab: SlabPage, column: ColumnPage, footing: FootingPage }
+const PAGES = { building: BuildingPage, beam: BeamPage, slab: SlabPage, column: ColumnPage, footing: FootingPage, wall: WallPage }
 
 /** A page is started afresh (new key) when its form is filled in from outside. */
 interface Start { key: number; saved?: PageState; note?: string }
@@ -73,7 +75,7 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
   const [items, setItems] = useState<Item[]>(() => readItems(saved?.items))
   const [message, setMessage] = useState('')
   const [starts, setStarts] = useState<Record<PageName, Start>>(() => ({
-    building: { key: 0, saved: saved?.building }, beam: { key: 0, saved }, slab: { key: 0, saved: saved?.slab }, column: { key: 0, saved: saved?.column }, footing: { key: 0, saved: saved?.footing },
+    building: { key: 0, saved: saved?.building }, beam: { key: 0, saved }, slab: { key: 0, saved: saved?.slab }, column: { key: 0, saved: saved?.column }, footing: { key: 0, saved: saved?.footing }, wall: { key: 0, saved: saved?.wall },
   }))
   const engine = useEngineStatus()
   const kept = useRef<Saved>({ ...saved })
@@ -136,7 +138,7 @@ export default function App(props: { saved?: Saved; onChange?: (s: Saved) => voi
       <header>
         <div>
           <h1>RC Design Suite</h1>
-          <p className="subtitle">Buildings, beams, slabs, columns and footings · IS 456:2000 · IS 13920:2016</p>
+          <p className="subtitle">Buildings, beams, slabs, columns, footings and retaining walls · IS 456:2000 · IS 13920:2016</p>
         </div>
         {engine && (
           <div className={`engine-status ${engine.state}`} role="status">

@@ -5,7 +5,8 @@
 //
 // The libraries load on first use from jsDelivr, pinned to exact versions.
 
-import type { BeamResponse, ColumnResponse, DesignResponse, FootingResponse, Member, ReportMeta, SlabResponse, Status } from './api'
+import type { BeamResponse, ColumnResponse, DesignResponse, FootingResponse, Member, ReportMeta, SlabResponse, Status, WallResponse } from './api'
+import { title } from './saved'
 
 export const LIBS = {
   jspdf: 'https://cdn.jsdelivr.net/npm/jspdf@3.0.4/dist/jspdf.umd.min.js',
@@ -193,6 +194,23 @@ function footingSummary(data: FootingResponse): Row[] {
   ]
 }
 
+function wallSummary(data: WallResponse): Row[] {
+  const { input: i, result: r } = data
+  return [
+    ['Heights', `${num(i.height)} m of earth held, base ${num(i.depth)} m deep`],
+    ['Wall', `${num(r.stem, 0)} mm at the foot, ${num(r.top, 0)} mm at the top`],
+    ['Base', `${num(r.B, 0)} wide x ${num(r.base, 0)} mm thick, ${num(r.toe, 0)} mm in front`],
+    ['Key', r.key ? `${num(r.key, 0)} mm deep, ${num(r.stem, 0)} mm wide` : 'none'],
+    ['Materials', `M${i.fck}, Fe${i.fy}, cover ${num(i.cover, 0)} mm`],
+    ['Earth', `${num(i.gamma)} kN/m3, ${num(i.phi, 0)} degrees, friction ${num(i.mu)}`],
+    ['Load and water behind', `${num(i.surcharge ?? 0)} kN/m2, water ${num(i.water ?? 0)} m`],
+    ['Earthquake', i.zone ? `zone ${i.zone}` : 'not included'],
+    ['Soil', `safe ${num(i.sbc, 0)}, highest ${num(r.pressure.high, 0)} kN/m2`],
+    ['Main wall bars', pdfText(r.stemBars.notation + (r.stemBars.stop ? `, every second one stops at ${num(r.stemBars.stop, 0)} mm` : ''))],
+    ['Toe and heel bars', pdfText(`${r.toeBars.notation}; ${r.heelBars.notation}`)],
+  ]
+}
+
 export async function buildReportPdf(member: Member, data: DesignResponse, meta: ReportMeta): Promise<{ filename: string; bytes: Uint8Array<ArrayBuffer> }> {
   await loadScript(LIBS.jspdf)
   await loadScript(LIBS.autotable)
@@ -206,7 +224,7 @@ export async function buildReportPdf(member: Member, data: DesignResponse, meta:
   let y = M
 
   doc.setFont('helvetica', 'bold').setFontSize(16).setTextColor(...navy)
-  doc.text(`${member[0].toUpperCase()}${member.slice(1)} design calculation`, M, y + 4)
+  doc.text(`${title(member)} design calculation`, M, y + 4)
   doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90)
   doc.text(pdfText(`${data.meta.code}${member === 'beam' || member === 'column' ? ' · IS 13920:2016 where ductile detailing applies' : ''} · RC Design Suite ${data.meta.engine}`), M, y + 10)
   y += 15
@@ -236,11 +254,12 @@ export async function buildReportPdf(member: Member, data: DesignResponse, meta:
   const summary = member === 'slab' ? slabSummary(data as SlabResponse)
     : member === 'column' ? columnSummary(data as ColumnResponse)
     : member === 'footing' ? footingSummary(data as FootingResponse)
+    : member === 'wall' ? wallSummary(data as WallResponse)
     : beamSummary(data as BeamResponse)
 
   // Key results beside the section drawing
   const drawing = data.svg ? await svgToPng(data.svg) : null
-  const imgW = member === 'column' || member === 'footing' ? 82 : 62
+  const imgW = member !== 'beam' && member !== 'slab' ? 82 : 62
   const imgH = drawing ? Math.min(85, (drawing.h / drawing.w) * imgW) : 0
   autoTable(doc, {
     startY: y,
@@ -253,7 +272,7 @@ export async function buildReportPdf(member: Member, data: DesignResponse, meta:
     margin: { left: M, right: drawing ? M + imgW + 5 : M },
   })
   const afterSummary = lastY(doc)
-  if (drawing) doc.addImage(drawing.url, 'PNG', W - M - imgW, y, imgW, imgH)
+  if (drawing) doc.addImage(drawing.url, 'PNG', W - M - imgW, y, imgW, imgH, undefined, 'FAST')
   y = Math.max(afterSummary, y + imgH) + 5
 
   // Design checks
