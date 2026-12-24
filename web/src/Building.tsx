@@ -23,9 +23,11 @@ import { partsOf } from './status'
 import { toast } from './toast'
 import { NumberBox, NumberField, SelectField } from './ui'
 import { floorsOf, floorsText, planOf, wallsOf } from './walls'
+import { designOnly } from './versions'
 
 import type { View3d } from './Scene'
 import { ConstructionCost } from './ConstructionCost'
+import { Versions } from './Versions'
 import { ALL_IN, COST_FIELDS, PERCENTS, estimate, todayText } from './cost'
 
 const Scene = lazy(() => import('./Scene'))
@@ -77,7 +79,9 @@ function fromEngine(set: Partial<BuildingInput>): Form {
 }
 
 /** One thing done, and the form after it. */
-interface Step { label: string; key?: string; form: Form }
+interface Step { label: string; key?: string; form: Form
+  /** A version was kept or opened here. */
+  base?: true }
 
 const text = (c: Changes): Form => Object.fromEntries(Object.entries(c).map(([k, v]) => [k, String(v)]))
 
@@ -102,6 +106,16 @@ const FIELD: Record<string, string> = {
   settlement: 'Settlement', foot: 'Kind of footings', ties: 'Beams in the ground', ...Object.fromEntries(EDGES.map(([k, name]) => [k, `Room outside, ${name.toLowerCase()}`])), salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
   ...Object.fromEntries([...Object.values(ALL_IN), ...Object.values(PERCENTS)].map((r) => [r.field, r.label])),
   quotes: 'My prices', city: 'Where you build', town: 'Your town', nearCity: 'Nearest price list', mix: 'How concrete is made', delivery: 'Delivery',
+}
+/** Boxes that hold a list, for the comparison of versions. */
+const LISTS: Record<string, string> = { xs: 'Gaps across, m', ys: 'Gaps down, m', heights: 'Floors with their own height', sizes: 'Parts sized by hand', splits: 'Rooms split by a beam', open: 'Openings in floors', off: 'Rooms left out', partitions: 'Inner walls drawn', balconies: 'Balconies', stairs: 'Stairs', lifts: 'Lifts', tanks: 'Water tanks', goneColumns: 'Columns taken out', goneBeams: 'Beams taken out', tieSet: 'Beams in the ground set by hand' }
+const NO_SAY = ['mode', 'soilNotes']
+/** A box of the form and what is in it, in words. */
+function says(k: string, v: string): [string, string] | null {
+  if (k === 'floors') return ['Floors', v]
+  if (k === 'xs' || k === 'ys') return [LISTS[k], v.replaceAll(',', ', ')]
+  if (LISTS[k]) return [LISTS[k], v ? `${v.split(';').filter(Boolean).length}` : 'none']
+  return FIELD[k] && !NO_SAY.includes(k) ? [FIELD[k], SHOWN[k]?.[v] ?? v] : null
 }
 const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, foot: FEET, ties: TIES, mode: MODES }
 
@@ -199,13 +213,13 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   }, [key])
 
   /** Make a change and add it to the steps. Steps that were undone are dropped. */
-  function commit(label: string, change: Form, key?: string) {
+  function commit(label: string, change: Form, key?: string, base?: true) {
     const next = { ...form, ...change }
     setForm(next)
     setHistory(({ steps, now }) => {
       const kept = steps.slice(0, now + 1)
       if (key && kept[now].key === key) kept[now] = { label, key, form: next }
-      else kept.push({ label, key, form: next })
+      else kept.push({ label, key, form: next, base })
       const list = kept.slice(-60)
       return { steps: list, now: list.length - 1 }
     })
@@ -216,6 +230,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     setPicked(null)
     say(`${k < now ? 'Went back to' : 'Went forward to'}: ${steps[k].label}.`)
   }
+  const lastBase = steps.slice(0, now + 1).findLastIndex((s) => s.base)
+  const stepsSince = steps.slice(Math.max(lastBase, 0) + 1, now + 1).map((s) => s.label)
   const set = (k: string, v: string) => commit(`${FIELD[k] ?? k}: ${SHOWN[k]?.[v] ?? v}`, { [k]: v }, `field-${k}`)
   const level = Math.min(at, grid.floors)
   const setGrid: Edit = (g, label, key) => {
@@ -838,6 +854,15 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             setGrid({ ...grid, sizes: Object.fromEntries(Object.entries(grid.sizes).filter(([id]) => !ids.has(id))) }, `Automatic size for ${[...ids].join(', ')}`)
           }} />}
           {design && <ConstructionCost design={design} form={form} set={set} meta={meta} onCompare={() => { setCompare(true); scrollTo('compare') }} onRange={() => scrollTo('range')} />}
+          <Versions form={form} text={meta.versions} onText={(versions) => setMeta((m) => ({ ...m, versions }))} stepsSince={stepsSince} says={says} cost={priced}
+            design={(f, live) => designBuilding(toInput({ ...DEFAULTS, ...f }), live, 'ahead')}
+            onKept={(name) => commit(`Kept as ${name}`, {}, undefined, true)}
+            onOpen={(v) => {
+              // Boxes that the version does not have go back to empty; the prices stay as they are now.
+              commit(`Opened ${v.name}`, { ...designOnly(DEFAULTS), ...v.form }, undefined, true)
+              setPicked(null)
+              toast(`${v.name} is open again.`, { label: 'Undo', go: () => back.current() })
+            }} />
           {loads && (
             <section className="card ideas">
               <h2>Suggestions</h2>

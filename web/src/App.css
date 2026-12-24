@@ -208,6 +208,7 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
   main.building .checks-card { order: 4; }
   main.building .quantities-card { order: 4; }
   main.building .ideas { order: 4; }
+  main.building .versions { order: 4; }
   main.building .form { order: 5; }
   main.building .whole { order: 6; }
 }
@@ -514,3 +515,29 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .plan > button { width: auto; margin-top: auto; padding: 8px 18px; align-self: flex-start; }
 .passes { margin: 6px 0; font-size: 0.9rem; font-weight: 600; color: var(--ok); }
 .fixes .result-line { font-weight: 600; }
+
+/* Versions of a building */
+.version-new { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-top: 10px; }
+.version-new .field { flex: 1 1 150px; }
+.version-new .field + .field { flex: 2 1 220px; }
+.version-new button { width: auto; padding: 10px 16px; }
+.version-list { margin: 14px 0; padding: 0; list-style: none; }
+.version-list li { display: flex; gap: 10px; justify-content: space-between; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.version-list p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.version-buttons { display: flex; gap: 8px; }
+.version-buttons button, .versions > button { width: auto; padding: 7px 14px; }
+.version-pick { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 12px 0; }
+.version-pick select { margin-left: 8px; max-width: 200px; }
+.verdict-line { padding: 10px 12px; border: 1px solid var(--ok-line); border-radius: 8px; background: var(--ok-bg); }
+.verdict-line.warn { border-color: var(--warn-line); background: var(--warn-bg); }
+.small-plans { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.small-plans figure { margin: 0; text-align: center; }
+.small-plans figcaption { font-size: 0.82rem; color: var(--muted); }
+.small-plan { width: 100%; max-height: 170px; }
+.small-plan line { stroke: var(--accent); }
+.small-plan rect { fill: var(--text); }
+.small-plan .changed-part { fill: #e07b00; }
+.versions-table td { width: 34%; }
+.versions-table .by { font-size: 0.8rem; font-weight: 400; color: var(--muted); white-space: nowrap; }
+.versions-table .alike td { font-weight: 400; }
+.side-by-side details { margin-top: 10px; }
