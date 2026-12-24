@@ -326,6 +326,14 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
     for (const [u, v] of p.piles ?? []) d.circle(layer, [x + u * 1000, -v * 1000], p.pile!.dia / 2)
     d.text(layer, [x + a + 80, -b2 + 80], SMALL, markOf.get(p) ?? '')
   }
+  /** Both faces of a slanted beam, clear of its columns, and its name along it. */
+  const slanted = (layer: Layer, [u, v, u2, v2]: number[], ends: Spot[], w: number, text: string) => {
+    const long = Math.hypot(u2 - u, v2 - v), [a, b] = [(u2 - u) / long, (v2 - v) / long]
+    const [cut, cut2] = ends.map((e) => (half.get(String(e)) ?? 0) / Math.max(Math.abs(a), Math.abs(b)))
+    for (const s of [-w, w]) d.line(layer, [u + a * cut - b * s, v + b * cut + a * s], [u2 - a * cut2 - b * s, v2 - b * cut2 + a * s])
+    const off = w + SMALL * 0.8
+    d.text(layer, [(u + u2) / 2 - b * off, (v + v2) / 2 + a * off], SMALL, text, 'middle', (Math.atan2(b, a) * 180) / Math.PI)
+  }
   for (const t of loads.ties) {
     const p = part('tie', t.id)
     const layer = layerOf(p, 'GROUND_BEAMS')
@@ -333,7 +341,8 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
     const [cut, cut2, w] = [half.get(String(t.from)) ?? 0, half.get(String(t.to)) ?? 0, t.b / 2]
     const text = `${p ? markOf.get(p) : ''} ${t.b}x${t.D}`
     const style = t.kind !== 'plinth' ? 'DASHED' : undefined
-    if (v === v2) {
+    if (v !== v2 && u !== u2) slanted(layer, [u, v, u2, v2], [t.from, t.to], w, text)
+    else if (v === v2) {
       for (const s of [-w, w]) d.line(layer, [u + cut, v + s], [u2 - cut2, v + s], style)
       d.text(layer, [(u + u2) / 2, v + w + SMALL * 0.8], SMALL, text, 'middle')
     } else {
@@ -357,7 +366,8 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
       const [cut, cut2] = onColumns(b) ? [half.get(String(b.from)) ?? 0, half.get(String(b.to)) ?? 0] : [115, 115]
       const w = b.b / 2
       const text = `${p ? markOf.get(p) : ''} ${b.b}x${b.D}`
-      if (flat) {
+      if (!flat && u !== u2 && onColumns(b)) slanted(layer, [u, v, u2, v2], [b.from, b.to], w, text)
+      else if (flat) {
         for (const s of [-w, w]) d.line(layer, [u + cut, v + s], [u2 - cut2, v + s])
         d.text(layer, [(u + u2) / 2, v + w + SMALL * 0.8], SMALL, text, 'middle')
       } else {
@@ -367,6 +377,11 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
     }
     const cells = new Set<string>()
     for (const s of loads.slabs) {
+      if (s.triangle && s.levels!.includes(level)) {
+        const slab = part('slab', s.id)
+        const middle = (axis: 0 | 1) => s.triangle!.reduce((t, n) => t + mm(axis ? input.ys : input.xs, n[axis]), 0) / 3
+        d.text(layerOf(slab, 'SLABS'), [x + middle(0), -middle(1)], SMALL, `${slab ? markOf.get(slab) : ''}, ${loads.slab} mm`, 'middle')
+      }
       for (const a of s.areas.filter((a) => a.level === level)) {
         const [[i, j], [p, q]] = a.room
         for (let m = i; m <= p; m++) for (let n = j; n <= q; n++) cells.add(`${m},${n}`)

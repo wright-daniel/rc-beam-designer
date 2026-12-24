@@ -29,6 +29,9 @@ are lists of what differs from a plain building, with s the storey from 1:
   beam, inside walls: a step in the outside wall too small for columns of its
   own. The slabs under and over it stick out like balconies, and the lower one
   carries the wall at its edge.
+- slants [corner, i, j, p, q, s]: storey s goes on over the triangle inside cells i, j to p, q, whose corner
+  ("tl", "tr", "bl" or "br") is cut off by a slanted outside wall. These cells are otherwise empty. The slab
+  is a triangle on the two straight beams behind it and on a slanted beam from column to column, see _slants.
 - footDepth (m): ground to the underside of the footings or pile caps.
 - edges [left, top, right, bottom]: m of free ground outside the faces of the
   outermost columns, None where nothing is in the way. Footings stay inside.
@@ -117,6 +120,8 @@ BALCONY_LIVE, RAILING = 3.0, 1.0  # kN/m2 (IS 875-2) and kN/m along the edge
 BALCONY = (0.5, 2.5)  # m; each one may have a lower limit, see _balcony_limit
 BUMP = (0.3, 2.0)  # m, as above, for a slab that carries a wall at its edge
 SPLIT = (0.08, 0.92)
+CORNERS = ("tl", "tr", "bl", "br")
+SLANT_LONGEST, SLANT_FLAT = 7.0, 0.35  # m, a slanted beam; shorter over longer leg of the triangle, or its corners are too sharp for bars
 LONGEST, WIDEST = 9.0, 6.0  # m: beam past a grid point without a column, short side of a slab over several cells
 EARTH = 20.0  # kN/m3, footing and backfill together
 MAX_BAYS = 16  # grid lines need not all carry columns
@@ -185,6 +190,9 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     for o in b.get("balconies") or []:
         if not BALCONY[0] <= o[4] <= BALCONY[1]:
             err("balconies", f"A balcony can be {BALCONY[0]:g} to {BALCONY[1]:g} m deep")
+    for o in b.get("slants") or []:
+        if o[0] not in CORNERS or not (0 <= o[1] <= o[3] < len(b.get("xs") or []) and 0 <= o[2] <= o[4] < len(b.get("ys") or [])):
+            err("slants", "A slanted wall must cut off a corner of the plan")
     for o in b.get("bumps") or []:
         if not BUMP[0] - 1e-9 <= o[4] <= BUMP[1] + 1e-9:
             err("bumps", f"A room can stick out {BUMP[0]:g} to {BUMP[1]:g} m past its beam without columns")
@@ -302,10 +310,113 @@ def _shape(b) -> dict[str, Any]:
             shape["back"].append(f"Column {node(i, j)} is back: {why}")
         else:
             shape["gone"][(i, j)] = (s, way)
+    _slants(b, shape)
     _stairs(b, shape)
     _lifts(b, shape)
     _tanks(b, shape)
     return shape
+
+
+# ---- Slanted outside walls ----
+
+def slant_ends(corner, i, j, p, q) -> tuple[tuple[int, int], ...]:
+    """The grid points of the triangle: the ends of the slanted beam, the one with the smaller x first, and the square corner behind it."""
+    left, right, up, down = i, p + 1, j, q + 1
+    return {"tl": ((left, down), (right, up), (right, down)), "br": ((left, down), (right, up), (left, up)),
+            "tr": ((left, up), (right, down), (left, down)), "bl": ((left, up), (right, down), (right, up))}[corner]
+
+
+def _slants(b, shape) -> None:
+    """Triangles of floor behind slanted outside walls. Fills shape["slants"], name -> the triangle and the
+    levels of its slabs and walls, and shape["slantEdge"], (straight beam, level) -> the triangle beside it.
+
+    The slab rests on all three sides. Each point of it leans on the nearest side, so the lines between
+    the shares halve the corners and meet at one point, as far from every side as the radius of the circle
+    inside, (a + c - long) / 2. Every side then gets that radius / 2 of slab for each metre."""
+    shape.update(slants={}, slantEdge={})
+    asked: dict[tuple, set[int]] = {}
+    for *cells, s in b.get("slants") or []:
+        asked.setdefault(tuple(cells), set()).add(s)
+    top = max(shape["plan"], default=0)
+    for cells, storeys in sorted(asked.items()):
+        corner, i, j, p, q = cells
+        one, two, square = slant_ends(*cells)
+        a, c = sum(b["xs"][i:p + 1]), sum(b["ys"][j:q + 1])
+        long, name = math.hypot(a, c), f"{node(*one)}-{node(*two)}/d"
+        across, down = [("x", k, square[1]) for k in range(i, p + 1)], [("y", square[0], k) for k in range(j, q + 1)]
+        walls, levels = {s for s in storeys if 1 <= s <= top}, set()
+        why = f"it would be {long:.1f} m long. The most here is {SLANT_LONGEST:g} m." if long > SLANT_LONGEST + 1e-9 else None
+        if min(a, c) / max(a, c) < SLANT_FLAT - 1e-9:
+            why = "the corners of its slab would be too sharp."
+        for k in sorted({s - n for s in walls for n in (0, 1)} - {0}):
+            if any(shape["heights"].get((x, y), 0) >= k for x in range(i, p + 1) for y in range(j, q + 1)):
+                if k in walls:
+                    why = why or "there is already a room there."
+                continue  # it stands on the floor below
+            if not all(_has_beam(shape, key, k) and len(shape["plan"][k][key]) == 1 for key in across + down):
+                why = why or "its slab needs a straight beam along both sides behind it."
+            elif any(_missing(shape, col, k) for col in (one, two)):
+                why = why or "the slanted beam needs a column at both ends."
+            levels.add(k)
+        if not walls or why:
+            if why:
+                shape["back"].append(f"The slanted beam {name[:-2]} was left out: {why}")
+            continue
+        shape["slants"][name] = {"id": name, "cells": cells, "from": one, "to": two, "square": square, "a": a, "c": c, "span": long, "radius": (a + c - long) / 2,
+                                 "ways": {"x": a / long, "y": (c if two[1] > one[1] else -c) / long}, "levels": sorted(levels), "walls": sorted(walls),
+                                 "slab": f"{node(i, j)}-{node(p + 1, q + 1)}/v"}
+        for key in across + down:
+            for k in levels:
+                shape["slantEdge"][(key, k)] = name
+                for hung in ("balconies", "bumps"):
+                    shape[hung].pop((key, k), None)
+
+
+def _slant_area(b, one, level, slab, clear) -> tuple[float, float, float]:
+    """Dead and live load on the triangle, kN/m2, and the live part that counts in an earthquake, as in _area_load."""
+    roof = level + 1 not in one["walls"]
+    g = CONCRETE * slab / 1000 + (ROOF_FINISH if roof else FINISH + _spread_walls(b, clear))
+    q = ROOF_LIVE if roof else USES[b["use"]][1]
+    return g, q, 0.0 if roof else q
+
+
+def _slant_edge(load, one) -> dict[str, float]:
+    """What the triangle gives each of its sides, kN/m: the true average, and an even load with at least the same moment.
+    The load rises to load x radius. A triangle of load with its peak in the middle has 2/3 of that as its even load, and off the middle less."""
+    g, q, c = (v * one["radius"] for v in load)
+    return {"dead": g / 2, "live": q / 2, "count": c / 2, "evenDead": g * 2 / 3, "evenLive": q * 2 / 3}
+
+
+def _slant_loads(b, one, level, slab, size) -> dict[str, Any]:
+    """The loads on a slanted beam, in the form of _beam_loads. It gives half to each end."""
+    span, depth = one["span"], size[1] / 1000
+    clear = b["tall"][level] - depth if level + 1 in one["walls"] else 0.0
+    e = _slant_edge(_slant_area(b, one, level, slab, clear), one)
+    outer, inner = b["wall"]
+    wall = outer * clear if clear else inner * PARAPET
+    own = CONCRETE * size[0] / 1000 * (size[1] - slab) / 1000
+    out = {"level": level, "wall": wall, "own": own, "roof": not clear, "points": [], "evenDead": e["evenDead"] + wall, "evenLive": e["evenLive"],
+           "src": _sources([("slab", one["slab"], e["dead"] * span, e["live"] * span), ("wall", "", wall * span, 0.0), ("own", "", own * span, 0.0)])}
+    out.update(plainDead=out["evenDead"], plainLive=out["evenLive"])
+    for k in ("dead", "live", "count"):
+        out[k] = (e[k] + (wall + own if k == "dead" else 0.0)) * span
+        out[k + "Ends"] = (out[k] / 2, out[k] / 2)
+    return out
+
+
+def _slant_slab(b, one, slab) -> dict[str, Any]:
+    """The triangle as a slab for the design page. A slab on simple supports round a circle of radius r needs
+    w r²/6 each way at failure, whatever its shape, and so does the square of side 2 r. The square stands for it."""
+    kinds = {k: _slant_area(b, one, k, slab, b["tall"][k] - slab / 1000 if k + 1 in one["walls"] else 0.0) for k in one["levels"]}
+    say = lambda v: {"dead": v[0], "live": v[1]} if v else None  # noqa: E731
+    floor = next((v for k, v in kinds.items() if k + 1 in one["walls"]), None)
+    roof = next((v for k, v in kinds.items() if k + 1 not in one["walls"]), None)
+    g, q, _ = max(kinds.values(), key=lambda v: v[0] + v[1])
+    side = _r(2 * one["radius"])
+    return {"id": one["slab"], "bay": one["cells"][1:3], "areas": [], "triangle": [one["from"], one["to"], one["square"]], "area": one["a"] * one["c"] / 2, "levels": one["levels"],
+            "lx": min(one["a"], one["c"]), "ly": max(one["a"], one["c"]), "cut": False, "floor": say(floor), "roof": say(roof) or say(floor),
+            "send": {"type": "panel", "lx": side, "ly": side, "D": slab, "floorFinish": _r(g - CONCRETE * slab / 1000), "liveLoad": q, "longEdges": "0", "shortEdges": "0",
+                     "cornersFree": "", "supportWidth": BEAMS[0][0], "fck": b["fck"], "fy": b["fy"]}}
 
 
 # ---- Stairs ----
@@ -844,6 +955,8 @@ def _ground_beams(b, shape, depth, mine, sizes) -> tuple[list[dict[str, Any]], d
         walls, at = [], 0.0
         for piece, bays in pieces:
             wall = {0: 0.0, 1: outer, 2: inner if b["inner"] == "beams" else 0.0}[sum(shape["closed"](bay, 1) for bay in bays)]
+            if (slant := shape["slantEdge"].get((piece, 1))) and 1 in shape["slants"][slant]["walls"]:
+                wall = 0.0
             long = _length(b, piece)
             walls.append((at, at + long, wall * (b["tall"][0] - depth(piece) / 1000)))
             at += long
@@ -901,6 +1014,22 @@ def _ground_beams(b, shape, depth, mine, sizes) -> tuple[list[dict[str, Any]], d
         out.append({"id": name, "kind": t["kind"], "name": tie_beams.NAMES[t["kind"]], "why": t["why"], "hand": t["hand"], "at": key[:3], "from": _ends(key)[0], "to": _ends(key)[1],
                     "span": span, "b": size[0], "D": size[1], "auto": auto, "mine": name in mine, "own": own, "wall": sum(w * (z - a) for a, z, w in t["walls"]) / span,
                     "even": even, "full": total, "dead": dead, "ends": ends, "points": [{"at": at, "dead": p["dead"]} for at, p in points], "axial": bool(t["kind"] == "tie" or b.get("foot") in ("pile", "aim") or tie_beams.ties_needed(b["zone"], b.get("soilKind")))})
+    for one in shape["slants"].values():  # under a slanted wall, always from column to column
+        if 1 not in one["walls"] or not outer:
+            continue
+        name, span = one["id"][:-1] + "t", one["span"]
+        size = tuple(mine[name]) if name in mine else sizes.get(name, TIES[0])
+        own, wall = CONCRETE * size[0] * size[1] / 1e6, outer * (b["tall"][0] - size[1] / 1000)
+        load = wall + own
+        for col in (one["from"], one["to"]):
+            on_column[col] = on_column.get(col, 0.0) + load * span / 2
+        choices = tie_choices(b, span)
+        least = tuple(b["least"].get(name, choices[0]))
+        fits = lambda s: s[1] >= span * 1000 / 15 and 1.5 * load * span ** 2 / 8 * 1e6 <= 0.11 * b["fck"] * s[0] * (s[1] - 65) ** 2  # noqa: E731, B023
+        auto = sizes[name] = next((s for s in choices[choices.index(least) if least in choices else 0:] if fits(s)), choices[-1])
+        out.append({"id": name, "kind": "plinth", "name": tie_beams.NAMES["plinth"], "why": "It carries the slanted outside wall of the ground floor.", "hand": False, "slant": one["ways"], "at": None,
+                    "from": one["from"], "to": one["to"], "span": span, "b": size[0], "D": size[1], "auto": auto, "mine": name in mine, "own": own, "wall": wall, "even": load, "full": load,
+                    "dead": load * span, "ends": (load * span / 2, load * span / 2), "points": [], "axial": True})
     return sorted(out, key=lambda t: t["id"]), on_column, left
 
 
@@ -1169,6 +1298,17 @@ def _beam_loads(b, parts, level, shape, area, extra, slab, size, held) -> dict[s
         wall = {0: inner * PARAPET if len(bays) == 1 else 0.0, 1: outer * clear, 2: inner * clear if b["inner"] == "beams" else 0.0}[above]
         if (key, level) in shape["bumps"]:
             wall = 0.0  # it stands at the edge of the slab instead
+        slant = shape["slantEdge"].get((key, level))
+        if slant:
+            tri = shape["slants"][slant]
+            goes_on = level + 1 in tri["walls"]
+            if goes_on or not above:
+                wall = 0.0  # the outside wall, or the parapet, stands on the slanted beam
+            e = _slant_edge(_slant_area(b, tri, level, slab, clear if goes_on else 0.0), tri)
+            if len(parts) > 1 or long < (tri["a"] if d == "x" else tri["c"]) - 1e-9:  # part of the triangle: its peak
+                e.update(evenDead=1.5 * e["evenDead"], evenLive=1.5 * e["evenLive"])
+            pieces.append((begin, span, e))
+            src.append(("slab", tri["slab"], e["dead"] * long, e["live"] * long))
         walls += wall * long
         pieces.append((begin, span, {"dead": wall + own, "live": 0.0, "count": 0.0, "evenDead": wall, "evenLive": 0.0}))
         src += [("wall", "", wall * long, 0.0), ("own", "", own * long, 0.0)]
@@ -1257,6 +1397,9 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
     tie_sizes: dict[str, tuple[int, int]] = {}
     whole = {piece: key for key, pieces in frames[1].items() for piece, _ in pieces}
     per_floor = 12.0
+    slants = shape["slants"]
+    slant_size = {name: BEAMS[0] for name in slants}
+    area += sum(one["a"] * one["c"] / 2 * len(one["levels"]) for one in slants.values())
     cores = [one["core"] for (bay, k), one in shape["stairs"].items() if k == 1 and one.get("core")]
     # Sizes depend on the loads, and the loads on the weight of the sizes.
     for _ in range(4):
@@ -1276,7 +1419,9 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
                         on, at = over[k][col]
                         held.setdefault(on, []).append((at, {n: r[n + "Ends"][end] for n in ("dead", "live", "count")}, names[key]))
         ties, earth, untied = _ground_beams(b, shape, lambda piece: size[whole[piece]][1] if piece in whole else BEAMS[0][1], mine, tie_sizes)
-        columns = _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides)
+        slant_now = {name: tuple(mine[name]) if name in mine else slant_size[name] for name in slants}
+        slant_rows = {name: [_slant_loads(b, one, k, slab, slant_now[name]) for k in one["levels"]] for name, one in slants.items()}
+        columns = _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides, slant_rows, slant_now)
         weight = sum(c["storeys"][0]["dead"] + c["counted"] for c in columns) + sum(sum(c["own"]) + c["hang"] for c in cores)
         per_floor = max(5.0, min(weight / area, 30.0))
         inside = {bay: [{**e, "up": 1.25} for (at, _), e in extra.items() if at == bay] for bay in split}  # a simple span: wL²/8, not wL²/10
@@ -1285,6 +1430,8 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
         worst = {key: max(r, key=lambda x: (x["evenDead"] + x["evenLive"]) * x["up"]) for key, r in {**rows, **inside}.items()}
         need = {key: (spans[key], w["evenDead"] + w["evenLive"], 0.0 if key in inside else me[key[0]], w["up"]) for key, w in worst.items()}
         auto = {key: _beam_size(b, names[key], *need[key]) for key in names}
+        slant_need = {name: (slants[name]["span"], max(r["evenDead"] + r["evenLive"] for r in on), max(me.values()), 1.25) for name, on in slant_rows.items()}  # wL²/8
+        slant_size = {name: _beam_size(b, name, *slant_need[name]) for name in slants}
     beam_out = []
     for key, name in names.items():
         within = key in inside
@@ -1299,11 +1446,19 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
                              # The same with the loads as they are, to go with moments from the frame analysis.
                              "sendTrue": _send_beam(b, even, key, lines[(key, worst[key]["level"])], size[key],
                                                     {**max(rows[key], key=lambda x: x["evenDead"] + x["evenLive"]), "up": 1.0}, False, per_floor)})
+    for name, one in slants.items():
+        worst = max(slant_rows[name], key=lambda x: x["evenDead"] + x["evenLive"])
+        send = _simple_beam(b, slant_now[name], one["span"], worst)
+        beam_out.append({"id": name, "span": one["span"], "b": slant_now[name][0], "D": slant_now[name][1], "auto": slant_size[name], "mine": name in mine, "up": 1.0,
+                         "small": name in mine and not _beam_ok(b, slant_now[name], *slant_need[name]), "levels": slant_rows[name], "from": one["from"], "to": one["to"], "long": False,
+                         "slant": one["ways"], "walls": one["walls"], "send": send,
+                         "sendTrue": {**send, "supportType": "continuous", "spanPosition": "end", "supportWidth": _least_column(ductile)}})
     for c in columns:
         c["send"] = _send_column(b, even, c, ductile, per_floor)
         c["footing"]["send"] = _send_footing(b, c)
     first = sorted({room[0] for room in shape["room"].values()})
     slabs = [x for bay in first if (x := _slab(b, shape, bay, slab, per_m2))]
+    slabs += [_slant_slab(b, one, slab) for one in slants.values()]
     stair_out, lift_out = _stair_parts(shape), _lift_parts(shape)
     slabs += [x for x in (_beside(b, shape, one, slab, per_m2) for one in (*stair_out, *lift_out)) if x]
     balconies = [_balcony(b, shape, key, level, out, _name(key)) for (key, level), out in sorted(shape["balconies"].items())]
@@ -1318,7 +1473,7 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
             "earthquake": _quake(b, even, weight, sum(b["xs"]), sum(b["ys"])), "ground": b["ground"], "back": shape["back"],
             "tall": b["tall"], "parapet": PARAPET, "footDepth": b["footDepth"], "importance": importance(b),
             "total": {**total, "area": area, "perArea": (total["dead"] + total["live"]) / area, "concrete": concrete},
-            "warnings": _warnings(b, shape, columns, slab, beam_out, balconies, untied), "assumptions": _assumptions(b, slab, cores)}
+            "warnings": _warnings(b, shape, columns, slab, beam_out, balconies, untied), "assumptions": _assumptions(b, slab, cores, bool(shape["slants"]))}
 
 
 def _to_columns(b, shape, over, col) -> dict[tuple[int, int], float]:
@@ -1336,7 +1491,7 @@ def _to_columns(b, shape, over, col) -> dict[tuple[int, int], float]:
     return out
 
 
-def _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides) -> list[dict[str, Any]]:
+def _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides, slant_rows, slant_size) -> list[dict[str, Any]]:
     """Loads added up from the top. `sides` keeps the automatic sizes between passes."""
     least = _least_column(ductile)
     part = _moving(b)
@@ -1354,6 +1509,17 @@ def _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides) -> li
                 for k in ("dead", "live", "count"):
                     to[k] += r[k + "Ends"][end]
                 to[key[0]].append((sign * (r["evenDead"] + r["own"]) * span ** 2 / 12, r["evenLive"] * span ** 2 / 12))
+    for name, levels in slant_rows.items():
+        one = shape["slants"][name]
+        for end, (col, sign) in enumerate(((one["from"], 1), (one["to"], -1))):
+            deep[col] = max(deep.get(col, 0), slant_size[name][1])
+            for r in levels:
+                to = at.setdefault(col, {}).setdefault(r["level"], {"dead": 0.0, "live": 0.0, "count": 0.0, "x": [], "y": [], "src": []})
+                to["src"].append(("beam", name, r["deadEnds"][end], r["liveEnds"][end]))
+                for k in ("dead", "live", "count"):
+                    to[k] += r[k + "Ends"][end]
+                for d, share in one["ways"].items():
+                    to[d].append((sign * share * (r["evenDead"] + r["own"]) * one["span"] ** 2 / 12, abs(share) * r["evenLive"] * one["span"] ** 2 / 12))
     for col, level, part_of in shape["landings"]:  # half-way landings, on the columns of that storey
         to = at[col].setdefault(level, {"dead": 0.0, "live": 0.0, "count": 0.0, "x": [], "y": [], "src": []})
         to["src"].append(("stair", "", part_of["dead"], part_of["live"]))
@@ -1611,7 +1777,7 @@ def _warnings(b, shape, columns, slab, beams, balconies, untied) -> list[str]:
     return out
 
 
-def _assumptions(b, slab, cores=()) -> list[str]:
+def _assumptions(b, slab, cores=(), slanted=False) -> list[str]:
     outer, inner = b["wall"]
     name, density, out, inside = WALLS[b["walls"]]
     base = b["ground"]
@@ -1627,6 +1793,8 @@ def _assumptions(b, slab, cores=()) -> list[str]:
             "Plinth beams hold the columns at the ground, and share in the earthquake. Foundation tie beams lie just above the footings. Both are designed for a pull and a push of at least 5% of the larger column load where the zone or the soil asks for ties (IS 1893 Cl. 7.12.1).",
             *(["The concrete walls of the lift stand on a raft and share the earthquake and the wind with the frames, once held firmly at the foot and once rocking on the soil. "
                "The frames alone can take a quarter of the earthquake as well (IS 1893 Cl. 7.2.7). The share of the push that goes through the beam over the lift door is an estimate."] if cores else []),
+            *(["Slanted beams run from column to column and are part of the frame, designed with their ends held firmly and again free to turn, for the worse of the two. "
+               "The triangle of slab behind one is designed as the square slab with the same circle inside. The extra twist that the slab gives a slanted beam is not worked out: an engineer should look at it."] if slanted else []),
             "The loads listed for each part give half of a beam to each of its columns; the design adds what the stiffness of the frame moves. "
             "Of what stands on a roof, only the water tanks on the plan are counted, full of water.",
             f"Wind {b.get('wind') or wind.ASSUMED:g} m/s{'' if b.get('wind') else ', assumed because no place was given'}, {wind.SITES[b.get('site') or 'few'].lower()}"

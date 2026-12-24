@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import type { BuildingLoads } from './api'
+import type { BuildingLoads, Spot } from './api'
 import { bender } from './bend'
 import type { Bent, Motion, Picture } from './bend'
 import { beside, isRoom, storeys } from './grid'
@@ -169,7 +169,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       if (part?.kind === 'column' && !footing) return { kind: 'column', id: part.id }
       const tie = part?.kind === 'tie' ? loads.ties.find((t) => t.id === part.id) : undefined
       const b = tie?.kind === 'plinth' ? tie : part?.kind === 'beam' ? loads.beams.find((x) => x.id === part.id) : undefined
-      if (b && 'from' in b) {
+      if (b && 'from' in b && (b.from[0] === b.to[0] || b.from[1] === b.to[1])) { // a slanted one goes along with its floor
         const along = b.from[1] === b.to[1] ? 'x' : 'y', [start, end] = along === 'x' ? [X[b.from[0]], X[b.to[0]]] : [Y[b.from[1]], Y[b.to[1]]]
         return { kind: 'beam', along, from: columnAt.get(String(b.from)) ?? '', to: columnAt.get(String(b.to)) ?? '', level: tie ? 0 : on, start, end }
       }
@@ -177,7 +177,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     }
     /** Whether a part lies on the way of the load that is being followed. */
     const onWay = (part: Pick | undefined, on: number, footing: boolean) => !lit || !!part && lit.has(part.kind === 'column' ? (footing ? litKey('footing', part.id) : litKey('column', part.id, on)) : litKey(part.kind as 'slab', part.id, on))
-    const put = (shape: THREE.BufferGeometry | [number, number, number], at: [number, number, number], colour: number, on: number, part?: Pick, see = 1, footing = false) => {
+    const put = (shape: THREE.BufferGeometry | [number, number, number], at: [number, number, number], colour: number, on: number, part?: Pick, see = 1, footing = false, spin = 0) => {
       if (hidden.includes(on) || (show === 'frame' && footing) || (show === 'ground' && !footing)) return
       if (show === 'problems' && !(part && (footing && part.kind === 'column' ? trouble('footing', `${part.id}/f`) : trouble(part.kind, part.id, part.kind === 'balcony' ? on : undefined)))) see = Math.min(see, 0.1)
       if (!onWay(part, on, footing)) see = Math.min(see, 0.08)
@@ -188,7 +188,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       if (Array.isArray(shape)) {
         if (!boxes.has(look)) boxes.set(look, { material, at: [], items: [], bent: [] })
         const same = boxes.get(look)!
-        same.at.push(new THREE.Matrix4().makeScale(...shape).setPosition(at[0] - W / 2, at[1], at[2] - D / 2))
+        same.at.push(new THREE.Matrix4().makeRotationY(spin).scale(new THREE.Vector3(...shape)).setPosition(at[0] - W / 2, at[1], at[2] - D / 2))
         same.items.push({ part, level: on })
         same.bent.push(bentOf(part, on, footing))
         return
@@ -256,8 +256,31 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       add(x ? [L, c.D / 1000, c.out] : [c.out, c.D / 1000, L], [m[0], top - c.D / 2000, m[1]], pale(tint(COLOURS.balcony, 'balcony', c.id, c.storey)), c.storey, part)
       if (c.bump !== 'roof') add(x ? [L, 1, 0.05] : [0.05, 1, L], [e[0], top + 0.5, e[1]], COLOURS.wall, c.storey, part, 0.45)
     }
+    /** Middle, length and turn of a slanted beam. */
+    const tilt = ({ from, to }: { from: Spot; to: Spot }) => {
+      const [u, v] = [X[to[0]] - X[from[0]], Y[to[1]] - Y[from[1]]]
+      return { mid: [(X[from[0]] + X[to[0]]) / 2, (Y[from[1]] + Y[to[1]]) / 2], long: Math.hypot(u, v), spin: -Math.atan2(v, u) }
+    }
+    for (const s of loads.slabs.filter((s) => s.triangle?.every(has))) {
+      const [a, b, c] = s.triangle!.map(([i, j]) => new THREE.Vector2(X[i], Y[j]))
+      for (const on of s.levels!) {
+        if (on >= tops.length) continue
+        const shape = new THREE.ExtrudeGeometry(new THREE.Shape([a, b, c]), { depth: slab, bevelEnabled: false }).rotateX(Math.PI / 2)
+        put(shape, [0, tops[on], 0], pale(tint(COLOURS.slab, 'slab', s.id)), on, { kind: 'slab', id: s.id })
+      }
+    }
     for (const b of loads.beams) {
       if (!('from' in b) || !has(b.from) || !has(b.to)) continue
+      if (b.slant) {
+        const { mid, long, spin } = tilt(b)
+        for (const { level: on } of b.levels) {
+          if (on >= tops.length) continue
+          const h = heights[on - 1] - b.D / 1000
+          add([long, b.D / 1000, b.b / 1000], [mid[0], tops[on] - b.D / 2000 - 0.005, mid[1]], tint(COLOURS.beam, 'beam', b.id), on, { kind: 'beam', id: b.id }, 1, false, spin)
+          if (walls && b.walls!.includes(on)) add([long, h, 0.1], [mid[0], tops[on - 1] + h / 2, mid[1]], COLOURS.wall, on, undefined, 0.35, false, spin)
+        }
+        continue
+      }
       const x = b.from[1] === b.to[1]
       const L = x ? X[b.to[0]] - X[b.from[0]] : Y[b.to[1]] - Y[b.from[1]]
       const mid: [number, number] = [(X[b.from[0]] + X[b.to[0]]) / 2, (Y[b.from[1]] + Y[b.to[1]]) / 2]
@@ -280,6 +303,11 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       const top = parts?.get(partKey('tie', t.id))?.levels?.top ?? (t.kind === 'plinth' ? 0 : rough - footDepth + t.D / 1000)
       const at: [number, number, number] = [(X[t.from[0]] + X[t.to[0]]) / 2, top - t.D / 2000 - 0.005, (Y[t.from[1]] + Y[t.to[1]]) / 2]
       const [tD, tB] = [t.D / 1000, t.b / 1000]
+      if (!x && t.from[0] !== t.to[0]) {
+        const { long, spin } = tilt(t)
+        add([long, tD, tB], at, tint(COLOURS.tie, 'tie', t.id), 1, { kind: 'tie', id: t.id }, 1, true, spin)
+        continue
+      }
       add(x ? [L, tD, tB] : [tB, tD, L], at, tint(COLOURS.tie, 'tie', t.id), 1, { kind: 'tie', id: t.id }, 1, true)
     }
     const stairs = loads.stairs.filter((st) => fits(st, X, Y))

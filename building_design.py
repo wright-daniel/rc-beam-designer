@@ -335,13 +335,18 @@ def _slab_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], di
     return first
 
 
+def _push_ways(m: dict[str, Any], end: int, strengths: tuple[float, float]) -> list[tuple[str, int, tuple[float, float]]]:
+    """The ways in which a beam bends the column at this end, the side it is on, and how strongly. A slanted one bends it both ways."""
+    ways = m.get("slant") or {_way(m): 1.0}
+    return [(d, end if share > 0 else 1 - end, tuple(abs(share) * v for v in strengths)) for d, share in ways.items()]
+
+
 def _beam_strength(c: dict[str, Any], ends: dict[tuple[int, int], list[tuple[str, int, tuple[float, float]]]]) -> float:
     """kN.m: the beams at a joint of this column bending the same way round, one
     sagging and one hogging. The larger of the two directions. Not asked for at a roof."""
     best = 0.0
     for d in "xy":
-        sides = {end: s for way, end, s in ends.get(tuple(c["at"]), []) if way == d}
-        one, two = sides.get(0, (0.0, 0.0)), sides.get(1, (0.0, 0.0))
+        one, two = (tuple(sum(s[n] for way, end, s in ends.get(tuple(c["at"]), []) if way == d and end == side) for n in (0, 1)) for side in (0, 1))
         best = max(best, one[0] + two[1], one[1] + two[0])
     return best
 
@@ -850,10 +855,11 @@ def _tie_design(b: dict[str, Any], r: dict[str, Any], t: dict[str, Any]) -> dict
         forces = {"sag": m, "hog": m, "shear": 1.5 * max(t["ends"]), "hang": hang}
     way = _way(t)
     axial = 0.0
+    shares = r["frame"]["sway"]["directions"]
     if t["axial"]:
         lowest = [r["frame"]["columns"][c["id"]][0] for c in ends if c]
         most = max((low["dead"] + low["live"] for low in lowest), default=0.0)
-        axial = 1.5 * tie_beams.tie_force(r["frame"]["sway"]["directions"][way]["share"], most)
+        axial = 1.5 * tie_beams.tie_force(shares[way]["share"] if way in shares else max(one["share"] for one in shares.values()), most)
     goes_on = {tuple(o[k]) for o in r["ties"] if o is not t and _way(o) == way for k in ("from", "to")}
     d = tie_beams.design({
         "kind": t["kind"], "b": t["b"], "D": t["D"], "span": t["span"], "clear": clear, "column": min((c["size"] for c in ends if c), default=t["b"]),
@@ -940,6 +946,8 @@ def _short(r: dict[str, Any]) -> dict[str, set[int]]:
 
 
 def _way(m: dict[str, Any]) -> str:
+    if m.get("slant"):
+        return "slant"
     return "x" if m["from"][1] == m["to"][1] else "y"
 
 
@@ -978,7 +986,7 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
             strong[m["id"]] = d["strengths"]
             for end, col in enumerate((m["from"], m["to"])):
                 # A column has the beam's start on its right (or below), and its end on its left.
-                ends.setdefault(tuple(col), []).append(("x" if m["from"][1] == m["to"][1] else "y", end, d["strengths"]))
+                ends.setdefault(tuple(col), []).extend(_push_ways(m, end, d["strengths"]))
     for one in r["stairs"]:
         d, more = _stair_design(b, one, clock)
         add("stair", one["id"], False, d, {}, f"{one['waist']} mm slab", title=stairs.KINDS[one["kind"]] + " stair")
@@ -1007,7 +1015,7 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
             grow[t["id"]] = to
         if t["kind"] == "plinth":
             for end, col in enumerate((t["from"], t["to"])):
-                ground.setdefault(tuple(col), []).append((_way(t), end, d["strengths"]))
+                ground.setdefault(tuple(col), []).extend(_push_ways(t, end, d["strengths"]))
     if grow and not last:  # columns depend on the beams, so settle those first
         return r, parts, grow
     short = _short(r)

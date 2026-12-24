@@ -406,6 +406,7 @@ class BuildingInput(BaseModel):
     partitions: list[tuple[int, int, int, float]] = Field(default_factory=list, description="[i, j, storey, metres of wall on the slab]")
     balconies: list[tuple[str, int, int, int, float]] = Field(default_factory=list, description="[direction, i, j, storey, metres out]")
     bumps: list[tuple[str, int, int, int, float]] = Field(default_factory=list, description="Rooms that go on past their outer beam: [direction, i, j, storey, metres out]")
+    slants: list[tuple[str, int, int, int, int, int]] = Field(default_factory=list, description="Slanted outside walls: [corner cut off (tl, tr, bl or br), first cell i, j, last cell p, q, storey]")
     footDepth: float = 1.5
     use: str = "home"
     walls: str = "brick"

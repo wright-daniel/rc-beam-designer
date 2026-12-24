@@ -116,11 +116,12 @@ export function placeOf(p: Part, loads: BuildingLoads): Place | null {
   const m = tie ?? beam
   if (!m) return null
   const framed = 'from' in m ? m : undefined
+  const slanted = (o: { from: Spot; to: Spot }) => o.from[0] !== o.to[0] && o.from[1] !== o.to[1]
   const across = framed && framed.from[1] === framed.to[1]
   const list: { from: Spot; to: Spot }[] = tie ? loads.ties : loads.beams.flatMap((b) => ('from' in b ? [b] : []))
   const ends = (framed ? [framed.from, framed.to] : [null, null]).map((at, k) => {
     if (!at) return { name: '', width: 230, on: false }
-    const other = list.some((o) => o !== m && (o.from[1] === o.to[1]) === across && String(k ? o.from : o.to) === String(at))
+    const other = !slanted(framed!) && list.some((o) => o !== m && !slanted(o) && (o.from[1] === o.to[1]) === across && String(k ? o.from : o.to) === String(at))
     return { name: name(at), width: loads.columns.find((c) => String(c.at) === String(at))?.size ?? 230, on: other }
   })
   return { span: m.span * 1000, ends, onBeam: !framed }

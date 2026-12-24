@@ -9,7 +9,7 @@ main { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; al
 @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
-.output .card + .card, .results > * + * { margin-top: 16px; }
+.output > * + *, .output .card + .card, .results > * + * { margin-top: 16px; }
 
 .form fieldset { border: 0; padding: 0; margin: 0 0 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .form legend { font-weight: 600; margin-bottom: 8px; font-size: 0.95rem; }
@@ -616,3 +616,11 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .ground-checks .is-ok { color: var(--ok); }
 .ground-checks .is-fails { color: var(--bad); }
 .ground-checks .is-assumed, .ground-checks .is-open { color: var(--warn); }
+
+/* Design, Explore, Improve, Review: always in reach on the Building page. */
+.stages { position: sticky; top: 0; z-index: 6; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 0 0 16px; padding: 8px 0; background: var(--bg); }
+.stages button { display: grid; gap: 1px; width: auto; min-width: 0; padding: 7px 6px; color: inherit; text-align: center; background: var(--card); border: 1px solid var(--line); }
+.stages button:hover { border-color: var(--accent); }
+.stages span { overflow: hidden; color: var(--muted); font-size: 0.75rem; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.stages .bad { color: var(--bad); font-weight: 700; }
+#design, #explore, #improve, #review, #suggestions, #compare, #range, #foundations, #cost, #versions, main.building .part { scroll-margin-top: 76px; }

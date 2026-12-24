@@ -429,7 +429,7 @@ export interface BeamResponse extends DesignResponse {
 /** A regular building on a column grid (building.py). Gaps in m; `off` lists rooms with fewer storeys ([i, j, storeys]), `sizes` the members sized by hand (mm). */
 export interface BuildingInput {
   xs: number[]; ys: number[]; off: number[][]; footDepth: number; pileDia: number | null; pileLength: number | null; pileSafe: number | null; pilePull: number | null; pilePush: number | null; layers: LayerInput[]
-  open: number[][]; splits: (number | string)[][]; partitions: number[][]; balconies: (number | string)[][]; bumps: (number | string)[][]
+  open: number[][]; splits: (number | string)[][]; partitions: number[][]; balconies: (number | string)[][]; bumps: (number | string)[][]; slants: (number | string)[][]
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
   heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
@@ -449,7 +449,7 @@ interface BeamFacts {
   levels: (Load & { level: number; wall: number; roof: boolean; points: (Load & { at: number })[]; src?: Source[] })[]; send: Changes
 }
 /** Between two columns, or inside a room and held by other beams. */
-export type FrameBeam = BeamFacts & { from: Spot; to: Spot; long: boolean }
+export type FrameBeam = BeamFacts & { from: Spot; to: Spot; long: boolean; slant?: { x: number; y: number }; walls?: number[] }
 export type RoomBeam = BeamFacts & { bay: Spot; cuts: { level: number; dir: 'x' | 'y'; share: number; room: [Spot, Spot] }[] }
 export type BuildingBeam = FrameBeam | RoomBeam
 
@@ -457,7 +457,7 @@ export type BuildingBeam = FrameBeam | RoomBeam
 export interface Idea { title: string; why: string; set: Partial<BuildingInput> }
 
 /** Grid lines in m on the paper. tall: [i, j, storeys] for each bay with a frame. beams: pieces between grid lines, columns: [x, y] in m. */
-export interface Frame { xs: number[]; ys: number[]; tall: [number, number, number][]; open: [number, number, number][]; columns: Spot[]; beams: ['x' | 'y', number, number][]; bumps: ['x' | 'y', number, number, number, number][] }
+export interface Frame { xs: number[]; ys: number[]; tall: [number, number, number][]; open: [number, number, number][]; columns: Spot[]; beams: ['x' | 'y', number, number][]; bumps: ['x' | 'y', number, number, number, number][]; slants: [string, number, number, number, number, number][] }
 export interface Sketched { changes: Partial<BuildingInput>; origin: [number, number]; why: string[]; marks: { storey: number; at: number[] }[]; frame: Frame }
 export interface ColumnChoice { columns: number; spacing: number[] }
 export type Spacing = 'usual' | 'fewer' | 'closer'
@@ -564,7 +564,7 @@ export interface BuildingLoads {
   ground: Ground
   /** Parts that were taken out but have to stay, with the reason. */
   back: string[]
-  slabs: { id: string; bay: Spot; areas: { level: number; room: [Spot, Spot] }[]; cut: boolean; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes; strip?: [number, number]; levels?: number[] }[]
+  slabs: { id: string; bay: Spot; areas: { level: number; room: [Spot, Spot] }[]; cut: boolean; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes; strip?: [number, number]; triangle?: [Spot, Spot, Spot]; levels?: number[] }[]
   beams: BuildingBeam[]
   balconies: (Load & { id: string; from: Spot; to: Spot; storey: number; out: number; length: number; D: number; limit: number; bump: 'wall' | 'roof' | null; send: Changes })[]
   columns: { id: string; at: Spot; size: number; auto: number; mine: boolean; small: boolean; storeys: (Load & { level: number; src?: Source[] })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]

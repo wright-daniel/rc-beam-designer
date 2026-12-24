@@ -27,7 +27,7 @@ const roomName = ([[i, j], [p, q]]: [Spot, Spot]) => nameOf({ i, j, p, q })
 const clean = (id: string) => id.replace(/\/.*/, '')
 const sum = (s: Source) => s[2] + s[3]
 const WORD: Record<string, string> = { slab: 'Slab', balcony: 'Balcony', beam: 'Beam', extra: 'Extra beam', wall: 'Walls on it', own: 'Its own weight', stair: 'Stair', lift: 'Lift', tank: 'Water tank' }
-const say = (s: Source) => `${WORD[s[0]] ?? s[0]}${s[1] ? ` ${s[1]}` : ''}`
+const say = (s: Source) => `${WORD[s[0]] ?? s[0]}${s[1] ? ` ${clean(s[1])}` : ''}`
 
 /** The key by which the 3D view finds a part that lies on the way. */
 export const litKey = (stage: Stage, id: string, level?: number) => `${stage} ${id}${level ? ` ${level}` : ''}`
@@ -90,13 +90,13 @@ export function route(loads: BuildingLoads, parts: Parts, picked: Pick, level: n
   let start = '', from: Route['from'] = []
   const through = (what: string, name: string, on: number) => { const found = beamsOver(what, name, on); found.forEach((f) => addBeam(f.b, on)); return found }
   if (picked.kind === 'slab' && rooms) {
-    const area = rooms.areas.find((a) => a.level === level) ?? rooms.areas[0]
+    const area = rooms.triangle ? { level: rooms.levels!.includes(level) ? level : rooms.levels![0], room: null } : rooms.areas.find((a) => a.level === level) ?? rooms.areas[0]
     if (!area) return null
-    const name = roomName(area.room)
+    const name = area.room ? roomName(area.room) : rooms.id
     const found = beamsOver('slab', name, area.level)
     const load = found.reduce((t, f) => t + f.load, 0)
-    start = `Slab ${name}`
-    stops.set(litKey('slab', rooms.id, area.level), { key: litKey('slab', rooms.id, area.level), stage: 'slab', id: rooms.id, level: area.level, name, part: parts.get(partKey('slab', rooms.id)), pick: picked, load,
+    start = `Slab ${clean(name)}`
+    stops.set(litKey('slab', rooms.id, area.level), { key: litKey('slab', rooms.id, area.level), stage: 'slab', id: rooms.id, level: area.level, name: clean(name), part: parts.get(partKey('slab', rooms.id)), pick: picked, load,
       gives: found.map((f) => ({ to: `beam ${clean(f.b.id)}`, load: f.load })) })
     if (!found.length) open.add('No beam was found that takes the load of this slab.')
     found.forEach((f) => addBeam(f.b, area.level))

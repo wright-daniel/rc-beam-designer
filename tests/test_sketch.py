@@ -1,5 +1,7 @@
 """Walls drawn by hand turned into column lines and rooms, with inner walls as weight."""
 
+import math
+
 import pytest
 
 import building
@@ -172,7 +174,15 @@ def test_a_cut_corner_keeps_its_columns_inside(flip):
     c, r, out = build(walls)
     line = (lambda x, y: (8 - x) - y) if flip else (lambda x, y: x - y)
     assert all(line(x, y) <= 6 + 1e-6 for x, y in out["frame"]["columns"])
-    assert {b[4] for b in c["bumps"]} == {1.0}  # 2 x 2 / (2 + 2)
+    assert len(c["slants"]) == 2 and c["slants"][0][0] == ("tl" if flip else "tr") and c["bumps"] == []
+    (beam,) = [b for b in r["beams"] if b.get("slant")]
+    assert beam["span"] == pytest.approx(2 * math.sqrt(2), abs=0.01)
+
+
+def test_a_cut_too_small_for_a_beam_steps_back():
+    """1.2 m off the corner: the beams stay straight, and the slab reaches out to the wall."""
+    c, r, out = build([[0, 0, 6.8, 0], [6.8, 0, 8, 1.2], [8, 1.2, 8, 8], [8, 8, 0, 8], [0, 8, 0, 0]])
+    assert c["slants"] == [] and {b[4] for b in c["bumps"]} == {0.6}  # 1.2 x 1.2 / (1.2 + 1.2)
     assert any("slanted" in w for w in out["why"])
 
 
