@@ -4,19 +4,20 @@ import type { BuildingInput, FixOption, Fixes as Found, Part } from './api'
 /** What needs attention, and changes that put it right: all together, or one problem at a time. */
 export function Fixes({ bad, find, onApply, onPick }: {
   bad: number
-  /** Look for changes, each tried on the whole building. Null when the building has changed meanwhile. */
-  find: (live: () => boolean) => Promise<Found | null>
+  /** Look for changes, each tried on the whole building. */
+  find: (live: () => boolean, show: (f: Found) => void) => Promise<void>
   onApply: (set: Partial<BuildingInput>, label: string) => void
   onPick: (kind: Part['kind'], id: string) => void
 }) {
   const [want, setWant] = useState<'all' | 'each' | null>(null)
   const [found, setFound] = useState<Found | 'failed' | null>(null)
+  const [again, setAgain] = useState(0)
   useEffect(() => {
-    if (!want || found) return
+    // Looks ahead, before it is asked, once the building has been left alone for a moment.
     let live = true
-    find(() => live).then((f) => { if (f) setFound(f) }, () => { if (live) setFound('failed') })
-    return () => { live = false }
-  }, [want, found, find])
+    const wait = setTimeout(() => { find(() => live, setFound).catch(() => { if (live) setFound('failed') }) }, 300)
+    return () => { live = false; clearTimeout(wait) }
+  }, [find, again])
   const plan = found && found !== 'failed' ? found.plan : null
   const issues = found && found !== 'failed' ? found.issues : []
   const left = (n: number) => (n ? `${n} part${n > 1 ? 's' : ''} would still need attention` : 'every part would pass its own checks')
@@ -36,8 +37,8 @@ export function Fixes({ bad, find, onApply, onPick }: {
         <button type="button" aria-pressed={want === 'all'} onClick={() => setWant('all')}>Fix recommended issues</button>
         <button type="button" className="secondary" aria-pressed={want === 'each'} onClick={() => setWant('each')}>Review one by one</button>
       </div>
-      {want && !found && <p role="status">Trying changes on the whole building. This can take up to a minute…</p>}
-      {found === 'failed' && <p className="too-small" role="alert">This could not be worked out. Check the boxes marked red, then try again. <button type="button" className="link" onClick={() => setFound(null)}>Try again</button></p>}
+      {want && !found && <p role="status">Trying changes on the whole building. A big building can take a minute…</p>}
+      {found === 'failed' && <p className="too-small" role="alert">This could not be worked out. Check the boxes marked red, then try again. <button type="button" className="link" onClick={() => { setFound(null); setAgain(again + 1) }}>Try again</button></p>}
       {want === 'all' && found && found !== 'failed' && (plan ? (
         <div className="trial" role="status">
           <h3>What would change</h3>

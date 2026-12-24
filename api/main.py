@@ -420,6 +420,17 @@ def building_rearrange(payload: BuildingLayout) -> dict[str, Any]:
     return _call(building_service.rearrange_response, payload.model_dump())
 
 
+class Rehouse(BaseModel):
+    old: BuildingInput = Field(alias="from")
+    to: dict[str, Any]
+    shift: list[float] = Field(default=[0.0, 0.0], min_length=2, max_length=2)
+
+
+@app.post("/api/building/rehouse")
+def building_rehouse(payload: Rehouse) -> dict[str, Any]:
+    return _call(building_service.rehouse_response, {"from": payload.old.model_dump(), "to": payload.to, "shift": payload.shift})
+
+
 @app.post("/api/building/columns")
 def building_columns(payload: BuildingInput) -> list[dict[str, Any]]:
     return _call(building_service.columns_response, payload.model_dump())

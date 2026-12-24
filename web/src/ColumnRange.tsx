@@ -63,7 +63,7 @@ export function ColumnRange({ input, now, design, onChoose, cost }: {
       const can = all ?? await columnChoices(input())
       if (!live()) return
       setAll(can)
-      if (!can.length) return setNote('The columns cannot be set out again while a balcony stands on part of a wall. Take the balcony off first.')
+      if (!can.length) return setNote('The columns cannot be set out again around a balcony on part of a wall, or a stair or lift that would find no room. Take that out first.')
       const [low, high] = [from ?? can[0].columns, to ?? can[can.length - 1].columns].sort((a, b) => a - b)
       let fit = can.filter((c) => c.columns >= low && c.columns <= high)
       const [least, most] = [can[0].columns, can[can.length - 1].columns]

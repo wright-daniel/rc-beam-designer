@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import building
 import building_design
 import fixes
 import pytest
@@ -55,3 +56,24 @@ def test_columns_set_out_again_keep_the_rooms(spacing):
 def test_fewer_really_means_fewer():
     n = {s: len(building_design.design({**PLAN, **fixes.rearranged(PLAN, s)})["loads"]["columns"]) for s in ("fewer", "usual", "closer")}
     assert n["fewer"] <= n["usual"] <= n["closer"] and n["fewer"] < n["closer"]
+
+
+@pytest.mark.parametrize("spacing", ["fewer", "usual", "closer"])
+@pytest.mark.parametrize("xs, ys, lift, stair", [([3.5, 4], [4.5, 5, 3], (0, 1), (1, 1)), ([3, 4], [4, 4], (1, 0), (0, 0)), ([4, 3.5, 4], [5, 4.5], (2, 0), (1, 0))])
+def test_stairs_and_lifts_stay_when_the_columns_move(xs, ys, lift, stair, spacing):
+    b = {**PLAN, "xs": xs, "ys": ys, "floors": 3, "off": [], "goneBeams": [], "goneColumns": [], "lifts": [[*lift, "bottom", 0, 0]], "stairs": [[*stair, s, "dog", "top", 0, 0, 0] for s in (1, 2)]}
+    before = building.loads(b)
+    assert len(before["lifts"]) == len(before["stairs"]) == 1
+    change = fixes.rearranged(b, spacing)
+    assert change is not None
+    after = building.loads({**b, **change})
+    assert len(after["lifts"]) == len(after["stairs"]) == 1
+    assert len(after["stairs"][0]["levels"]) == 2
+
+
+def test_stairs_follow_a_new_drawing_and_say_when_there_is_no_room():
+    b = {**PLAN, "xs": [4, 4], "ys": [4.5], "floors": 2, "off": [], "goneBeams": [], "goneColumns": [], "lifts": [[1, 0, "top", 0, 0]], "stairs": [[0, 0, 1, "dog", "top", 0, 0, 0]]}
+    # The same house with another room of 3.5 m drawn on its left.
+    got = fixes.rehoused(b, {"xs": [3.5, 4, 4], "ys": [4.5]}, (-3.5, 0.0))
+    assert got["lost"] == 0 and got["set"]["lifts"][0][:2] == [2, 0] and got["set"]["stairs"][0][:2] == [1, 0]
+    assert fixes.rehoused(b, {"xs": [4], "ys": [4.5]})["lost"] == 1

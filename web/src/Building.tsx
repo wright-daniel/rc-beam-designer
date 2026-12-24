@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, buildingIdeas, buildingLoads, describeBuilding, designBuilding, findFixes, rearrangeBuilding, sketchBuilding } from './api'
-import type { BuildingDesign, BuildingInput, BuildingLoads, Idea, Changes, Member, Part, ReportMeta, Sketched, Spacing } from './api'
+import { ApiError, buildingIdeas, buildingLoads, describeBuilding, designBuilding, findFixes, isDesigned, rearrangeBuilding, rehouse, sketchBuilding } from './api'
+import type { BuildingDesign, BuildingInput, BuildingLoads, Fixes as Fixed, Idea, Changes, Member, Part, ReportMeta, Sketched, Spacing } from './api'
 import { Checks, Legend } from './Checks'
 import { Fixes } from './Fixes'
 import { ColumnRange } from './ColumnRange'
@@ -180,7 +180,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     let live = true
     const wait = setTimeout(() => {
       designBuilding(toInput(JSON.parse(key)), () => live).then((design) => { if (design) setDesigned({ key, design }) }, () => {})
-    }, 300)
+    }, isDesigned(toInput(JSON.parse(key))) ? 0 : 300)
     return () => { live = false; clearTimeout(wait) }
   }, [key])
   const design = designed?.key === key ? designed.design : null
@@ -239,7 +239,16 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   function onUse({ id, size, form: more }: { id?: string; size?: number[]; form?: Form }, label: string) {
     commit(label, { ...gridText(id && size ? { ...grid, sizes: { ...grid.sizes, [id]: size } } : grid), ...more })
   }
-  const findFor = useCallback((live: () => boolean) => findFixes(toInput(JSON.parse(key)), live), [key])
+  /** Fixes, and then each one designed in full, so that applying it shows its result at once. */
+  const findFor = useCallback(async (live: () => boolean, show: (f: Fixed) => void) => {
+    const now = JSON.parse(key) as Form
+    const found = await findFixes(toInput(now), live)
+    if (!found) return
+    show(found)
+    for (const set of [found.plan?.set, ...found.issues.map((i) => i.options[0]?.set)]) {
+      if (set && live()) await designBuilding(toInput({ ...now, ...fromEngine(set) }), live, 'ahead')
+    }
+  }, [key])
   /** Design the building without a part, to show what that does before it is done. */
   async function onTry(without: Grid, label: string): Promise<Trial> {
     const fail = (line: string) => ({ grid: without, label, lines: [line], refused: true })
@@ -291,7 +300,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   /** The same rooms on other columns, designed in full. */
   async function designSpaced(s: Spacing | number[], live: () => boolean) {
     const set = await rearrangeBuilding(toInput(form), s)
-    return set && designBuilding(toInput({ ...form, ...fromEngine(set) }), live)
+    return set && designBuilding(toInput({ ...form, ...fromEngine(set) }), live, 'ahead')
   }
   async function takeSpaced(s: Spacing | number[]) {
     const set = await rearrangeBuilding(toInput(form), s)
@@ -317,8 +326,19 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
       if (storey && storey in ownPlans) setDrawing(storey)
     }
   }
-  function accept({ changes, origin }: Sketched) {
-    commit('Structure from the drawing', { ...fromEngine(changes), sketchAt: origin.join(','), sketchUsed: drawnMark })
+  /** The changes of a drawing with the stairs and lifts that are there now, and how many of those have no room in it. */
+  async function withStairs({ changes, origin }: Sketched): Promise<{ set: Partial<BuildingInput>; lost: number }> {
+    if (!form.stairs && !form.lifts) return { set: changes, lost: 0 }
+    const was = form.sketchAt.split(',').map(Number)
+    const shift: [number, number] = was.length === 2 ? [origin[0] - was[0], origin[1] - was[1]] : [0, 0]
+    const { set, lost } = await rehouse(toInput(form), changes, shift).catch(() => ({ set: { stairs: [], lifts: [] }, lost: -1 }))
+    return { set: { ...changes, ...set }, lost }
+  }
+  async function accept(made: Sketched) {
+    const { set, lost } = await withStairs(made)
+    const origin = made.origin
+    if (lost) toast(lost < 0 ? 'The stairs and lifts could not be carried over. Put them in again.' : `${lost === 1 ? 'A stair or lift' : `${lost} stairs or lifts`} fits in no room of the new plan. Put it in again where you want it.`)
+    commit('Structure from the drawing', { ...fromEngine(set), sketchAt: origin.join(','), sketchUsed: drawnMark })
     setOffer(null)
     setPicked(null)
     setTool('loads')
@@ -551,12 +571,12 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 <h3>Your structure is ready to look at</h3>
                 <p className="row-note">Squares are columns, each on a footing. Blue lines are beams. {levels.some((n) => n in ownPlans) ? 'Choose a floor above to see its part. ' : ''}Nothing has changed yet.</p>
                 <Layouts cost={priced} of={`${drawings}${basis}`} chosen={spacing} onChoose={make} design={async (s, live) => {
-                  const { changes } = await sketchBuilding(drawnPlans(), s)
-                  return designBuilding(toInput({ ...form, ...fromEngine(changes) }), live)
+                  const { set } = await withStairs(await sketchBuilding(drawnPlans(), s))
+                  return designBuilding(toInput({ ...form, ...fromEngine(set) }), live, 'ahead')
                 }} />
                 <ul className="notes">{offered.made.why.map((w) => <li key={w}>{w}</li>)}</ul>
                 <div className="size-boxes">
-                  <button type="button" onClick={() => accept(offered.made!)}>Use this structure</button>
+                  <button type="button" onClick={() => void accept(offered.made!)}>Use this structure</button>
                   <button type="button" className="secondary" onClick={() => setOffer(null)}>Keep drawing</button>
                 </div>
                 <p className="row-note">Using it replaces the floor plan below. Undo brings the old one back.</p>

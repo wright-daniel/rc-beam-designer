@@ -14,13 +14,13 @@ const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, extra: 0xc9a13b, balcony: 0x
 /** What the 3D view shows: everything, the frame, what is in the ground, or only what needs attention. */
 export type View3d = 'all' | 'frame' | 'ground' | 'problems'
 
-interface View { scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; draw: () => void; model: THREE.Group; size: string }
+interface View { scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; draw: () => void; model: THREE.Group; size: string; materials: Map<string, THREE.Material> }
 
 function clear(group: THREE.Group) {
   group.traverse((o) => {
+    if (o instanceof THREE.InstancedMesh) o.dispose()
     if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
       o.geometry.dispose()
-      ;(o.material as THREE.Material).dispose()
     }
   })
   group.clear()
@@ -40,6 +40,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
   useEffect(() => {
     const host = box.current!
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+    renderer.debug.checkShaderErrors = false // the check makes the page wait for the graphics card
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     host.appendChild(renderer.domElement)
     const scene = new THREE.Scene()
@@ -49,13 +50,24 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     sun.position.set(-8, 16, 12)
     scene.add(sun)
     const model = new THREE.Group()
+    const materials = new Map<string, THREE.Material>()
     scene.add(model)
     const controls = new OrbitControls(camera, renderer.domElement)
     renderer.domElement.style.touchAction = 'pan-y' // a finger moving up or down still scrolls the page
     controls.maxPolarAngle = Math.PI * 0.56
-    const draw = () => renderer.render(scene, camera)
+    // At most one drawing for each frame of the screen. A device that cannot keep up gets a coarser picture.
+    let due = 0, last = 0, slow = 0
+    const draw = () => {
+      due ||= requestAnimationFrame((now) => {
+        due = 0
+        slow = now - last > 40 && now - last < 250 ? slow + 1 : Math.max(slow - 0.2, 0)
+        last = now
+        if (slow > 6 && renderer.getPixelRatio() > 1) renderer.setPixelRatio(1)
+        renderer.render(scene, camera)
+      })
+    }
     controls.addEventListener('change', draw)
-    view.current = { scene, camera, controls, draw, model, size: '' }
+    view.current = { scene, camera, controls, draw, model, size: '', materials }
 
     const fit = new ResizeObserver(() => {
       const { clientWidth: w, clientHeight: h } = host
@@ -63,7 +75,8 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       renderer.setSize(w, h)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
-      draw()
+      renderer.render(scene, camera) // a new size empties the picture
+      last = 0
     })
     fit.observe(host)
 
@@ -75,14 +88,17 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       const ray = new THREE.Raycaster()
       ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera)
       const hit = ray.intersectObjects(model.children).find((h) => h.object.userData.level)
-      if (hit) pick.current(hit.object.userData.part ?? null, hit.object.userData.level)
+      const what = hit && (hit.instanceId === undefined ? hit.object.userData : hit.object.userData.items[hit.instanceId])
+      if (what) pick.current(what.part ?? null, what.level)
     }
     renderer.domElement.addEventListener('pointerdown', down)
     renderer.domElement.addEventListener('pointerup', up)
     return () => {
+      cancelAnimationFrame(due)
       fit.disconnect()
       controls.dispose()
       clear(model)
+      for (const m of materials.values()) m.dispose()
       renderer.dispose()
       renderer.domElement.remove()
       view.current = null
@@ -99,18 +115,33 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     const slab = loads.slab / 1000
     /** Whether a part fails or needs a closer look. */
     const trouble = (...of: Parameters<typeof partKey>) => { const p = parts?.get(partKey(...of)); return !!p && p.state !== 'ok' }
-    const put = (geometry: THREE.BufferGeometry, at: [number, number, number], colour: number, on: number, part?: Pick, see = 1, footing = false) => {
+    /** Kept from one model to the next: new ones would make the graphics card start over at every change. */
+    const kept = (look: string, make: () => THREE.Material) => {
+      if (!v.materials.has(look)) v.materials.set(look, make())
+      return v.materials.get(look)!
+    }
+    // Boxes that look the same are drawn in one go, which keeps turning a big building smooth.
+    const boxes = new Map<string, { material: THREE.Material; at: THREE.Matrix4[]; items: { part?: Pick; level: number }[] }>()
+    const put = (shape: THREE.BufferGeometry | [number, number, number], at: [number, number, number], colour: number, on: number, part?: Pick, see = 1, footing = false) => {
       if (hidden.includes(on) || (show === 'frame' && footing) || (show === 'ground' && !footing)) return
       if (show === 'problems' && !(part && (footing && part.kind === 'column' ? trouble('footing', `${part.id}/f`) : trouble(part.kind, part.id, part.kind === 'balcony' ? on : undefined)))) see = Math.min(see, 0.1)
       const chosen = part && picked?.kind === part.kind && picked.id === part.id
       if ((picked?.kind === 'stair' || picked?.kind === 'lift') && !chosen) see = Math.min(see, 0.25) // it stands inside, behind the rest
-      const material = new THREE.MeshLambertMaterial({ color: chosen ? COLOURS.picked : colour, transparent: see < 1 && !chosen, opacity: chosen ? 1 : see, depthWrite: see === 1 || !!chosen })
-      const mesh = new THREE.Mesh(geometry, material)
+      const look = `${chosen ? 'chosen' : colour} ${see}`
+      const material = kept(look, () => new THREE.MeshLambertMaterial({ color: chosen ? COLOURS.picked : colour, transparent: see < 1 && !chosen, opacity: chosen ? 1 : see, depthWrite: see === 1 || !!chosen }))
+      if (Array.isArray(shape)) {
+        if (!boxes.has(look)) boxes.set(look, { material, at: [], items: [] })
+        const same = boxes.get(look)!
+        same.at.push(new THREE.Matrix4().makeScale(...shape).setPosition(at[0] - W / 2, at[1], at[2] - D / 2))
+        same.items.push({ part, level: on })
+        return
+      }
+      const mesh = new THREE.Mesh(shape, material)
       mesh.position.set(at[0] - W / 2, at[1], at[2] - D / 2)
       mesh.userData = { part, level: on }
       v.model.add(mesh)
     }
-    const add = (size: [number, number, number], ...rest: Parameters<typeof put> extends [unknown, ...infer R] ? R : never) => put(new THREE.BoxGeometry(...size), ...rest)
+    const add = (size: [number, number, number], ...rest: Parameters<typeof put> extends [unknown, ...infer R] ? R : never) => put(size, ...rest)
     /** The colour of a part's result, or `plain` when colouring by load. */
     const tint = (plain: number, ...of: Parameters<typeof partKey>) => (parts ? LOOK_COLOURS[lookOf(parts.get(partKey(...of)))] : plain)
     const pale = (c: number) => (parts ? new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.6).getHex() : c)
@@ -246,12 +277,18 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
         for (const [a, b, c, d] of st ? floorLeft(st, X, Y) : [[X[i], Y[j], X[p + 1], Y[q + 1]]]) add([c - a, slab, d - b], [(a + c) / 2, tops[on] - slab / 2, (b + d) / 2], parts ? pale(tint(COLOURS.slab, 'slab', s.id)) : on === level ? COLOURS.floor : COLOURS.slab, on, { kind: 'slab', id: s.id }, on === level ? 0.95 : 0.6)
       }
     }
+    for (const { material, at, items } of boxes.values()) {
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, at.length)
+      at.forEach((m, k) => mesh.setMatrixAt(k, m))
+      mesh.userData = { items, level: 1 }
+      v.model.add(mesh)
+    }
     const ground = new THREE.GridHelper(Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, 0x888888, 0x888888)
-    ;(ground.material as THREE.Material).transparent = true
-    ;(ground.material as THREE.Material).opacity = 0.25
+    ground.material.dispose()
+    ground.material = kept('grid', () => new THREE.LineBasicMaterial({ color: 0x888888, transparent: true, opacity: 0.25 })) as THREE.LineBasicMaterial
     v.model.add(ground)
     // The surface of the ground, see-through, so that depths can be judged.
-    const earth = new THREE.Mesh(new THREE.PlaneGeometry(W + 4, D + 4), new THREE.MeshBasicMaterial({ color: COLOURS.earth, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }))
+    const earth = new THREE.Mesh(new THREE.PlaneGeometry(W + 4, D + 4), kept('earth', () => new THREE.MeshBasicMaterial({ color: COLOURS.earth, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })))
     earth.rotation.x = -Math.PI / 2
     v.model.add(earth)
     // Stand back only when the building changes size, so a chosen view stays.

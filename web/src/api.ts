@@ -1,3 +1,5 @@
+import type { Lane } from './engine'
+
 export type Status = 'SAFE' | 'UNSAFE' | 'DETAILING REQUIRED' | 'NOT EVALUATED'
 
 export interface BeamInput {
@@ -501,19 +503,19 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_rehouse' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
 
-async function inBrowser<T>(fn: EngineCall, ...args: string[]): Promise<T> {
+async function inBrowser<T>(lane: Lane, fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
-  const reply = await callEngine<T>(fn, ...args)
+  const reply = await callEngine<T>(lane, fn, ...args)
   if (!reply.ok) throw new ApiError(reply.errors)
   return reply.data
 }
 
 const design = <T,>(member: Member, fn: EngineCall, input: AnyInput) => ask<T>(`${member}/design`, fn, input)
 
-async function ask<T>(path: string, fn: EngineCall, input: object): Promise<T> {
-  if (IN_BROWSER) return inBrowser<T>(fn, JSON.stringify(input))
+async function ask<T>(path: string, fn: EngineCall, input: object, lane: Lane = 'now'): Promise<T> {
+  if (IN_BROWSER) return inBrowser<T>(lane, fn, JSON.stringify(input))
   const res = await fetch(`/api/${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -531,24 +533,40 @@ export const designFooting = (input: FootingInput) => design<FootingResponse>('f
 export const buildingLoads = (input: BuildingInput) => ask<BuildingLoads>('building/loads', 'rc_building', input)
 export const partAdvice = (kind: Part['kind'], form: Changes) => ask<{ suggestions: Suggestions | null; economy: EconomyData | null }>('building/advice', 'rc_part_advice', { kind, form })
 
-/** Design every part, in short turns so the page stays quick. Null once `live` says the answer is no longer wanted. */
-export const designBuilding = (input: BuildingInput, live: () => boolean) => inSlices<BuildingDesign>('building/design', 'rc_design_building', input, live)
-export const findFixes = (input: BuildingInput, live: () => boolean) => inSlices<Fixes>('building/fixes', 'rc_fixes', input, live)
+/** Designs worked out so far, so that a fix that was tried, or a step that is undone, shows at once. */
+const designs = new Map<string, BuildingDesign>()
+const KEPT = 24
+
+/** Design every part, in short turns so that a newer change is not kept waiting. Null once `live` says the answer is no longer wanted. */
+export async function designBuilding(input: BuildingInput, live: () => boolean, lane: Lane = 'now'): Promise<BuildingDesign | null> {
+  const key = JSON.stringify(input)
+  const found = designs.get(key) ?? await inSlices<BuildingDesign>('building/design', 'rc_design_building', input, live, lane)
+  if (!found) return null
+  designs.delete(key)
+  designs.set(key, found)
+  if (designs.size > KEPT) designs.delete(designs.keys().next().value!)
+  return found
+}
+/** Whether this building has been designed already. */
+export const isDesigned = (input: BuildingInput) => designs.has(JSON.stringify(input))
+export const findFixes = (input: BuildingInput, live: () => boolean) => inSlices<Fixes>('building/fixes', 'rc_fixes', input, live, 'ahead')
+/** The stairs and lifts of one plan, in the nearest rooms of another that they fit; lost counts those that fit nowhere. */
+export const rehouse = (from: BuildingInput, to: Partial<BuildingInput>, shift: [number, number]) => ask<{ set: Partial<BuildingInput>; lost: number }>('building/rehouse', 'rc_rehouse', { from, to, shift })
 /** The same rooms with their columns set out again; null where that cannot be done. */
 export const rearrangeBuilding = async (input: BuildingInput, spacing: Spacing | number[]) => (await ask<{ set: Partial<BuildingInput> | null }>('building/rearrange', 'rc_rearrange', { ...input, spacing })).set
 /** The numbers of columns the same rooms can stand on, fewest first, each with a spacing for rearrangeBuilding. */
-export const columnChoices = (input: BuildingInput) => ask<ColumnChoice[]>('building/columns', 'rc_columns', input)
+export const columnChoices = (input: BuildingInput) => ask<ColumnChoice[]>('building/columns', 'rc_columns', input, 'ahead')
 
 /** Work that is done a little at a time, so that the page stays alive. Null once it is no longer wanted. */
-async function inSlices<T>(path: string, fn: EngineCall, input: BuildingInput, live: () => boolean): Promise<T | null> {
+async function inSlices<T>(path: string, fn: EngineCall, input: BuildingInput, live: () => boolean, lane: Lane): Promise<T | null> {
   while (live()) {
-    const r = await ask<({ done: true } & T) | { done: false }>(path, fn, { ...input, seconds: 0.2 })
+    const r = await ask<({ done: true } & T) | { done: false }>(path, fn, { ...input, seconds: 0.2 }, lane)
     if (r.done) return live() ? r : null
     await new Promise((go) => setTimeout(go, 0))
   }
   return null
 }
-export const buildingIdeas = (input: BuildingInput) => ask<Idea[]>('building/ideas', 'rc_ideas', input)
+export const buildingIdeas = (input: BuildingInput) => ask<Idea[]>('building/ideas', 'rc_ideas', input, 'ahead')
 /** plans: the walls of each storey, from the ground up. */
 export const sketchBuilding = (plans: number[][][], spacing: Spacing) => ask<Sketched>('building/sketch', 'rc_sketch', { plans, spacing })
 export const describeBuilding = (text: string) => ask<Described>('building/describe', 'rc_describe', { text })
