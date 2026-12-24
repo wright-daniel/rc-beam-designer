@@ -962,8 +962,45 @@ def suggest_wall(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, 
                            "anchorage": "The bars are too short past the wall to grip the concrete."},
                     caution={"wide": "Check that there is room to dig behind the wall.", "toe": "Check that the base stays inside your plot.",
                              "deeper": "Deeper digging needs its sides held up."},
-                    hopeless="No wall of this kind up to 900 mm thick, on a base up to 1200 mm thick and 9 m wide, holds this. A wall with ribs, anchors or piles is a different design, "
-                             "which this page cannot do.")
+                    hopeless="No wall of this kind up to 900 mm thick, on a base up to 1200 mm thick and 9 m wide, holds this. Compare the other kinds of wall below. "
+                             "Walls held by anchors or piles need an engineer.")
+
+
+def suggest_wall_kind(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+    """For a gravity or counterfort wall. The app chooses all their sizes, so a
+    failure means that no size passes: drains, a deeper base, stronger concrete
+    or a lower wall are left. Soil, loads and earthquake are never changed."""
+    if result["verdict"] == "SAFE":
+        return None
+    fixes = _durability_fixes(result, inputs)
+    drain = [{"drain": "yes"}] if inputs.get("water") and inputs.get("drain") != "yes" else []
+    deeper = [{"depth": x} for x in _DEPTHS if x > inputs["depth"]]
+    grades = _grades(inputs, fixes)
+
+    def label(c, i):
+        parts = (["build drains behind the wall"] if "drain" in c else []) + ([f"go down to {c['depth']:g} m"] if "depth" in c else []) + ([f"use M{c['fck']:g} concrete"] if "fck" in c else []) + \
+            ([f"cover of {c['cover']:g} mm"] if "cover" in c else [])
+        text = ", ".join(parts)
+        return text[:1].upper() + text[1:]
+
+    def singles():
+        return [(("drain",), drain), (("deeper",), deeper), (("fck",), grades)]
+
+    def pairs():
+        return [(("drain", "deeper"), [{**x, **y} for x in drain for y in deeper]), (("deeper", "fck"), [{**x, **y} for x in deeper for y in grades[-1:]])]
+
+    def layouts(attempt):
+        best = _largest(_below(inputs["height"], 0.25, max(0.5, inputs["height"] / 3)), [{}], lambda v: {"height": v}, attempt)
+        if not best:
+            return []
+        v, _, r = best
+        return [_layout(("lower",), {"height": v}, r, f"Hold {v:g} m of earth with this wall instead of {inputs['height']:g} m", None, "Slope the rest of the ground back safely, or ask an engineer about a second wall further back.")]
+
+    return _suggest(raw, inputs, result, run, {}, fixes, _wall_cost, label, patience=2, stages=[singles, pairs], enough=2, layouts=layouts,
+                    sizes=({"height": "Height held", "depth": "Depth of the base", "top": "Thickness at the top", "front": "Front leans back by", "back": "Grows behind by", "B": "Width at the bottom", "fck": "Concrete", "water": "Water designed for"}
+                           if inputs["kind"] == "gravity" else _WALL_ROWS),
+                    cost_note="Costs are rough, for one metre of wall.", texts={"soil": "It presses on the ground harder than the ground can safely take, or the back lifts."},
+                    caution={"deeper": "Deeper digging needs its sides held up."}, hopeless="No size of this kind of wall holds this. Compare the other kinds below.")
 
 
 def economy_wall(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
@@ -973,7 +1010,7 @@ def economy_wall(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, 
     def use(r):
         return max(r["checks"][k]["required"] / r["checks"][k]["provided"] for k in ("overturning", "sliding"))
 
-    if all(inputs.get(k) is None for k in _WALL_SIZES):  # the design already looks for the cheapest
+    if inputs.get("kind") or all(inputs.get(k) is None for k in _WALL_SIZES):  # the design already looks for the cheapest
         return {"level": "good", "saving": 0.0, "cost": round(result["cost"], -1), "use": use(result), "costNote": "", "options": []}
     best = _wall_auto(raw, run)
     return _economy(raw, inputs, result, run, [("auto", best)] if best else [], _wall_cost, _wall_label(result), use, lambda i, r: False, caution={})

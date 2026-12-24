@@ -263,6 +263,12 @@ export interface WallInput {
   surcharge?: number
   water?: number
   drain?: 'yes'
+  /** Left out: a cantilever wall. */
+  kind?: 'gravity' | 'counterfort'
+  slope?: number
+  strip?: number
+  stripFrom?: number
+  stripWidth?: number
   earth?: string
   zone?: string
   length?: number
@@ -279,8 +285,16 @@ export interface WallInput {
 
 interface WallBars { notation: string; mu: number; stop?: number | null }
 
-/** One metre of retaining wall; sizes in mm. */
+/** One metre of retaining wall; sizes in mm. A gravity wall has only top, B, front and back. */
 export interface WallResult {
+  kind?: 'gravity' | 'counterfort'
+  span?: number
+  rib?: number
+  back?: number
+  upright?: WallBars
+  ribBars?: { notation?: string }
+  levelTies?: { notation: string }
+  uprightTies?: { notation: string }
   verdict: Status
   verdictReason: string
   verdictBreakdown: { label: string; status: Status }[]
@@ -401,6 +415,8 @@ export interface FootingResponse extends DesignResponse {
 
 export interface WallResponse extends DesignResponse {
   input: WallInput
+  /** What a wall needs checked, and whether it was done. */
+  ground: { name: string; state: 'ok' | 'fails' | 'assumed' | 'open'; text: string }[]
   result: WallResult
 }
 
@@ -627,7 +643,7 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_design_wall' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_rehouse' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_design_wall' | 'rc_compare_walls' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_rehouse' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
 
 async function inBrowser<T>(lane: Lane, fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
@@ -653,6 +669,11 @@ export const designBeam = (input: BeamInput) => design<BeamResponse>('beam', 'rc
 export const designSlab = (input: SlabInput) => design<SlabResponse>('slab', 'rc_design_slab', input)
 export const designColumn = (input: ColumnInput) => design<ColumnResponse>('column', 'rc_design_column', input)
 export const designFooting = (input: FootingInput) => design<FootingResponse>('footing', 'rc_design_footing', input)
+export interface WallComparison {
+  rows: { kind: string; name: string; size: string; concrete: number; steel: number; dig: number; cost: number; passes: boolean; fails: string[]; limit: string }[]
+  best: string | null
+}
+export const compareWalls = (input: WallInput) => ask<WallComparison>('wall/compare', 'rc_compare_walls', input)
 export const designWall = (input: WallInput) => design<WallResponse>('wall', 'rc_design_wall', input)
 
 export const buildingLoads = (input: BuildingInput) => ask<BuildingLoads>('building/loads', 'rc_building', input)

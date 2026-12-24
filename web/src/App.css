@@ -605,3 +605,14 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .kind-head .link { text-align: left; }
 .kind-cost { margin-left: auto; font-variant-numeric: tabular-nums; }
 .kind-ok { color: var(--ok, #15803d); }
+
+/* Kinds of retaining wall */
+.load-diagram .strip { fill: var(--warn); }
+.ground-checks { margin: 0; padding: 0; list-style: none; }
+.ground-checks li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.ground-checks li:first-child { border-top: 0; }
+.ground-checks p { grid-column: 1 / -1; margin: 0; font-size: 0.88rem; color: var(--muted); }
+.ground-checks .state { font-size: 0.84rem; }
+.ground-checks .is-ok { color: var(--ok); }
+.ground-checks .is-fails { color: var(--bad); }
+.ground-checks .is-assumed, .ground-checks .is-open { color: var(--warn); }

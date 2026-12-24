@@ -235,7 +235,13 @@ class FootingInput(AxialLoads):
 
 
 class WallInput(BaseModel):
-    """One metre of a cantilever retaining wall. Leave out a size to have it chosen."""
+    """One metre of a retaining wall. Leave out a size to have it chosen; gravity and counterfort walls choose all of theirs."""
+
+    kind: Optional[Literal["gravity", "counterfort"]] = Field(None, description="Left out: a cantilever wall")
+    slope: float = Field(0, ge=0, le=35, description="Slope of the ground behind (degrees)")
+    strip: float = Field(0, ge=0, description="Load on a strip behind the wall, such as a road (kN/m²)")
+    stripFrom: float = Field(0, ge=0, description="From the wall to the strip (m)")
+    stripWidth: Optional[float] = Field(None, gt=0, description="Width of the strip (m)")
 
     height: float = Field(..., gt=0, description="Ground in front to the ground behind (m)")
     depth: float = Field(..., gt=0, description="Ground in front to the underside of the base (m)")
@@ -374,6 +380,11 @@ def footing_bbs(req: FootingExportRequest) -> Response:
 @app.post("/api/wall/design")
 def wall_design(payload: WallInput) -> dict[str, Any]:
     return _call(wall_service.wall_response, payload.model_dump(exclude_none=True))
+
+
+@app.post("/api/wall/compare")
+def wall_compare(payload: WallInput) -> dict[str, Any]:
+    return _call(wall_service.compare_response, payload.model_dump(exclude_none=True))
 
 
 @app.post("/api/wall/bbs.xlsx")

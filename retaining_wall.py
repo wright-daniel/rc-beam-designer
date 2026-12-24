@@ -26,6 +26,13 @@ Method
   weight, and lift under the base falling to nothing at the toe.
 - Earthquake: Mononobe-Okabe with kh = Z/2 and kv = kh/2 up or down; the added
   push acts at half the height, and the wall and the earth on the heel push too.
+- Sloping ground behind (slope, degrees): the earth pushes along the slope on an
+  upright plane through the back of the heel (Rankine; Mononobe-Okabe with the
+  same direction). The part pulling down there counts as weight; in an
+  earthquake only its everyday share does.
+- A strip of load behind (strip kN/m2, stripFrom m behind the wall, stripWidth
+  m), such as a road: elastic pressure on a wall that does not move (twice the
+  half-space value). All of it is taken on the wall, over the whole height.
 - The soil limit is not raised for earthquakes and the heel may never lift.
   Both are on the safe side.
 """
@@ -63,6 +70,11 @@ CONCRETE_COST, STEEL_COST, FORM_COST, DIG_COST, DRAIN_COST = 5000.0, 70.0, 350.0
 GRAVEL = 0.3  # thickness of the gravel layer, m
 
 
+def clean_strip(i: dict[str, Any]) -> dict[str, Any]:
+    """Without a load on it, the strip is left out altogether."""
+    return i if i.get("strip") else {k: v for k, v in i.items() if k not in ("strip", "stripFrom", "stripWidth")}
+
+
 def validate(i: dict[str, Any]) -> list[dict[str, str]]:
     e: list[dict[str, str]] = []
 
@@ -82,6 +94,13 @@ def validate(i: dict[str, Any]) -> list[dict[str, str]]:
         err("exposure", "Unknown exposure condition.")
     if i.get("zone") and i["zone"] not in ZONES:
         err("zone", "Choose zone II to V.")
+    steepest = _steepest(i)
+    if (i.get("slope") or 0) > steepest:
+        err("slope", f"This earth does not stay on a slope steeper than about {max(steepest, 0):.0f}°{' in this earthquake zone' if i.get('zone') else ''}. Make it flatter.")
+    if i.get("kind") not in (None, "gravity", "counterfort"):
+        err("kind", "Unknown kind of wall.")
+    if i.get("strip") and not i.get("stripWidth"):
+        err("stripWidth", "How wide is the loaded strip?")
     if i.get("drain") not in (None, "yes"):
         err("drain", "Choose whether drains are built.")
     if (i.get("water") or 0) > i["height"] + i["depth"]:
@@ -101,34 +120,66 @@ def validate(i: dict[str, Any]) -> list[dict[str, str]]:
 
 # ---------------------------------------------------------------- pressures
 
-def _ka(phi: float) -> float:
-    s = math.sin(math.radians(phi))
-    return (1 - s) / (1 + s)
+def _ka(phi: float, slope: float = 0.0) -> float:
+    """Sideways part of Rankine's push, for ground rising at `slope` degrees."""
+    if not slope:
+        s = math.sin(math.radians(phi))
+        return (1 - s) / (1 + s)
+    c = math.cos(math.radians(slope))
+    root = math.sqrt(max(c * c - math.cos(math.radians(phi)) ** 2, 0.0))
+    return c * c * (c - root) / (c + root)
+
+
+def _steepest(i) -> float:
+    """The steepest slope that still stands, in degrees, with a degree to spare."""
+    kh = ZONES.get(i.get("zone"), 0.0) / 2
+    return i["phi"] - math.degrees(math.atan(kh / (1 - kh / 2))) - 1
+
+
+@lru_cache(maxsize=4096)
+def _strip_push(q: float, a: float, w: float, h: float) -> tuple[float, float]:
+    """Push and its moment at depth h from a strip w wide, `a` behind the wall."""
+    n, p, m = 40, 0.0, 0.0
+    for k in range(n):
+        z = h * (k + 0.5) / n
+        t1, t2 = math.atan(a / z), math.atan((a + w) / z)
+        s = 2 * q / math.pi * ((t2 - t1) - math.sin(t2 - t1) * math.cos(t2 + t1)) * h / n
+        p, m = p + s, m + s * (h - z)
+    return p, m
+
+
+def _strip(i, case, h: float) -> tuple[float, float]:
+    if not i.get("strip") or h <= 0:
+        return 0.0, 0.0
+    p, m = _strip_push(i["strip"], i.get("stripFrom") or 0.0, i["stripWidth"], round(h, 4))
+    more = case["k"] / _ka(i["phi"], i.get("slope") or 0.0)
+    return p * more, m * more
 
 
 @lru_cache(maxsize=256)
-def _kae(phi: float, kh: float, kv: float, side: int = 1) -> float:
-    """Mononobe-Okabe, upright smooth wall, level ground; kv is positive up.
-    side -1 gives the ground's resistance instead of its push."""
-    p, a = math.radians(phi), math.atan(kh / (1 - kv))
-    root = math.sqrt(max(math.sin(p) * math.sin(p - a), 0.0) / math.cos(a)) if p > a else 0.0
-    return math.cos(p - a) ** 2 / (math.cos(a) ** 2 * (1 + side * root) ** 2)
+def _kae(phi: float, kh: float, kv: float, side: int = 1, slope: float = 0.0) -> float:
+    """Mononobe-Okabe on an upright plane, sideways part; kv is positive up. The
+    push runs along the slope. side -1 gives the ground's resistance instead."""
+    p, a, b = math.radians(phi), math.atan(kh / (1 - kv)), math.radians(slope)
+    root = math.sqrt(max(math.sin(p + b) * math.sin(p - a - b), 0.0) / (math.cos(a + b) * math.cos(b))) if p > a + b else 0.0
+    return math.cos(p - a) ** 2 * math.cos(b) / (math.cos(a) * math.cos(a + b) * (1 + side * root) ** 2)
 
 
 def _cases(i) -> list[dict[str, Any]]:
-    ka = _ka(i["phi"])
-    out = [{"name": "everyday loads", "eq": False, "k": ka, "kp": 1 / ka, "kh": 0.0, "kv": 0.0}]
+    slope = i.get("slope") or 0.0
+    ka = _ka(i["phi"], slope)
+    out = [{"name": "everyday loads", "eq": False, "k": ka, "kp": 1 / _ka(i["phi"]), "kh": 0.0, "kv": 0.0}]
     if i.get("zone"):
         kh = ZONES[i["zone"]] / 2
         for kv, way in ((kh / 2, "up"), (-kh / 2, "down")):
-            out.append({"name": f"earthquake, shaking {way}", "eq": True, "k": _kae(i["phi"], kh, kv) * (1 - kv), "kp": _kae(i["phi"], kh, kv, -1) * (1 - kv), "kh": kh, "kv": kv})
+            out.append({"name": f"earthquake, shaking {way}", "eq": True, "k": _kae(i["phi"], kh, kv, 1, slope) * (1 - kv), "kp": _kae(i["phi"], kh, kv, -1) * (1 - kv), "kh": kh, "kv": kv})
     return out
 
 
 def _push(i, case, h: float, top: float) -> tuple[float, float]:
     """Push (kN) and its moment (kN.m) at depth h below the ground behind;
     `top` is the depth of the water there."""
-    g, q, ka = i["gamma"], i.get("surcharge") or 0.0, _ka(i["phi"])
+    g, q, ka = i["gamma"], i.get("surcharge") or 0.0, _ka(i["phi"], i.get("slope") or 0.0)
     wet = max(h - top, 0.0)
     less = g - _floating(g)
     p = 0.5 * ka * g * h * h - 0.5 * ka * less * wet * wet + 0.5 * WATER_UNIT * wet * wet + ka * q * h
@@ -138,6 +189,20 @@ def _push(i, case, h: float, top: float) -> tuple[float, float]:
         p += more * (0.5 * g * h * h + q * h)
         m += more * (0.5 * g * h * h * h / 2 + q * h * h * 2 / 3)
     return p, m
+
+
+def _drag(i, h: float, top: float) -> float:
+    """How hard the earth on a slope pulls down on the plane it pushes on, kN."""
+    slope = i.get("slope") or 0.0
+    if not slope:
+        return 0.0
+    wet = max(h - top, 0.0)
+    return math.tan(math.radians(slope)) * _ka(i["phi"], slope) * (0.5 * i["gamma"] * h * h - 0.5 * (i["gamma"] - _floating(i["gamma"])) * wet * wet)
+
+
+def _rise(i, g) -> float:
+    """How much higher the ground is above the back of the heel than at the wall."""
+    return g["heel"] * math.tan(math.radians(i.get("slope") or 0.0))
 
 
 def _floating(g: float) -> float:
@@ -162,9 +227,9 @@ def standing_water(i) -> float:
 def _shape(i, s) -> dict[str, float]:
     """The sizes in metres and the depth of the water below the ground behind."""
     H = i["height"] + i["depth"]
-    return {"H": H, "stem": s["stem"] / 1000, "top": min(s["stem"], TOP if s["stem"] > 250 else s["stem"]) / 1000, "base": s["base"] / 1000, "B": s["B"] / 1000,
+    return {"H": H, "stem": s["stem"] / 1000, "top": (s.get("top") or min(s["stem"], TOP if s["stem"] > 250 else s["stem"])) / 1000, "base": s["base"] / 1000, "B": s["B"] / 1000,
             "toe": s["toe"] / 1000, "heel": (s["B"] - s["toe"] - s["stem"]) / 1000, "hs": H - s["base"] / 1000, "key": s["key"] / 1000,
-            "dry": H - standing_water(i)}
+            "dry": H - standing_water(i), "rib": s.get("rib", 0.0)}
 
 
 def _weights(i, g) -> list[dict[str, Any]]:
@@ -178,6 +243,11 @@ def _weights(i, g) -> list[dict[str, Any]]:
            {"name": "Wall, sloping part", "w": CONCRETE_UNIT * slope * g["hs"] / 2, "x": back - g["top"] - slope / 3, "y": g["base"] + g["hs"] / 3},
            {"name": "Base", "w": CONCRETE_UNIT * g["base"] * g["B"], "x": g["B"] / 2, "y": g["base"] / 2},
            {"name": "Earth on the heel", "w": earth * g["heel"], "x": g["B"] - g["heel"] / 2, "y": g["base"] + g["hs"] / 2}]
+    if i.get("slope"):
+        up = _rise(i, g)
+        out.append({"name": "Sloping earth", "w": i["gamma"] * g["heel"] * up / 2, "x": g["B"] - g["heel"] / 3, "y": g["H"] + up / 3})
+    if g["rib"]:  # ribs instead of earth; `rib` is their share of the length
+        out.append({"name": "Ribs, more than the earth they replace", "w": max(CONCRETE_UNIT - i["gamma"], 0.0) * g["rib"] * g["heel"] * g["hs"] / 2, "x": back + g["heel"] / 3, "y": g["base"] + g["hs"] / 3})
     if g["key"]:
         out.append({"name": "Key", "w": CONCRETE_UNIT * g["key"] * g["stem"], "x": back - g["stem"] / 2, "y": 0.0})
     return [x for x in out if x["w"] > 0]
@@ -186,8 +256,10 @@ def _weights(i, g) -> list[dict[str, Any]]:
 def _stability(i, g, case) -> dict[str, Any]:
     ws = _weights(i, g)
     lift = 1 - case["kv"]
-    W, Ms = lift * sum(x["w"] for x in ws), lift * sum(x["w"] * x["x"] for x in ws)
-    P, Mo = _push(i, case, g["H"], g["dry"])
+    up = _rise(i, g)
+    drag = _drag(i, g["H"] + up, g["dry"] + up)
+    W, Ms = lift * sum(x["w"] for x in ws) + drag, lift * sum(x["w"] * x["x"] for x in ws) + drag * g["B"]
+    P, Mo = (a + b for a, b in zip(_push(i, case, g["H"] + up, g["dry"] + up), _strip(i, case, g["H"])))
     if case["eq"]:
         P += case["kh"] * sum(x["w"] for x in ws)
         Mo += case["kh"] * sum(x["w"] * x["y"] for x in ws)
@@ -200,15 +272,22 @@ def _stability(i, g, case) -> dict[str, Any]:
     slide = (i["mu"] * (W - up) + passive) / P
     # On the soil: everything that can stand there
     cover = i["gamma"] * max(i["depth"] - g["base"], 0.0) * g["toe"]
-    q = (i.get("surcharge") or 0.0) * g["heel"]
+    q, at = (i.get("surcharge") or 0.0) * g["heel"], g["B"] - g["heel"] / 2
+    if i.get("strip"):
+        a = i.get("stripFrom") or 0.0
+        over_heel = max(min(a + i["stripWidth"], g["heel"]) - a, 0.0)
+        more = i["strip"] * over_heel
+        if more:
+            at = (q * at + more * (g["B"] - g["heel"] + a + over_heel / 2)) / (q + more)
+            q += more
     soil = []
     for load in ((0.0, q) if q else (0.0,)):
         N = W + cover + load - up
-        x = (Ms + cover * g["toe"] / 2 + load * (g["B"] - g["heel"] / 2) - upM - Mo) / N if N > 0 else -1.0
+        x = (Ms + cover * g["toe"] / 2 + load * at - upM - Mo) / N if N > 0 else -1.0
         e = g["B"] / 2 - x
         a, b = N / g["B"] * (1 + 6 * e / g["B"]), N / g["B"] * (1 - 6 * e / g["B"])
-        soil.append({"N": N, "x": x, "e": e, "qToe": a, "qHeel": b, "load": load, "case": case["name"]})
-    return {"case": case["name"], "eq": case["eq"], "kv": case["kv"], "W": W, "Ms": Ms, "P": P, "Mo": Mo, "uplift": up, "upliftM": upM, "passive": passive, "over": over, "slide": slide,
+        soil.append({"N": N, "x": x, "e": e, "qToe": a, "qHeel": b, "load": load, "case": case["name"], "eq": case["eq"]})
+    return {"case": case["name"], "eq": case["eq"], "kv": case["kv"], "W": W, "Ms": Ms, "drag": drag, "P": P, "Mo": Mo, "uplift": up, "upliftM": upM, "passive": passive, "over": over, "slide": slide,
             "needOver": OVERTURNING_EQ if case["eq"] else OVERTURNING, "needSlide": SLIDING_EQ if case["eq"] else SLIDING, "soil": soil}
 
 
@@ -259,7 +338,7 @@ def _spread(i, thick: float, percent: float, faces: int = 1) -> dict[str, Any]:
 
 def _stem_forces(i, g, case, z: float) -> tuple[float, float]:
     """Unfactored moment and shear in the wall, z m below its top."""
-    p, m = _push(i, case, z, g["dry"])
+    p, m = (a + b for a, b in zip(_push(i, case, z, g["dry"]), _strip(i, case, z)))
     if case["eq"]:  # the wall's own shaking
         t = g["top"] + (g["stem"] - g["top"]) * z / g["hs"]
         w1, w2 = CONCRETE_UNIT * g["top"] * z, CONCRETE_UNIT * (t - g["top"]) * z / 2
@@ -307,6 +386,8 @@ def _base_forces(i, g, rows) -> dict[str, float]:
     hw = g["H"] - g["dry"]
     for r in rows:
         kv = r["kv"]
+        # sloping ground: more earth towards the end of the heel, where it also pulls down
+        extra = (i["gamma"] * _rise(i, g) * (1 - kv) + 2 * r["drag"] / g["heel"]) if g["heel"] > 0 else 0.0
         for s in r["soil"]:
             # pressure upward at x from the toe, with the water's lift
             at = lambda x: s["qToe"] + (s["qHeel"] - s["qToe"]) * x / g["B"] + WATER_UNIT * hw * x / g["B"]  # noqa: B023,E731
@@ -318,8 +399,8 @@ def _base_forces(i, g, rows) -> dict[str, float]:
             c = at(n) - down
             out["toeV"] = max(out["toeV"], (a + c) / 2 * n)
             L = g["heel"]
-            top = (earth + own) * (1 - kv) + (i.get("surcharge") or 0.0 if s["load"] else 0.0)
-            a, b = top - at(g["B"]), top - at(g["B"] - L)
+            top = (earth + own) * (1 - kv) + ((i.get("surcharge") or 0.0) + (i.get("strip") or 0.0 if (i.get("stripFrom") or 0.0) < L else 0.0) if s["load"] else 0.0)
+            a, b = top + extra - at(g["B"]), top - at(g["B"] - L)
             out["heelM"] = max(out["heelM"], b * L * L / 2 + (a - b) * L * L / 3)
             out["heelV"] = max(out["heelV"], (a + b) / 2 * L)
     return {k: FACTOR * v for k, v in out.items()}
@@ -359,6 +440,7 @@ def _build(i, s, stem=None) -> dict[str, Any]:
          "front": _spread(i, g["stem"] * 1000, min_steel_percent(i["fy"])), "along": _spread(i, g["stem"] * 1000, 0.20, 2), "baseAlong": _spread(i, thick, min_steel_percent(i["fy"]))}
     r["steel"] = _steel(i, g, r)
     r["concrete"] = (g["stem"] + g["top"]) / 2 * g["hs"] + g["base"] * g["B"] + g["key"] * g["stem"]
+    r["dig"] = g["B"] * i["depth"] + g["key"] * g["stem"]
     r["cost"] = _cost(i, g, r["steel"])
     return r
 
@@ -482,6 +564,9 @@ def _width(i, cases, stem, base, toe, key, budget: float | None = None) -> int |
         if first >= budget:
             return None
         high = min(high, low + int((budget - first) / (cost(low + 1000) - first) * 1000 / STEP) * STEP)
+    if i.get("slope") and not ok(high):  # more heel also means more push, so too wide can fail
+        high = next((x for x in range(low, high, 4 * STEP) if ok(x)), high)
+        low = max(low, high - 4 * STEP)
     if not ok(high):
         return TOO_HARD if any(max(x["qToe"], x["qHeel"]) > 1.02 * i["sbc"] for r in rows(high) for x in r["soil"]) else None
     while high - low > STEP / 2:
@@ -498,8 +583,11 @@ def design_wall(inputs: dict[str, Any]) -> dict[str, Any]:
     r = _choose(i)
     ld = get_development_length(i["fck"], i["fy"], r["stemBars"]["dia"])
     r["leg"] = max(math.ceil((ld - (r["base"] - i["cover"] - 20)) / STEP) * STEP, 12 * r["stemBars"]["dia"])
-    r.update(ka=_ka(i["phi"]), kp=1 / _ka(i["phi"]), kae=max((c["k"] for c in _cases(i) if c["eq"]), default=None), weights=_weights(i, r["geometry"]),
+    r.update(ka=_ka(i["phi"], i.get("slope") or 0.0), kp=1 / _ka(i["phi"]), kae=max((c["k"] for c in _cases(i) if c["eq"]), default=None), weights=_weights(i, r["geometry"]),
              ld=ld, earthquake=bool(i.get("zone")), water=standing_water(i))
+    if r["rows"][0]["drag"]:
+        r["weights"].append({"name": "Pull of the sloping earth", "w": r["rows"][0]["drag"], "x": r["geometry"]["B"], "y": 0.0})
+    r["blocked"] = blocked(i, r["geometry"], _stability, _stands)
     r["checks"] = _checks(i, r)
     r["verdictBreakdown"] = breakdown(r["checks"], _GROUPS)
     r["verdict"], r["verdictReason"] = verdict(r["verdictBreakdown"], "wall")
@@ -508,10 +596,21 @@ def design_wall(inputs: dict[str, Any]) -> dict[str, Any]:
     return r
 
 
-def _checks(i, r) -> dict[str, dict[str, Any]]:
+def blocked(i, g, stability, stands) -> dict[str, Any] | None:
+    """How the wall would stand with its drains blocked and all the water behind it."""
+    if i.get("drain") != "yes" or not i.get("water"):
+        return None
+    full = {**i, "drain": None}
+    rows = [stability(full, {**g, "dry": g["H"] - i["water"]}, c) for c in _cases(i)]
+    w, s = (min(rows, key=lambda x, k=k, n=n: x[k] / x[n]) for k, n in (("over", "needOver"), ("slide", "needSlide")))
+    return {"over": w["over"], "slide": s["slide"], "falls": min(x[k] for x in rows for k in ("over", "slide")) < 1.0, "stands": stands(i, rows)}
+
+
+def standing_checks(i, r, wider: str = "Make the base wider.") -> dict[str, dict[str, Any]]:
+    """Tipping, sliding and the soil, for every kind of wall."""
     c: dict[str, dict[str, Any]] = {}
-    for key, name, short, clause, text in (("over", "Safety against tipping over", "Tipping over", "IS 456 Cl. 20.1, IS 14458-2", "Make the base wider."),
-                                           ("slide", "Safety against sliding", "Sliding", "IS 456 Cl. 20.2, IS 14458-2", "Make the base wider or add a key under it.")):
+    for key, name, short, clause, text in (("over", "Safety against tipping over", "Tipping over", "IS 456 Cl. 20.1, IS 14458-2", wider),
+                                           ("slide", "Safety against sliding", "Sliding", "IS 456 Cl. 20.2, IS 14458-2", wider if r.get("kind") == "gravity" else "Make the base wider or add a key under it.")):
         need = "needOver" if key == "over" else "needSlide"
         w = min(r["rows"], key=lambda x: x[key] / x[need])
         c["overturning" if key == "over" else "sliding"] = _check(f"{name} ({clause})", short, w[need], w[key], w[key] >= w[need] - 1e-9, "times", "\u2265",
@@ -522,8 +621,13 @@ def _checks(i, r) -> dict[str, dict[str, Any]]:
     high, low = max(hi["qToe"], hi["qHeel"]), min(lo["qToe"], lo["qHeel"])
     r["pressure"] = {"high": high, "low": low, "case": hi["case"], "toe": hi["qToe"], "heel": hi["qHeel"]}
     c["soilPressure"] = _check("Pressure on the soil \u2264 safe bearing capacity", "Soil pressure", i["sbc"], high, high <= i["sbc"] * (1 + 1e-9), "kN/m\u00b2", "\u2264",
-                               f"Worst case: {hi['case']}.", "Make the base wider.")
-    c["uplift"] = _check("The whole base presses on the soil", "No lifting", 0.0, low, low >= -1e-9, "kN/m\u00b2", "\u2265", f"Lowest pressure, {lo['case']}.", "Make the base wider.")
+                               f"Worst case: {hi['case']}.", wider)
+    c["uplift"] = _check("The whole base presses on the soil", "No lifting", 0.0, low, low >= -1e-9, "kN/m\u00b2", "\u2265", f"Lowest pressure, {lo['case']}.", wider)
+    return c
+
+
+def _checks(i, r) -> dict[str, dict[str, Any]]:
+    c = standing_checks(i, r)
     parts = (("Stem", "wall", "stemBars", "Make the wall thicker."), ("Toe", "toe", "toeBars", "Make the base thicker."), ("Heel", "heel", "heelBars", "Make the base thicker."))
     for key, name, bars, text in parts:
         b = r[bars]
@@ -542,6 +646,11 @@ def _checks(i, r) -> dict[str, dict[str, Any]]:
                                b["astProvided"] >= b["astMin"] * (1 - 1e-9), "mm\u00b2/m", "\u2265")
     for key, name, need, have, text in _grips(i, r):
         c[f"anchorage{key}"] = _check(f"Grip of the {name} (Cl. 26.2.1)", f"Grip, {key.lower()}", need, have, have >= need, "mm", "\u2265", None, text)
+    cover_checks(i, c)
+    return c
+
+
+def cover_checks(i, c) -> None:
     grade, need = MIN_RC_GRADE, 50.0
     if i.get("exposure"):
         table, grade = EXPOSURE[i["exposure"]]
@@ -549,7 +658,6 @@ def _checks(i, r) -> dict[str, dict[str, Any]]:
     c["nominalCover"] = _check("Nominal cover against earth (Cl. 26.4.2.2)", "Cover", need, i["cover"], i["cover"] >= need, "mm", "\u2265", None, f"Increase the cover to at least {need:.0f} mm.")
     c["concreteGrade"] = _check("Concrete grade (Table 5)" if i.get("exposure") else "Concrete grade (Cl. 6.1.2)", "Concrete grade", grade, i["fck"], i["fck"] >= grade, "N/mm\u00b2",
                                 "\u2265", None, f"Use M{grade} or better.")
-    return c
 
 
 _GROUPS = [("Tipping over", "overturning"), ("Sliding", "sliding"), ("Soil", ("soil", "uplift")), ("Bending", "bending"), ("Shear", "shear"),

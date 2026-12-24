@@ -196,18 +196,32 @@ function footingSummary(data: FootingResponse): Row[] {
 
 function wallSummary(data: WallResponse): Row[] {
   const { input: i, result: r } = data
-  return [
-    ['Heights', `${num(i.height)} m of earth held, base ${num(i.depth)} m deep`],
-    ['Wall', `${num(r.stem, 0)} mm at the foot, ${num(r.top, 0)} mm at the top`],
-    ['Base', `${num(r.B, 0)} wide x ${num(r.base, 0)} mm thick, ${num(r.toe, 0)} mm in front`],
-    ['Key', r.key ? `${num(r.key, 0)} mm deep, ${num(r.stem, 0)} mm wide` : 'none'],
-    ['Materials', `M${i.fck}, Fe${i.fy}, cover ${num(i.cover, 0)} mm`],
-    ['Earth', `${num(i.gamma)} kN/m3, ${num(i.phi, 0)} degrees, friction ${num(i.mu)}`],
-    ['Load and water behind', `${num(i.surcharge ?? 0)} kN/m2, water ${num(i.water ?? 0)} m`],
-    ['Earthquake', i.zone ? `zone ${i.zone}` : 'not included'],
-    ['Soil', `safe ${num(i.sbc, 0)}, highest ${num(r.pressure.high, 0)} kN/m2`],
+  const own: Row[] = r.kind === 'gravity' ? [
+    ['Kind', 'gravity wall, plain concrete without bars'],
+    ['Wall', `${num(r.top, 0)} mm at the top, ${num(r.B, 0)} mm at the bottom`],
+  ] : r.kind === 'counterfort' ? [
+    ['Kind', `counterfort wall, ribs ${num(r.rib ?? 0, 0)} mm every ${num((r.span ?? 0) / 1000)} m`],
+    ['Wall', `${num(r.stem, 0)} mm thick`],
+  ] : [['Wall', `${num(r.stem, 0)} mm at the foot, ${num(r.top, 0)} mm at the top`]]
+  if (r.kind !== 'gravity') own.push(['Base', `${num(r.B, 0)} wide x ${num(r.base, 0)} mm thick, ${num(r.toe, 0)} mm in front`], ['Key', r.key ? `${num(r.key, 0)} mm deep, ${num(r.stem, 0)} mm wide` : 'none'])
+  const bars: Row[] = r.kind === 'gravity' ? [] : r.kind === 'counterfort' ? [
+    ['Rib bars and ties', pdfText(`${r.ribBars?.notation ?? 'do not fit'}; level ${r.levelTies?.notation}; upright ${r.uprightTies?.notation}`)],
+    ['Bars along the wall', pdfText(`${r.stemBars.notation}, both faces`)],
+    ['Toe and heel bars', pdfText(`${r.toeBars.notation}; ${r.heelBars.notation}`)],
+  ] : [
     ['Main wall bars', pdfText(r.stemBars.notation + (r.stemBars.stop ? `, every second one stops at ${num(r.stemBars.stop, 0)} mm` : ''))],
     ['Toe and heel bars', pdfText(`${r.toeBars.notation}; ${r.heelBars.notation}`)],
+  ]
+  return [
+    ['Heights', `${num(i.height)} m of earth held, base ${num(i.depth)} m deep`],
+    ...own,
+    ['Materials', r.kind === 'gravity' ? `M${i.fck}, no steel` : `M${i.fck}, Fe${i.fy}, cover ${num(i.cover, 0)} mm`],
+    ['Earth', `${num(i.gamma)} kN/m3, ${num(i.phi, 0)} degrees, friction ${num(i.mu)}`],
+    ['Load and water behind', `${num(i.surcharge ?? 0)} kN/m2, water ${num(i.water ?? 0)} m${i.slope ? `, ground sloping ${num(i.slope)} degrees` : ''}${i.strip ? `, strip of ${num(i.strip)} kN/m2, ${num(i.stripWidth ?? 0)} m wide, ${num(i.stripFrom ?? 0)} m behind` : ''}`],
+    ['Earthquake', i.zone ? `zone ${i.zone}` : 'not included'],
+    ['Soil', `safe ${num(i.sbc, 0)}, highest ${num(r.pressure.high, 0)} kN/m2`],
+    ...bars,
+    ...data.ground.filter((g) => g.state === 'open').map((g): Row => [`Not checked: ${g.name.toLowerCase()}`, pdfText(g.text)]),
   ]
 }
 
