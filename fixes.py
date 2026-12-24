@@ -26,7 +26,7 @@ import layout
 SPACING = {"usual": ("Set the columns out again, balanced", "following the rooms, about 4 m apart"),
            "fewer": ("Set out fewer columns, with larger beams", "about 5.5 m apart"),
            "closer": ("Set out more columns, with shorter beams", "about 3 m apart")}
-KIND = {"slab": "slab", "balcony": "balcony", "beam": "beam", "column": "column", "footing": "footing", "tie": "beam in the ground", "stair": "stair"}
+KIND = {"slab": "slab", "balcony": "balcony", "beam": "beam", "column": "column", "footing": "footing", "tie": "beam in the ground", "stair": "stair", "lift": "lift"}
 MOST = 12  # problems listed one by one
 
 
@@ -75,7 +75,11 @@ def rearranged(b: dict[str, Any], spacing: layout.Spacing) -> dict[str, Any] | N
         x, y = (lines[k][(i, j)[k]] + 0.05 for k in (0, 1))
         cell = [max(n for n, v in enumerate(new[k][:-1]) if v <= at) for k, at in ((0, x), (1, y))]
         stairs.append([*cell, s, *how])
-    out = {**got, "stairs": stairs, "balconies": balconies, "splits": [], "partitions": [], "sizes": {}, "tieSet": []}
+    lifts = []
+    for i, j, *how in b.get("lifts") or []:
+        x, y = (lines[k][(i, j)[k]] + 0.05 for k in (0, 1))
+        lifts.append([max(n for n, v in enumerate(new[k][:-1]) if v <= at) for k, at in ((0, x), (1, y))] + how)
+    out = {**got, "stairs": stairs, "lifts": lifts, "balconies": balconies, "splits": [], "partitions": [], "sizes": {}, "tieSet": []}
     if b.get("partitions"):  # walls placed by hand are spread over the floor, by the floor with the most
         room = {s: sum(b["xs"][i] * b["ys"][j] for (i, j), h in tall.items() if h >= s) for s in range(1, b["floors"] + 1)}
         metres: dict[int, float] = {}
@@ -115,10 +119,10 @@ class _Tries:
 def _name(p: dict[str, Any]) -> str:
     name = p["id"].split("/")[0]
     if p["id"].endswith("/b") and p["kind"] == "slab":
-        return f"The floor beside the stair in {name}"
+        return f"The floor beside the stair or lift in {name}"
     if p["kind"] == "footing":
         return f"The footing of {name}"
-    if p["kind"] in ("tie", "stair"):
+    if p["kind"] in ("tie", "stair", "lift"):
         return f"{p['title']} {name}"
     return f"The extra beam in {name}" if p["id"].endswith("/s") else f"{KIND[p['kind']].capitalize()} {name}"
 
@@ -211,7 +215,22 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
                        "why": f"The footings of {c['a']} and {c['b']} {'overlap by ' + str(-c['gap']) if c['gap'] < 0 else 'are only ' + str(c['gap'])} mm{'' if c['gap'] < 0 else ' apart'}. Each would pass on its own, but they cannot both be built."})
         change["foot"] = "auto"
         steps.append("Shared footings where single ones touch")
-    # 3. What no size can put right
+    # 3. Footings in the way of a lift pit. Deeper ones can grow, so look twice.
+    pits = [p for p in now["bad"] if p.get("needs")]
+    if pits:
+        deep, then = max(p["needs"] for p in pits), None
+        for _ in range(3):
+            then = tries({"footDepth": deep})
+            more = [p["needs"] for p in then["bad"] if p.get("needs")] if then else []
+            if not more:
+                break
+            deep = max(more)
+        if then:
+            issues.append({"title": "The lift pit and the footings are in the same place", "why": pits[0]["reason"], "part": {"kind": "lift", "id": pits[0]["id"]},
+                           "options": [_option(f"Put the footings {deep:g} m deep", "They then lie under the pit. It costs more digging and longer columns in the ground.", now, then)]})
+            change["footDepth"] = deep
+            steps.append(f"Footings {deep:g} m deep, under the lift pit")
+    # 4. What no size can put right
     then = tries(change) if change else now
     stuck = then["bad"]
     plan = then

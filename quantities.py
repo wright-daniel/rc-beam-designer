@@ -96,7 +96,7 @@ def _edge(b: dict[str, Any], cells: set[tuple[int, int]]) -> float:
 def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, Any]:
     """Concrete in m3, shuttering in m2 and steel in kg by diameter, for each kind of part."""
     of = {(p["kind"], p["id"]): p for p in parts}
-    kinds = {k: {"concrete": 0.0, "form": 0.0, "steel": {}} for k in ("slab", "beam", "column", "footing", "bed", "tie", "stair")}
+    kinds = {k: {"concrete": 0.0, "form": 0.0, "steel": {}} for k in ("slab", "beam", "column", "footing", "bed", "tie", "stair", "lift")}
 
     def count(kind: str, concrete: float, form: float, steel: Steel, times: float = 1.0) -> None:
         kinds[kind]["concrete"] += concrete
@@ -122,6 +122,14 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
                 concrete, form = concrete + wide * below * one["across"], form + 2 * below * one["across"]
                 _add(steel, kg["beam"])
             count("stair", concrete, form, steel)
+    for one in r["lifts"]:
+        (i, j), (i2, j2) = one["room"]
+        for k in one["levels"]:
+            holes[(tuple(one["bay"]), k["level"])] = one["zone"] * one["run"], one["across"] * one["run"]
+            cells.setdefault(k["level"], set()).update((x, y) for x in range(i, i2 + 1) for y in range(j, j2 + 1))
+        p = of["lift", one["id"]]
+        count("lift", sum(p["concrete"].values()), p["form"], p.get("kg") or {})
+        count("bed", (p["outer"][0] + 2 * BED_LIP) * (p["outer"][1] + 2 * BED_LIP) * BED, 0.0, {})
     for s in r["slabs"]:
         if s.get("strip"):
             area = s["lx"] * s["ly"] * len(s["levels"])
@@ -179,7 +187,7 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
 PIT = 0.3  # m to work in, on each side of the levelling concrete or a beam in the ground
 
 
-def earth(r: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, float]:
+def earth(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, float]:
     """m3 of soil, as it lies in the ground: dug out, put back, and left over.
 
     Pits have upright sides. Where two of them meet the ground is counted once, to the deeper one.
@@ -190,21 +198,28 @@ def earth(r: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, float]:
     for p in parts:
         if p["kind"] != "footing" or not p.get("rect") or not p.get("levels"):
             continue
-        a, b, c, d = p["rect"]
+        left, top, right, bottom = p["rect"]
         out = BED_LIP + PIT
-        pits.append((a - out, b - out, c + out, d + out, -p["levels"]["bed"]))
-        long, wide = c - a, d - b
+        pits.append((left - out, top - out, right + out, bottom + out, -p["levels"]["bed"]))
+        long, wide = right - left, bottom - top
         built += long * wide * p["thick"] / 1000 + (long + 2 * BED_LIP) * (wide + 2 * BED_LIP) * BED
         thick.update({name: p["thick"] / 1000 for name in p.get("columns") or []})
     for c in r["columns"]:
         built += (c["size"] / 1000) ** 2 * max(r["footDepth"] - thick.get(c["id"], 0.0), 0.0)
+    for p in parts:
+        if p["kind"] == "lift":
+            left, top, right, bottom = p["rect"]
+            out = BED_LIP + PIT
+            pits.append((left - out, top - out, right + out, bottom + out, p["low"]))
+            built += (right - left) * (bottom - top) * p["low"]
     at = {tuple(c["at"]): c for c in r["columns"]}
+    place = lambda e: (sum(b["xs"][:e[0]]), sum(b["ys"][:e[1]]))  # noqa: E731
     for t in r["ties"]:
         low, high = -t["levels"]["bottom"], -t["levels"]["top"]
         if low <= 0:
             continue
         ends = sorted((tuple(t["from"]), tuple(t["to"])))
-        (x1, y1), (x2, y2) = ends
+        (x1, y1), (x2, y2) = map(place, ends)
         half = t["b"] / 2000 + PIT
         pits.append((x1, y1 - half, x2, y2 + half, low) if y1 == y2 else (x1 - half, y1, x2 + half, y2, low))
         clear = t["span"] - sum(at[e]["size"] for e in ends if e in at) / 2000
@@ -212,10 +227,10 @@ def earth(r: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, float]:
     xs = sorted({x for p in pits for x in (p[0], p[2])})
     ys = sorted({y for p in pits for y in (p[1], p[3])})
     dug = 0.0
-    for a, c in zip(xs, xs[1:]):
-        row = [p for p in pits if p[0] <= a and p[2] >= c]
-        for b, d in zip(ys, ys[1:]):
-            dug += (c - a) * (d - b) * max((p[4] for p in row if p[1] <= b and p[3] >= d), default=0.0)
+    for left, right in zip(xs, xs[1:]):
+        row = [p for p in pits if p[0] <= left and p[2] >= right]
+        for top, bottom in zip(ys, ys[1:]):
+            dug += (right - left) * (bottom - top) * max((p[4] for p in row if p[1] <= top and p[3] >= bottom), default=0.0)
     return {"dug": dug, "back": max(dug - built, 0.0), "left": min(built, dug)}
 
 

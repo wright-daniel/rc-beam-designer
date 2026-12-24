@@ -3,13 +3,14 @@
 // plan, a beam plan for each different floor, sections, and schedules of every
 // size and its bars. Made from the design that is on the screen.
 
-import type { BuildingDesign, BuildingInput, Part, ReportMeta, Stair } from './api'
+import type { BuildingDesign, BuildingInput, Lift, Part, ReportMeta, Stair } from './api'
 import { barText, beamCross, beamSide, columnCross, columnSide, placeOf } from './barDrawing'
 import type { Cross, Side, Tall } from './barDrawing'
 import { memberName, num, pdfText, today } from './browserExports'
 import { cutOf, level } from './footingSection'
 import type { FootingCut } from './footingSection'
 import { floorName } from './grid'
+import { wellLines } from './liftDrawing'
 import { floorLeft, pieces, planLines } from './stairShape'
 import { beamEnds, columnLines, gridAt, gridLines, layouts, onColumns, storeyNames } from './planLines'
 
@@ -99,7 +100,7 @@ class Drawing {
 
 /** Parts that are built alike: same size, same bars. */
 interface Type { mark: string; parts: Part[] }
-const MARKS: [Type['mark'], Part['kind'][]][] = [['SL', ['slab', 'balcony']], ['BM', ['beam']], ['CL', ['column']], ['FT', ['footing']], ['GB', ['tie']], ['ST', ['stair']]]
+const MARKS: [Type['mark'], Part['kind'][]][] = [['SL', ['slab', 'balcony']], ['BM', ['beam']], ['CL', ['column']], ['FT', ['footing']], ['GB', ['tie']], ['ST', ['stair']], ['LF', ['lift']]]
 
 export function typesOf(parts: Part[]): Type[] {
   return MARKS.flatMap(([mark, kinds]) => {
@@ -200,6 +201,30 @@ function stairSection(d: Drawing, st: Stair, x: number, y: number) {
   d.size([x + a * 1000, y], [x + b * 1000, y], -700, SMALL, `${g.flights[0]} steps, ${Math.round((b - a) * 1000)}`)
   if (g.landing) d.size([x + (g.kind === 'dog' ? a * 1000 - g.landing * 1000 : b * 1000), y], [x + (g.kind === 'dog' ? a * 1000 : (b + g.landing) * 1000), y], -700, SMALL)
   d.size([x + run, y], [x + run, y + high], 900)
+}
+
+/** A lift well cut from back to front at full size, with the ground at y and the clear inside from x. */
+function liftSection(d: Drawing, l: Lift, p: Part, tall: number[], x: number, y: number) {
+  const deep = l.well[1] * 1000, floor = p.floor ?? 200, pit = -l.pit * 1000
+  const box = (layer: Layer, u1: number, v1: number, u2: number, v2: number) => d.rect(layer, x + u1, y + v1, x + u2, y + v2)
+  box('GROUND_BEAMS', -200, pit - floor, deep + 200, pit)
+  for (const u of [-200, deep]) box('GROUND_BEAMS', u, pit, u + 200, 0)
+  let at = 0
+  for (const h of tall.slice(0, l.levels.length)) {
+    d.line('SECTIONS', [x - 600, y + at], [x + deep + 900, y + at], 'CENTER')
+    const next = at + h * 1000
+    box('STAIRS', -230, at, 0, next)
+    box('STAIRS', deep, at + 2100, deep + 230, next)
+    d.size([x + deep, y + at], [x + deep, y + next], 1100)
+    at = next
+  }
+  d.line('SECTIONS', [x - 600, y + at], [x + deep + 900, y + at], 'CENTER')
+  const top = at + l.up * 1000
+  if (l.up > 0.01) for (const u of [-230, deep]) box('STAIRS', u, at, u + 230, top)
+  box('SLABS', -230, top, deep + 230, top + 150)
+  d.size([x, y + pit], [x, y], -900)
+  d.size([x, y + pit - floor], [x + deep, y + pit - floor], -500, SMALL)
+  if (l.up > 0.01) d.size([x + deep, y + at], [x + deep, y + top], 1100)
 }
 
 /** A ruled table with its top left corner at (x, y). Returns its width and height. */
@@ -311,7 +336,7 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
   for (const storeys of layouts(design)) {
     x += step
     const level = storeys[0]
-    grid(x, `BEAMS AND SLAB OVER THE ${storeyNames(storeys).toUpperCase()}`, `BM: beam, width x depth. SL: slab.${loads.stairs.some((s) => s.levels.some((l) => l.level === level)) ? ' ST: stair, with its opening.' : ''}`)
+    grid(x, `BEAMS AND SLAB OVER THE ${storeyNames(storeys).toUpperCase()}`, `BM: beam, width x depth. SL: slab.${loads.stairs.some((s) => s.levels.some((l) => l.level === level)) ? ' ST: stair, with its opening.' : ''}${loads.lifts.length ? ' LF: lift, with its opening.' : ''}`)
     for (const b of loads.beams.filter((b) => b.levels.some((l) => l.level === level))) {
       const ends = beamEnds(b, input, level)
       if (!ends) continue
@@ -336,7 +361,7 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
         const [[i, j], [p, q]] = a.room
         for (let m = i; m <= p; m++) for (let n = j; n <= q; n++) cells.add(`${m},${n}`)
         const slab = part('slab', s.id)
-        const st = loads.stairs.find((st) => String(st.room) === String(a.room) && st.levels.some((l) => l.level === level))
+        const st = [...loads.stairs, ...loads.lifts].find((st) => String(st.room) === String(a.room) && st.levels.some((l) => l.level === level))
         if (st) { // the largest piece of floor beside the opening
           const [left] = floorLeft(st, gridLines(input.xs), gridLines(input.ys)).sort((a, b) => (b[2] - b[0]) * (b[3] - b[1]) - (a[2] - a[0]) * (a[3] - a[1]))
           if (left) d.text(layerOf(slab, 'SLABS'), [x + 500 * (left[0] + left[2]), -500 * (left[1] + left[3])], TEXT, `${slab ? markOf.get(slab) : ''}, ${loads.slab} mm`, 'middle', left[2] - left[0] < 2 ? 90 : 0)
@@ -358,6 +383,16 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
       const box = flat ? [u, before ? v - out : v, u2, before ? v : v + out] : [before ? u : u - out, v2, before ? u + out : u, v]
       d.rect(layer, box[0], box[1], box[2], box[3])
       d.text(layer, [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], SMALL, `${p ? markOf.get(p) : ''}, ${b.D} mm`, 'middle', flat ? 0 : 90)
+    }
+    for (const l of loads.lifts.filter((l) => l.levels.some((v) => v.level === level))) {
+      const p = part('lift', l.id)
+      const layer = layerOf(p, 'STAIRS')
+      const { opening, inside, car } = wellLines(l, gridLines(input.xs), gridLines(input.ys))
+      const box = ([a, b, c, e]: number[]) => d.rect(layer, x + a * 1000, -e * 1000, x + c * 1000, -b * 1000)
+      for (const b of [opening, inside, car]) box(b)
+      d.line(layer, [x + car[0] * 1000, -car[1] * 1000], [x + car[2] * 1000, -car[3] * 1000])
+      d.line(layer, [x + car[2] * 1000, -car[1] * 1000], [x + car[0] * 1000, -car[3] * 1000])
+      d.text(layer, [x + 500 * (inside[0] + inside[2]), -1000 * inside[1] - SMALL * 1.4], SMALL, p ? markOf.get(p) ?? '' : '', 'middle')
     }
     for (const st of loads.stairs) {
       const on = st.levels.find((l) => l.level === level)
@@ -388,7 +423,7 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
   line('FIRST DESIGN, NOT FOR CONSTRUCTION until a structural engineer has checked it.', 'ATTENTION')
   if (bad) line(`${bad} of ${parts.length} parts need attention. They are red here, and must be put right first.`, 'ATTENTION')
   line(`Concrete M${input.fck ?? 25}, steel Fe${input.fy ?? 500}. Clear cover: slabs 20, beams 30, columns 40, footings 50. Safe soil pressure ${num(loads.ground.sbc, 0)} kN/m2${loads.ground.source === 'report' ? '' : ', NOT from a soil report'}.`)
-  line(`Floor heights: ${loads.tall.map((h, k) => `${floorName(k + 1).toLowerCase()} ${num(h * 1000, 0)}`).join(', ')}. Not included: water tanks, lifts and wind.`)
+  line(`Floor heights: ${loads.tall.map((h, k) => `${floorName(k + 1).toLowerCase()} ${num(h * 1000, 0)}`).join(', ')}. Not included: water tanks and wind.`)
   y -= 1500
 
   const of = (mark: string) => types.filter((t) => t.mark.startsWith(mark))
@@ -480,6 +515,21 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
       stairSection(d, t.st, 900, base)
       t.parts[0].bars.forEach((b, k) => d.text('TEXT', [g.run * 1000 + 3500, y - 900 - k * SMALL * 2], SMALL, `${b.label}: ${b.text}`))
       y = Math.min(base - 1700, y - 900 - t.parts[0].bars.length * SMALL * 2 - 800)
+    }
+    y -= 800
+  }
+
+  const wells = of('LF').flatMap((t) => { const l = loads.lifts.find((l) => l.id === t.parts[0].id); return l ? [{ ...t, l }] : [] })
+  if (wells.length) {
+    d.text('TEXT', [0, y], TITLE, 'LIFT SECTIONS, FULL SIZE')
+    y -= 900
+    for (const t of wells) {
+      d.text('TEXT', [0, y], TEXT, `${t.mark}: lift for ${t.l.people}, rooms ${t.parts.map((p) => p.id.split('/')[0]).join(', ')}`)
+      const high = loads.tall.slice(0, t.l.levels.length).reduce((a, b) => a + b, 0) + t.l.up
+      const base = y - 1100 - high * 1000
+      liftSection(d, t.l, t.parts[0], loads.tall, 1800, base)
+      t.parts[0].bars.forEach((b, k) => d.text('TEXT', [t.l.well[1] * 1000 + 4600, y - 900 - k * SMALL * 2], SMALL, `${b.label}: ${b.text}`))
+      y = base - t.l.pit * 1000 - 2200
     }
     y -= 800
   }

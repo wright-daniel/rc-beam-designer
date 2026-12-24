@@ -174,11 +174,11 @@ export function estimate(q: Quantities, form: Form, today: string): Estimate {
     { material: lean.sundries, equipment: lean.vibrator + (mix === 'site' ? lean.plant : 0) }, `CPWD ${lean.item}`, all.concrete)
   const extras = { material: place.sundries + (mix === 'site' ? recipe!.additive : 0) }
   const plant = mix === 'site' ? recipe!.plant : 0
-  add('low', `${grade} concrete up to the ground`, 'm³', 1, m3('footing', 'tie'), percent.spill, concrete, crew, { ...extras, equipment: place.pump + place.vibrator + plant }, `CPWD ${place.items}`, all.concrete)
+  add('low', `${grade} concrete up to the ground`, 'm³', 1, m3('footing', 'tie', 'lift'), percent.spill, concrete, crew, { ...extras, equipment: place.pump + place.vibrator + plant }, `CPWD ${place.items}`, all.concrete)
   add('high', `${grade} concrete above the ground`, 'm³', 1, m3('column', 'beam', 'slab', 'stair'), percent.spill, concrete, crew, { ...extras, equipment: place.pumpHigh + place.vibrator + plant }, `CPWD ${place.items}`, all.concrete)
   const kg = sum(q.kinds.flatMap((k) => k.steel.map((s) => s.kg)))
   add('steel', 'Steel bars, cut, bent and tied', 'kg', 0, kg, percent.laps, [{ key: 'steel', amount: 1 }], [{ key: 'bender', amount: W.steel.bender }, { key: 'helper', amount: W.steel.helper }], { material: W.steel.sundries }, `CPWD ${W.steel.item}`, all.steel)
-  for (const [id, name, kinds] of [['footing', 'footings', ['footing', 'bed']], ['column', 'columns', ['column']], ['beam', 'beams', ['beam', 'tie']], ['slab', 'slabs', ['slab']], ['stair', 'stairs', ['stair']]] as const) {
+  for (const [id, name, kinds] of [['footing', q.kinds.some((k) => k.kind === 'lift' && k.form) ? 'footings and the lift pit' : 'footings', ['footing', 'bed', 'lift']], ['column', 'columns', ['column']], ['beam', 'beams', ['beam', 'tie']], ['slab', 'slabs', ['slab']], ['stair', 'stairs', ['stair']]] as const) {
     const f = W.form[id]
     add(`form-${id}`, `Shuttering of ${name}`, 'm²', 0, sum(of(...kinds).map((k) => k.form)), 0, [], [{ key: 'carpenter', amount: f.carpenter }, { key: 'helper', amount: f.helper }], { material: f.money }, `CPWD ${f.item}`, all.form)
   }
@@ -223,7 +223,7 @@ export function estimate(q: Quantities, form: Form, today: string): Estimate {
   return { items, shopping, missing, material, labour, equipment, allIn, waste, delivery, overhead, tax, contingency, total,
     low: Math.max(total + down * load - wasted, 0), high: total + up * load + wasted, fromPrices: ((up - down) / 2) * load, fromAmounts: wasted,
     percent, mix, guesses, grade: q.fck, place: placeOf(form),
-    notes: ['Not in this cost: walls, plaster, paint, flooring, doors, windows, water, drains, wiring, railings, the design fee and permits.',
+    notes: ['Not in this cost: walls, plaster, paint, flooring, doors, windows, water, drains, wiring, railings, the lift itself and the walls of its well, the design fee and permits.',
       'Digging leaves 0.3 m to work in around each footing, with upright sides. Taking away the soil that is left over is not counted.',
       'Work for one unit comes from the CPWD Delhi Analysis of Rates 2023.'] }
 }

@@ -339,7 +339,7 @@ export interface BuildingInput {
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
   heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
-  stairs: (number | string)[][]; ties: string; tieSet: (number | string)[][]
+  stairs: (number | string)[][]; lifts: (number | string)[][]; ties: string; tieSet: (number | string)[][]
   wallOut: number | null; wallIn: number | null; inner: string; fck: number; fy: number; foot: string
   /** Free ground outside the faces of the outermost columns, up to the plot line, in m: left, top, right, bottom. null: plenty. */
   edges: (number | null)[]
@@ -372,7 +372,7 @@ export type Detail = { over?: number | null; ld?: number; legs?: number; link: n
 
 /** One part of the building after its full design. A footing has the id of its column and "/f". */
 export interface Part {
-  id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing' | 'tie' | 'stair'; storey?: number
+  id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing' | 'tie' | 'stair' | 'lift'; storey?: number
   /** Sized by the user. */
   mine: boolean
   state: 'ok' | 'check' | 'fail'; big: boolean; verdict: Status; reason: string; size: string; use: number | null
@@ -391,6 +391,8 @@ export interface Part {
   thick?: number; levels?: { top: number; bottom: number; bed: number }
   /** Beams in the ground and stairs: what they are, and why a beam is there. */
   title?: string; why?: string
+  /** Lifts: thickness of the pit floor in mm, and how deep the footings must go to pass under the pit, in m. */
+  floor?: number; needs?: number
   /** Beams in the ground, with load factors: kN·m and kN. */
   forces?: { sag: number; hog: number; shear: number; axial: number }
 }
@@ -405,6 +407,11 @@ export type Wall = 'top' | 'bottom' | 'left' | 'right'
 export interface Stair {
   id: string; bay: Spot; room: [Spot, Spot]; kind: 'dog' | 'straight'; end: Wall; side: 0 | 1; waist: number; beam: [number, number]; start: number; zone: number; run: number; whole: boolean
   levels: { level: number; geometry: StairShape }[]
+}
+/** A lift (lift.py). end: the wall behind it, opposite the door. car and well: across x front to back, clear, in m. over: from the top floor to the slab over the well. up: how far the well sticks out of the roof. */
+export interface Lift {
+  id: string; bay: Spot; room: [Spot, Spot]; end: Wall; side: 0 | 1; start: number; zone: number; run: number; whole: boolean
+  people: number; kg: number; car: [number, number]; well: [number, number]; pit: number; over: number; up: number; levels: { level: number }[]
 }
 /** A beam between columns in the ground. at: direction and first grid point. */
 export interface GroundBeam {
@@ -443,6 +450,7 @@ export interface BuildingLoads {
   earthquake: { weight: number; zone: string; x: { force: number; share: number }; y: { force: number; share: number } }
   total: Load & { area: number; perArea: number; concrete: number }
   stairs: Stair[]
+  lifts: Lift[]
   ties: GroundBeam[]
   /** Columns side by side with no beam between them in the ground. possible: one can be placed. */
   untied: { from: Spot; to: Spot; at: ['x' | 'y', number, number]; want: string | null; why: string; possible: boolean }[]
@@ -460,7 +468,7 @@ export interface BuildingLoads {
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */
 export interface Quantities {
-  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed' | 'tie' | 'stair'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
+  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed' | 'tie' | 'stair' | 'lift'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
   /** Parts whose design gave no bars to count. */
   missing: number
   /** Usual rates in rupees, and what is added for waste (spill) and for laps and waste of steel, in %. */

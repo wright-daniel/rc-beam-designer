@@ -17,7 +17,7 @@
   },
   "slab": {
     "lx": [0.5, 10, "m"], "ly": [0.5, 50, "m"], "D": [75, 500, "mm"], "cover": [15, 75, "mm"], "supportWidth": [75, 1500, "mm"],
-    "floorFinish": [0, 20, "kN/m²"], "liveLoad": [0, 50, "kN/m²"]
+    "floorFinish": [0, 40, "kN/m²"], "liveLoad": [0, 50, "kN/m²"]
   },
   "column": {
     "b": [150, 2000, "mm"], "D": [150, 2000, "mm"], "height": [1, 12, "m"], "cover": [15, 75, "mm"], "beamStrength": [1, 10000, "kN·m"],

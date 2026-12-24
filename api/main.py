@@ -371,6 +371,7 @@ class BuildingInput(BaseModel):
     goneBeams: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, storey]")
     ties: Optional[Literal["auto", "all", "own"]] = Field(None, description="Beams in the ground: where needed, everywhere, or only those in tieSet")
     tieSet: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, 1 added or 0 left out]")
+    lifts: list[tuple[int, int, str, int, int]] = Field(default_factory=list, description="[i, j, wall behind it, side 0 or 1, people]; 0 people is the usual size")
     stairs: list[tuple[int, int, int, str, str, int, float, float]] = Field(default_factory=list, description="[i, j, storey, dog or straight, wall of the landing or foot, side 0 or 1, width m, landing m]; 0 m is automatic")
     wallOut: Optional[float] = Field(None, description="Outer wall thickness, mm")
     wallIn: Optional[float] = Field(None, description="Inner wall thickness, mm")

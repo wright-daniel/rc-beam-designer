@@ -11,6 +11,7 @@ import { cutOf, draw, level } from './footingSection'
 import type { Ink, Picture } from './footingSection'
 import { floorName } from './grid'
 import { SOIL_KINDS, USES, WALLS } from './names'
+import { liftPicture, wellLines } from './liftDrawing'
 import { pieces, planLines } from './stairShape'
 import { beamEnds, columnLines, gridAt, gridLines, layouts, onColumns, storeyNames } from './planLines'
 import { STATUS, nameOf, unitOf } from './cost'
@@ -78,6 +79,13 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
     for (const [a, b, c, d] of lines.steps) doc.line(X(a), Y(b), X(c), Y(d))
     doc.setFontSize(5.5).setTextColor(60)
     label('UP', X((lines.opening[0] + lines.opening[2]) / 2), Y((lines.opening[1] + lines.opening[3]) / 2))
+  }
+  for (const l of design.loads.lifts.filter((l) => l.levels.some((v) => v.level === storey))) {
+    const { opening, inside, car } = wellLines(l, gridLines(input.xs), gridLines(input.ys))
+    doc.setDrawColor(...colour(`lift ${l.id}`)).setLineWidth(0.15)
+    for (const [a, b, c, d] of [opening, inside, car]) doc.rect(X(a), Y(b), (c - a) * scale, (d - b) * scale)
+    doc.setFontSize(5.5).setTextColor(60)
+    label('LIFT', X((car[0] + car[2]) / 2), Y((car[1] + car[3]) / 2))
   }
   for (const c of columns.filter((c) => c.storeys.length >= storey)) {
     const s = Math.max((c.size / 1000) * scale, 1.6)
@@ -318,10 +326,22 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     y = oy + 12
   }
 
+  const lifts = kind('lift')
+  if (lifts.length) {
+    heading(`${next++}. Lifts`, 'The walls of the well stand on the beams of each floor, and the lift hangs from the top. Sizes are the outline dimensions of IS 14665 and weights are usual ones: check them against the lift maker\'s drawing before building.')
+    table(['Lift', 'Design', 'Used', 'Result'], lifts.map((p) => [p.id.replace('/e', ''), [...p.bars.map((x) => `${x.label}: ${x.text}`), ...(p.state === 'ok' ? [] : [p.reason])].join('\n'), used(p), STATE[p.state][0]]), [2], lifts)
+    const p = liftPicture(loads.lifts[0], lifts[0], loads.tall)
+    const s = Math.min(0.3, 110 / p.h)
+    space(p.h * s + 14)
+    doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(`Lift ${lifts[0].id.replace('/e', '')} from the side`, M, y + 3)
+    picture(p, M, y + 5, s)
+    y += p.h * s + 12
+  }
+
   const rupees = (v: number) => Math.round(v).toLocaleString('en-IN')
   heading(`${next++}. Quantities`)
   const q = amounts(loads.quantities!)
-  table(['Part', 'Concrete (m3)', 'Shuttering (m2)', 'Steel (kg)'], [...q.kinds.map((k) => [KIND_NAMES[k.kind], num(k.concrete, 1), num(k.form, 0), num(k.steel, 0)]), ['Total', num(q.concrete, 1), num(q.form, 0), num(q.steel, 0)]], [1, 2, 3])
+  table(['Part', 'Concrete (m3)', 'Shuttering (m2)', 'Steel (kg)'], [...q.kinds.filter((k) => k.concrete > 0).map((k) => [KIND_NAMES[k.kind], num(k.concrete, 1), num(k.form, 0), num(k.steel, 0)]), ['Total', num(q.concrete, 1), num(q.form, 0), num(q.steel, 0)]], [1, 2, 3])
   table(['Steel by bar size', ...q.byDia.map((d) => `${d.dia} mm`)], [['kg', ...q.byDia.map((d) => num(d.kg, 0))]], q.byDia.map((_, k) => k + 1))
   heading(`${next++}. Construction cost, ${cost.place}`, `Likely between Rs ${rupees(cost.low)} and Rs ${rupees(cost.high)}. Prices are not live: each has its date below.`)
   table(['Work', 'Measured', 'Rate (Rs)', 'Cost (Rs)'], [...cost.items.map((i) => [i.name, `${num(i.amount, i.digits)} ${i.unit}`, num(i.rate, i.rate < 100 ? 1 : 0), rupees(i.cost)]),

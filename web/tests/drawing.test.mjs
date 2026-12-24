@@ -73,3 +73,16 @@ test('a cut shows every bar of the design, inside the stirrup', () => {
   }
   for (const p of design.parts.filter((q) => q.kind === 'column')) assert.equal(bars.columnCross(p).dots.length, count(bars.barText(p, 'Bars')))
 })
+
+test('the lift is on the plan and cut through, and its picture uses inks every drawing knows', async () => {
+  const wish = { ...input, stairs: [], lifts: [[2, 0, 'top', 'right', 6]], footDepth: 2.3 }
+  const d = JSON.parse(execFileSync('python3', ['-c', 'import json, sys, building_design as d; print(json.dumps(d.design(json.load(sys.stdin))))'], { cwd: root, input: JSON.stringify(wish), maxBuffer: 1e8 }))
+  const part = d.parts.find((p) => p.kind === 'lift')
+  assert.equal(d.loads.lifts.length, 1)
+  assert.equal(part.state, 'ok')
+  const lift = await vite.ssrLoadModule('/src/liftDrawing.ts')
+  const pic = lift.liftPicture(d.loads.lifts[0], part, d.loads.tall)
+  for (const b of pic.boxes) assert.ok(['earth', 'bed', 'concrete'].includes(b.ink), `box of ${b.ink}`)
+  const file = (await vite.ssrLoadModule('/src/dxf.ts')).buildingDxf(d, wish, { project: '', member: 'Test', preparedBy: '' })
+  assert.match(file, /LF1/)
+})

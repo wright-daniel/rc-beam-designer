@@ -48,6 +48,7 @@ import footing_pad
 import foundations
 import frame
 import quantities
+import lift
 import stairs
 import tie_beams
 from bar_detail import beam_detail, column_detail
@@ -628,6 +629,43 @@ def _stair_design(b: dict[str, Any], one: dict[str, Any], clock: Clock) -> tuple
     return {**out, "bars": [{"label": a, "text": t} for a, t in bars], "kg": kg, "geometry": g}, grow
 
 
+def _lift_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any]) -> dict[str, Any]:
+    d = lift.design(one, r["tall"][0], b.get("fck") or building.FCK, b.get("fy") or building.FY, building.ground(b)["sbc"], b.get("water"))
+    left, top, right, bottom = _well(b, one)
+    x, y, wall = (left + right) / 2, (top + bottom) / 2, lift.PIT_WALL / 1000
+    long, wide = right - left + 2 * wall, bottom - top + 2 * wall
+    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form", "outer", "floor", "low")}, "fails": _failing(d["checks"]), "bars": [{"label": a, "text": t} for a, t in d["bars"]],
+            "rect": [round(v, 3) for v in (x - long / 2, y - wide / 2, x + long / 2, y + wide / 2)]}
+
+
+def _well(b, one) -> tuple[float, float, float, float]:
+    """The clear inside of a well on the plan, m: left, top, right, bottom."""
+    (i, j), (p, q) = one["room"]
+    left, top, right, bottom = sum(b["xs"][:i]), sum(b["ys"][:j]), sum(b["xs"][:p + 1]), sum(b["ys"][:q + 1])
+    down, a, half = one["end"] in ("top", "bottom"), one["start"], lift.WALL / 2
+    low, high = (left, top) if down else (top, left)
+    end = {"top": top, "left": left, "bottom": bottom - one["run"], "right": right - one["run"]}[one["end"]]
+    across, along = (low + a + half, low + a + one["zone"] - half), (end + half, end + one["run"] - half)
+    return (across[0], along[0], across[1], along[1]) if down else (along[0], across[0], along[1], across[1])
+
+
+def _pits(r: dict[str, Any], parts: list[dict[str, Any]]) -> None:
+    """Footings that would be in the way of a lift pit, and how deep they must go to pass under it."""
+    for p in parts:
+        if p["kind"] != "lift":
+            continue
+        left, top, right, bottom = p["rect"]
+        low = -p["low"]
+        hit = [f for f in parts if f["kind"] == "footing" and f.get("rect") and f.get("levels") and f["levels"]["top"] > low + 1e-6
+               and f["rect"][0] < right and f["rect"][2] > left and f["rect"][1] < bottom and f["rect"][3] > top]
+        p["levels"] = {"top": 0.0, "bottom": round(low + lift.BED, 3), "bed": round(low, 3)}
+        if hit:
+            p["needs"] = math.ceil((p["low"] + max(f["thick"] for f in hit) / 1000) * 10 - 1e-6) / 10
+            names = [f["id"].split("/")[0] for f in hit]
+            p["fails"] = [*p["fails"], {"name": "Footings below the lift pit, m deep", "status": "UNSAFE", "required": p["needs"], "provided": r["footDepth"], "unit": "m"}]
+            p.update(verdict="UNSAFE", state="fail", reason=f"The lift pit and the footing{'s' if len(names) > 1 else ''} of {', '.join(names)} are in the same place. Put the footings {p['needs']:g} m deep, so that they lie under the pit.")
+
+
 def _short(r: dict[str, Any]) -> dict[str, set[int]]:
     """Column -> the storeys where the beam of a half-way landing meets it."""
     name_at = {tuple(c["at"]): c["id"] for c in r["columns"]}
@@ -680,6 +718,8 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         d, more = _stair_design(b, one, clock)
         add("stair", one["id"], False, d, {}, f"{one['waist']} mm slab", title=stairs.KINDS[one["kind"]] + " stair")
         grow.update(more)
+    for one in r["lifts"]:
+        add("lift", one["id"], False, _lift_design(b, r, one), {}, f"{one['people']} people", title="Lift")
     ground: dict[tuple[int, int], list] = {}
     r["ties"] = [t for t in r["ties"] if t["kind"] != "strap"]  # they are found again with the footings
     for t in r["ties"]:
@@ -812,8 +852,9 @@ def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
             # Heights in m from the ground, which is 0: the one depth the user gives is the underside of the footing.
             under = r["footDepth"]
             p["levels"] = {"top": round(p["thick"] / 1000 - under, 3), "bottom": -under, "bed": round(-under - foundations.BED, 3)}
+    _pits(r, parts)
     _levels(r, parts)
-    r["quantities"]["earth"] = quantities.earth(r, parts)
+    r["quantities"]["earth"] = quantities.earth(b, r, parts)
     return {"done": True, "loads": r, "parts": parts, "todo": _todo(b, r, parts)}
 
 
@@ -840,6 +881,15 @@ def _stair_todo(b, r, parts) -> list[dict[str, Any]]:
     if b["zone"] != "II":
         return [{"name": "Stairs", "done": False, "text": text + " A stair also acts as a brace in an earthquake, which is not worked out here. An engineer must check that."}]
     return [{"name": "Stairs", "done": not bad, "text": text}]
+
+
+def _lift_todo(b, r, parts) -> list[dict[str, Any]]:
+    mine = [p for p in parts if p["kind"] == "lift"]
+    if not mine:
+        return []
+    bad = [p for p in mine if p["state"] != "ok"]
+    return [{"name": "Lift", "done": False, "text": f"{len(mine)} lift{'s' if len(mine) > 1 else ''}. " + (bad[0]["reason"] if bad else
+             "The pit and the slab over the well pass their own checks, and the building is checked with the lift's weight. Sizes and weights are usual ones: replace them by the lift maker's before building.")}]
 
 
 def _tie_todo(r, parts) -> dict[str, Any]:
@@ -888,19 +938,20 @@ def _todo(b, r, parts) -> list[dict[str, Any]]:
         _foot_todo(r, parts),
         _tie_todo(r, parts),
         *_stair_todo(b, r, parts),
+        *_lift_todo(b, r, parts),
         {"name": "Soil report", "done": source == "report",
          "text": {"report": "The soil strength is from your report.", "own": f"{r['ground']['sbc']:g} kN/m² was entered without a report. Get one before building.",
                   "assumed": f"{r['ground']['sbc']:g} kN/m² is only assumed. Get a soil report before building."}[source]},
         _sway_todo(r["frame"]["sway"]),
         {"name": "Loads not counted yet", "done": False,
-         "text": "Water tanks, lifts and wind. If your building has them, an engineer must add them before it is built."},
+         "text": "Water tanks and wind" + ("" if r["lifts"] or len(r["tall"]) < 2 else ", and a lift if you have not put it on the plan") + ". If your building has them, they must be added before it is built."},
         {"name": "Review by a structural engineer", "done": False, "text": "Needed before anything is built."},
     ]
 
 
 def advice(kind: str, form: dict[str, Any]) -> dict[str, Any]:
     """How to make one part safe, or cheaper if it is safe already."""
-    if kind in ("tie", "stair"):  # no design page of their own
+    if kind in ("tie", "stair", "lift"):  # no design page of their own
         return {"suggestions": None, "economy": None}
     kind = "slab" if kind == "balcony" else kind
     full = ANSWER[kind](request(kind, form))

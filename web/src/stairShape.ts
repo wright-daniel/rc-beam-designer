@@ -46,10 +46,12 @@ export function pieces(g: StairShape, waist: number, side: 0 | 1): Piece[] {
   return out
 }
 
+/** Where an opening lies in its room; a stair or a lift. */
+type Place = Pick<Stair, 'room' | 'end' | 'start' | 'zone' | 'run'>
 type Rect = [number, number, number, number]
 
 /** From (distance from the wall, distance across the stair) to a place on the plan. */
-export function placer(st: Stair, X: number[], Y: number[]) {
+export function placer(st: Place, X: number[], Y: number[]) {
   const [[i, j], [p, q]] = st.room
   const box: Rect = [X[i], Y[j], X[p + 1], Y[q + 1]]
   const at = (u: number, v: number): [number, number] => (st.end === 'top' ? [box[0] + st.start + v, box[1] + u] : st.end === 'bottom' ? [box[0] + st.start + v, box[3] - u]
@@ -62,10 +64,10 @@ export function placer(st: Stair, X: number[], Y: number[]) {
   return { at, rect, box, down: st.end === 'top' || st.end === 'bottom' }
 }
 
-export const fits = (st: Stair, X: number[], Y: number[]) => st.room[1][0] + 1 < X.length && st.room[1][1] + 1 < Y.length
+export const fits = (st: Pick<Stair, 'room'>, X: number[], Y: number[]) => st.room[1][0] + 1 < X.length && st.room[1][1] + 1 < Y.length
 
 /** The floor that stays around the opening of a stair, as rectangles on the plan. */
-export function floorLeft(st: Stair, X: number[], Y: number[]): Rect[] {
+export function floorLeft(st: Place, X: number[], Y: number[]): Rect[] {
   const { rect, box, down } = placer(st, X, Y)
   const across = down ? box[2] - box[0] : box[3] - box[1]
   const along = down ? box[3] - box[1] : box[2] - box[0]

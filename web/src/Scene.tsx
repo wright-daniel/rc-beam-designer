@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { BuildingLoads } from './api'
 import { beside, isRoom, storeys } from './grid'
 import type { Grid, Pick } from './grid'
+import { wellLines } from './liftDrawing'
 import { fits, floorLeft, pieces, placer } from './stairShape'
 import { LOOK_COLOURS, footingsOf, lookOf, partKey } from './status'
 import type { Parts } from './status'
@@ -102,7 +103,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       if (hidden.includes(on) || (show === 'frame' && footing) || (show === 'ground' && !footing)) return
       if (show === 'problems' && !(part && (footing && part.kind === 'column' ? trouble('footing', `${part.id}/f`) : trouble(part.kind, part.id, part.kind === 'balcony' ? on : undefined)))) see = Math.min(see, 0.1)
       const chosen = part && picked?.kind === part.kind && picked.id === part.id
-      if (picked?.kind === 'stair' && !chosen) see = Math.min(see, 0.25) // it stands inside, behind the rest
+      if ((picked?.kind === 'stair' || picked?.kind === 'lift') && !chosen) see = Math.min(see, 0.25) // it stands inside, behind the rest
       const material = new THREE.MeshLambertMaterial({ color: chosen ? COLOURS.picked : colour, transparent: see < 1 && !chosen, opacity: chosen ? 1 : see, depthWrite: see === 1 || !!chosen })
       const mesh = new THREE.Mesh(geometry, material)
       mesh.position.set(at[0] - W / 2, at[1], at[2] - D / 2)
@@ -221,10 +222,27 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
         }
       }
     }
+    const lifts = (loads.lifts ?? []).filter((l) => fits(l, X, Y))
+    for (const l of lifts) {
+      const part: Pick = { kind: 'lift', id: l.id }
+      const { opening: [a, b, c, d], inside: [e, f, g, h] } = wellLines(l, X, Y)
+      const colour = tint(COLOURS.stair, 'lift', l.id)
+      /** Four walls between a clear inside and an outer edge. */
+      const walls4 = ([a, b, c, d]: number[], low: number, high: number, on: number, see: number, buried = false) => {
+        for (const [x1, z1, x2, z2] of [[a, b, c, f], [a, h, c, d], [a, f, e, h], [g, f, c, h]]) if (high > low) add([x2 - x1, high - low, z2 - z1], [(x1 + x2) / 2, (low + high) / 2, (z1 + z2) / 2], colour, on, part, see, buried)
+      }
+      for (const { level: on } of l.levels) if (on < tops.length) walls4([a, b, c, d], tops[on - 1], tops[on] - 0.01, on, 0.55)
+      const top = Math.min(l.levels.length, tops.length - 1)
+      walls4([a, b, c, d], tops[top], tops[top] + l.up, top, 0.55)
+      add([c - a, 0.15, d - b], [(a + c) / 2, tops[top] + l.up + 0.075, (b + d) / 2], colour, top, part)
+      const floor = (parts?.get(partKey('lift', l.id))?.floor ?? 200) / 1000
+      walls4([e - 0.2, f - 0.2, g + 0.2, h + 0.2], -l.pit, -0.01, 1, 1, true)
+      add([g - e + 0.4, floor, h - f + 0.4], [(e + g) / 2, -l.pit - floor / 2, (f + h) / 2], colour, 1, part, 1, true)
+    }
     for (const s of loads.slabs) {
       for (const { level: on, room: [[i, j], [p, q]] } of s.areas) {
         if (p + 1 >= X.length || q + 1 >= Y.length || on >= tops.length) continue
-        const st = stairs.find((st) => String(st.room[0]) === `${i},${j}` && st.levels.some((v) => v.level === on))
+        const st = [...stairs, ...lifts].find((st) => String(st.room[0]) === `${i},${j}` && st.levels.some((v) => v.level === on))
         for (const [a, b, c, d] of st ? floorLeft(st, X, Y) : [[X[i], Y[j], X[p + 1], Y[q + 1]]]) add([c - a, slab, d - b], [(a + c) / 2, tops[on] - slab / 2, (b + d) / 2], parts ? pale(tint(COLOURS.slab, 'slab', s.id)) : on === level ? COLOURS.floor : COLOURS.slab, on, { kind: 'slab', id: s.id }, on === level ? 0.95 : 0.6)
       }
     }

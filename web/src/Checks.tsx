@@ -5,8 +5,8 @@ import { fmt } from './shared'
 import { LOOK_NAMES, lookOf } from './status'
 import type { Look } from './status'
 
-const KINDS: [string, Part['kind'][]][] = [['Slabs', ['slab', 'balcony']], ['Beams', ['beam']], ['Columns', ['column']], ['Footings', ['footing']], ['Beams in the ground', ['tie']], ['Stairs', ['stair']]]
-const NAME: Record<Part['kind'], string> = { slab: 'Slab', balcony: 'Balcony', beam: 'Beam', column: 'Column', footing: 'Footing of', tie: 'Beam in the ground', stair: 'Stair' }
+const KINDS: [string, Part['kind'][]][] = [['Slabs', ['slab', 'balcony']], ['Beams', ['beam']], ['Columns', ['column']], ['Footings', ['footing']], ['Beams in the ground', ['tie']], ['Stairs', ['stair']], ['Lifts', ['lift']]]
+const NAME: Record<Part['kind'], string> = { slab: 'Slab', balcony: 'Balcony', beam: 'Beam', column: 'Column', footing: 'Footing of', tie: 'Beam in the ground', stair: 'Stair', lift: 'Lift' }
 const nameOf = (p: Part) => `${p.id.endsWith('/s') ? 'Extra beam' : p.title ?? NAME[p.kind]} ${p.id.split('/')[0]}${p.storey ? `, ${floorName(p.storey).toLowerCase()} floor` : ''}`
 
 export function Legend({ looks }: { looks: Look[] }) {
@@ -67,11 +67,11 @@ export function Checks({ design, pro, onPick, onAuto, onReport, onDrawing }: {
               <tbody>
                 {KINDS.map(([name, kinds]) => {
                   const of = parts.filter((p) => kinds.includes(p.kind))
-                  if (!of.length && (kinds[0] === 'tie' || kinds[0] === 'stair')) return null
+                  if (!of.length && (kinds[0] === 'tie' || kinds[0] === 'stair' || kinds[0] === 'lift')) return null
                   const fails = of.filter((p) => p.state !== 'ok').length
                   return (
                     <tr key={name}><td>{name}</td><td className="num">{of.length}</td><td className="num">{of.length - fails}</td>
-                      <td className={`num ${fails ? 'too-small' : ''}`}>{fails}</td><td className="num">{name === 'Footings' || name === 'Stairs' ? '—' : of.filter((p) => p.mine).length}</td></tr>
+                      <td className={`num ${fails ? 'too-small' : ''}`}>{fails}</td><td className="num">{name === 'Footings' || name === 'Stairs' || name === 'Lifts' ? '—' : of.filter((p) => p.mine).length}</td></tr>
                   )
                 })}
               </tbody>

@@ -15,17 +15,20 @@ export type Dir = 'x' | 'y'
  *  - heights: storeys with a height of their own (m)
  *  - goneColumns: "i,j", the storey from which the column is left out (1: all of it)
  *  - goneBeams: "dir,i,j,s"
+ *  - lifts: from the ground to the top of the room
  *  - stairs: from the floor of storey s up to the next
  *  - tieSet: beams in the ground put in (1) or taken out (0) by hand, by "dir,i,j" */
 export interface Grid {
   xs: number[]; ys: number[]; floors: number; tall: Record<string, number>; open: Record<string, true>
   splits: Record<string, { dir: Dir; at: number }>; partitions: Record<string, number>; balconies: Record<string, number>; sizes: Record<string, number[]>
   heights: Record<string, number>; goneColumns: Record<string, number>; goneBeams: Record<string, true>
-  stairs: Record<string, StairWish>; tieSet: Record<string, 0 | 1>
+  stairs: Record<string, StairWish>; lifts: Record<string, LiftWish>; tieSet: Record<string, 0 | 1>
 }
 
-export interface Pick { kind: 'slab' | 'beam' | 'column' | 'balcony' | 'stair' | 'tie'; id: string }
+export interface Pick { kind: 'slab' | 'beam' | 'column' | 'balcony' | 'stair' | 'lift' | 'tie'; id: string }
 
+/** A lift as the user asked for it. people: 0 for the usual size. */
+export interface LiftWish { end: Wall; side: 0 | 1; people: number }
 /** A stair as the user asked for it. width and landing in m, 0 for automatic. */
 export interface StairWish { kind: 'dog' | 'straight'; end: Wall; side: 0 | 1; width: number; landing: number }
 
@@ -118,6 +121,7 @@ export function gridOf(f: Form): Grid {
     goneColumns: Object.fromEntries(rows(f, 'goneColumns').map(([i, j, s]) => [`${i},${j}`, Number(s)])),
     goneBeams: Object.fromEntries(rows(f, 'goneBeams').map((r) => [r.join(','), true])),
     stairs: Object.fromEntries(rows(f, 'stairs').map(([i, j, s, kind, end, side, width, landing]) => [`${i},${j},${s}`, { kind, end, side: Number(side), width: Number(width), landing: Number(landing) } as StairWish])),
+    lifts: Object.fromEntries(rows(f, 'lifts').map(([i, j, end, side, people]) => [`${i},${j}`, { end, side: Number(side), people: Number(people) } as LiftWish])),
     tieSet: Object.fromEntries(rows(f, 'tieSet').map(([d, i, j, on]) => [`${d},${i},${j}`, Number(on) ? 1 : 0])),
   }
   return spots(g).some(([i, j]) => storeys(g, i, j)) ? g : { ...g, tall: {} }
@@ -138,6 +142,7 @@ function clean(g: Grid): Grid {
     goneColumns: Object.fromEntries(Object.entries(g.goneColumns).filter(([, s]) => s <= g.floors)),
     goneBeams: keep(g.goneBeams, (n) => n[3] <= g.floors),
     stairs: keep(g.stairs, ([i, j, s]) => isRoom(g, i, j, s)),
+    lifts: keep(g.lifts, ([i, j]) => isRoom(g, i, j, 1)),
     tieSet: keep(g.tieSet, ([, i, j]) => i <= g.xs.length && j <= g.ys.length),
   }
 }
@@ -151,7 +156,7 @@ export function gridText(raw: Grid): Form {
     partitions: text(g.partitions, (v: number) => `,${v}`), balconies: text(g.balconies, (v: number) => `,${v}`),
     sizes: Object.entries(g.sizes).map(([id, v]) => `${id}:${v.join('x')}`).join(';'),
     heights: text(g.heights, (v: number) => `,${v}`), goneColumns: text(g.goneColumns, (v: number) => `,${v}`), goneBeams: Object.keys(g.goneBeams).join(';'),
-    stairs: text(g.stairs, (v: StairWish) => `,${v.kind},${v.end},${v.side},${v.width},${v.landing}`), tieSet: text(g.tieSet, (v: number) => `,${v}`),
+    stairs: text(g.stairs, (v: StairWish) => `,${v.kind},${v.end},${v.side},${v.width},${v.landing}`), lifts: text(g.lifts, (v: LiftWish) => `,${v.end},${v.side},${v.people}`), tieSet: text(g.tieSet, (v: number) => `,${v}`),
   }
 }
 
@@ -183,12 +188,13 @@ function rename(sizes: Grid['sizes'], axis: 'xs' | 'ys', to: (line: number) => n
 
 /** Rebuild one direction: `from[k]` is the old gap that new gap k copies its rooms from, or null for no rooms. */
 function rebuild(g: Grid, axis: 'xs' | 'ys', gaps: number[], from: (number | null)[], line: (old: number) => number | null): Grid {
-  const next: Grid = { ...g, [axis]: gaps, tall: {}, open: {}, splits: {}, partitions: {}, balconies: {}, goneColumns: {}, goneBeams: {}, stairs: {}, tieSet: {}, sizes: rename(g.sizes, axis, line) }
+  const next: Grid = { ...g, [axis]: gaps, tall: {}, open: {}, splits: {}, partitions: {}, balconies: {}, goneColumns: {}, goneBeams: {}, stairs: {}, lifts: {}, tieSet: {}, sizes: rename(g.sizes, axis, line) }
   for (const [i, j] of spots(next)) {
     const old = from[axis === 'xs' ? i : j]
     const [oi, oj] = axis === 'xs' ? [old, j] : [i, old]
     const h = oi === null || oj === null ? 0 : storeys(g, oi, oj)
     if (h < g.floors) next.tall[`${i},${j}`] = h
+    if (oi !== null && oj !== null && g.lifts[`${oi},${oj}`] && from.indexOf(old) === (axis === 'xs' ? i : j)) next.lifts[`${i},${j}`] = g.lifts[`${oi},${oj}`]
     const halves = from.filter((k) => k === old).length
     for (let s = 1; s <= h; s++) {
       const [to, was] = [`${i},${j},${s}`, `${oi},${oj},${s}`]
@@ -457,6 +463,24 @@ export function stairWishes(g: Grid, r: Room, s: number): StairWish[] {
   const walls = (['top', 'bottom', 'left', 'right'] as Wall[]).sort((a, b) => Number(long(b)) - Number(long(a)) || Number(outer[b]) - Number(outer[a]))
   const at = (kind: StairWish['kind']) => walls.map((end): StairWish => ({ kind, end, side: (end === 'top' || end === 'bottom') ? (outer.left || !outer.right ? 0 : 1) : outer.top || !outer.bottom ? 0 : 1, width: 0, landing: 0 }))
   return [...at('dog'), ...at('straight')]
+}
+
+/** The cell under which the lift in this room is kept. */
+export const liftIn = (g: Grid, r: Room) => cellsOf(r).map(([i, j]) => `${i},${j}`).find((k) => g.lifts[k])
+
+/** Put a lift in a room, change it, or take it out. */
+export function setLift(g: Grid, r: Room, wish: LiftWish | null): Grid {
+  const had = liftIn(g, r)
+  const lifts = keep(g.lifts, (_, k) => k !== had)
+  if (wish) lifts[`${r.i},${r.j}`] = wish
+  return { ...g, lifts }
+}
+
+/** Lifts worth trying in a room, best first: the usual size or a smaller one, with an outer wall behind it so that inner rooms lose nothing. */
+export function liftWishes(g: Grid, r: Room): LiftWish[] {
+  const outer: Record<Wall, boolean> = { top: !isRoom(g, r.i, r.j - 1, 1), bottom: !isRoom(g, r.i, r.q + 1, 1), left: !isRoom(g, r.i - 1, r.j, 1), right: !isRoom(g, r.p + 1, r.j, 1) }
+  const walls = (['top', 'bottom', 'left', 'right'] as Wall[]).sort((a, b) => Number(outer[b]) - Number(outer[a]))
+  return [0, 6, 4].flatMap((people) => walls.map((end): LiftWish => ({ end, side: (end === 'top' || end === 'bottom') ? (outer.left || !outer.right ? 0 : 1) : outer.top || !outer.bottom ? 0 : 1, people })))
 }
 
 /** Copy the walls, beams and balconies of storey `from` to storey `to`. */
