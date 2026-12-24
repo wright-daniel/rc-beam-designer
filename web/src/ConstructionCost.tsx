@@ -102,7 +102,7 @@ function Prices({ e, form, set, today }: { e: Estimate; form: Form; set: Set; to
         {elsewhere && <label className="number-box">Nearest price list<span className="field-input"><select value={form.nearCity || CITIES[0]} onChange={(ev) => set('nearCity', ev.target.value)}>{CITIES.map((c) => <option key={c}>{c}</option>)}</select></span></label>}
         <label className="number-box">Concrete<span className="field-input"><select value={e.mix} onChange={(ev) => set('mix', ev.target.value)}><option value="ready">Ready-mix truck</option><option value="site" disabled={!canMix(e.grade)}>Mixed on site</option></select></span></label>
       </div>
-      <p className="notice">These prices are not live. They were read on the dates shown. Prices from your own suppliers are the best: add them here, and they are used for {placeOf(form)} for 90 days.</p>
+      <p className="notice">These prices are not live. Each one shows its source and the date it is for, and the newest one that can be trusted is used. Prices from your own suppliers are the best: add them here, and they are used for {placeOf(form)} for 90 days.</p>
       <div className="table-wrap">
         <table className="prices">
           <thead><tr><th>Material or work</th><th className="num">Now</th><th className="num">Before</th><th>From</th><th /></tr></thead>
@@ -150,7 +150,8 @@ function PriceRow({ p, form, set, today, open, toggle }: { p: Price; form: Form;
         <td>{nameOf(p.key)}<span className="row-note">for each {unitOf(p.key)}</span></td>
         <td className="num"><strong>₹{each(p.range[0])}</strong>{p.ranged && p.range[1] !== p.range[2] && <span className="row-note">{each(p.range[1])} to {each(p.range[2])}</span>}</td>
         <td className="num was">{p.before ? <>₹{each(p.before.price)}<span className="row-note">{move! > 0 ? '+' : move! < 0 ? '−' : ''}{fmt(100 * Math.abs(move!), 1)}% since {day(p.before.date)}</span></> : 'not known'}</td>
-        <td><span className={`tag price-${p.status}`}>{STATUS[p.status]}</span><span className="row-note">{p.url ? <a href={p.url} target="_blank" rel="noreferrer">{p.source}</a> : p.source}{p.date && `, ${day(p.date)}`}{p.note ? `. ${p.note}.` : ''}</span></td>
+        <td><span className={`tag price-${p.status}`}>{STATUS[p.status]}</span><span className="row-note">{p.url ? <a href={p.url} target="_blank" rel="noreferrer">{p.source}</a> : p.source}{p.date && `, ${day(p.date)}`}{p.note ? `. ${p.note}.` : ''}</span>
+          {p.others.length > 0 && <details className="others"><summary>{p.others.length} other price{p.others.length > 1 ? 's' : ''}</summary><ul>{p.others.map((o) => <li key={o.source}>₹{each(o.price)}, <a href={o.url} target="_blank" rel="noreferrer">{o.source}</a>, {day(o.date)}.{o.note ? ` ${o.note}.` : ''}</li>)}</ul></details>}</td>
         <td><button type="button" className="link" aria-expanded={open} onClick={toggle}>{open ? 'Close' : mine.length ? `My prices (${mine.length})` : 'Add my price'}</button></td>
       </tr>
       {open && (

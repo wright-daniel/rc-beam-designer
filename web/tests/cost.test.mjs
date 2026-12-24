@@ -7,6 +7,9 @@ import { createServer } from 'vite'
 let vite, c
 before(async () => {
   vite = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), server: { middlewareMode: true, watch: null }, logLevel: 'error', appType: 'custom' })
+  // The real file changes every month, so the sums use a fixed one.
+  const { default: monthly } = await vite.ssrLoadModule('/src/monthly.json')
+  Object.assign(monthly.steel, { date: '2026-11-30', price: 66.02, before: { date: '2026-10-31', price: 66.65 } })
   c = await vite.ssrLoadModule('/src/cost.ts')
 })
 after(() => vite.close())
@@ -23,7 +26,7 @@ test('each kind of work costs what its materials, labour and machines add up to'
   const of = Object.fromEntries(e.items.map((i) => [i.id, i]))
   close(of.high.cost, 10 * (5286 + 29.5 + 0.17 * 841 + 2.9 * 582 + 528))
   close(of.low.cost, 5 * (5286 + 29.5 + 0.17 * 841 + 2.9 * 582 + 278))
-  close(of.steel.cost, 800 * (60 + 1.2 + 0.01 * 816 + 0.01 * 582))
+  close(of.steel.cost, 800 * (66.02 + 1.2 + 0.01 * 816 + 0.01 * 582))
   close(of['form-slab'].cost, 80 * (149.1 + 0.2222 * 877 + 0.4444 * 582))
   close(of.dig.cost, 100 * (174.6 + 0.7 + 0.01 * 582))
   close(e.total, e.items.reduce((a, i) => a + i.cost, 0))
@@ -41,9 +44,9 @@ test('the government rate comes back when its own prices are used', () => {
 test('waste, overheads, tax and the sum kept aside are each added once', () => {
   const plain = c.estimate(Q, PLAIN, TODAY)
   const e = c.estimate(Q, { ...PLAIN, rateLaps: '10', overhead: '15', tax: '18', contingency: '5', delivery: '1000' }, TODAY)
-  const bare = plain.total + 80 * (60 + 1.2) // 10% more of 800 kg, material only
+  const bare = plain.total + 80 * (66.02 + 1.2) // 10% more of 800 kg, material only
   close(e.total, (bare + 1000) * 1.15 * 1.18 * 1.05, 1)
-  close(e.waste, 80 * 61.2)
+  close(e.waste, 80 * 67.22)
 })
 
 test('a builder’s own rate replaces the work and gets no overheads', () => {
@@ -56,12 +59,12 @@ test('a builder’s own rate replaces the work and gets no overheads', () => {
 
 test('recent own prices win, the middle one is used, and old or other-place prices do not count', () => {
   const at = (list, form = {}) => c.priceOf('steel', { quotes: JSON.stringify(list), ...form }, TODAY)
-  assert.deepEqual(at([]).range, [60, 56, 64])
+  assert.deepEqual(at([]).range, [66.02, 56, 66.02])
   const three = at([quote('steel', 70, '2026-12-01'), quote('steel', 62, '2026-12-05'), quote('steel', 65, '2026-12-10')])
   assert.deepEqual([three.status, three.range], ['yours', [65, 62, 70]])
-  assert.equal(at([quote('steel', 90, '2025-01-01')]).status, 'indicative')
-  assert.equal(at([quote('steel', 90, '2026-12-01', { place: 'Delhi' })]).range[0], 60)
-  const away = at([], { city: c.ELSEWHERE, town: 'Rourkela' })
+  assert.equal(at([quote('steel', 90, '2025-01-01')]).status, 'official')
+  assert.equal(at([quote('steel', 90, '2026-12-01', { place: 'Delhi' })]).range[0], 66.02)
+  const away = c.priceOf('sand', { city: c.ELSEWHERE, town: 'Rourkela' }, TODAY)
   assert.match(away.note, /not Rourkela/)
 })
 
@@ -71,6 +74,18 @@ test('a rate that is only in the government book is marked, and old lists go out
   assert.equal(c.priceOf('steel', {}, '2028-01-01').status, 'old')
   const none = c.estimate({ ...Q, fck: 40 }, { city: 'Mumbai' }, TODAY)
   assert.deepEqual(none.missing, ['rmc40'])
+})
+
+test('the newest price that can be compared is used, and the others are shown with their dates', () => {
+  const steel = c.priceOf('steel', { city: 'Bhubaneswar' }, TODAY)
+  assert.deepEqual([steel.status, steel.date], ['official', '2026-11-30'])
+  assert.deepEqual(steel.others.map((o) => [o.price, o.date]), [[60, '2026-08-12'], [65, '2026-01-27']])
+  // A price before GST, or of cement of an unknown kind, never changes the price used.
+  const cement = c.priceOf('cement', { city: 'Kolkata' }, TODAY)
+  assert.deepEqual([cement.range[0], cement.others[0].price], [383, 330])
+  // Half a year without a new monthly report: it is no longer used as the price now.
+  assert.equal(c.priceOf('steel', { city: 'Mumbai' }, '2027-12-01').status, 'old')
+  assert.equal(c.priceOf('steel', { quotes: JSON.stringify([quote('steel', 70, TODAY)]) }, TODAY).others.length, 3)
 })
 
 test('prices that cannot be right are refused or questioned', () => {

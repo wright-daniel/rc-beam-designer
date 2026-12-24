@@ -1,0 +1,37 @@
+# Looks every day for a newer official steel price (tools/refresh_prices.py).
+# If there is one, saves it and publishes the website again.
+name: Prices
+
+on:
+  schedule:
+    - cron: "30 4 * * *" # 10:00 in India
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: prices
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tools/refresh_prices.py
+      - name: Save the new price and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- web/src/monthly.json; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Newer official steel price" -- web/src/monthly.json
+          git push origin HEAD:main
+          gh workflow run pages.yml --ref main
