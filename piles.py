@@ -13,8 +13,8 @@ What one pile carries
 - Without one, from the soil at the surface, taken to be no better further
   down (soil()):
   clay, Annex B-2: Q = 9 cu Ap + alpha cu As. cu is taken as 0.35 of the safe
-  bearing capacity, alpha as 0.7 for very soft, 0.5 for soft, 0.4 for medium
-  and 0.3 for stiff clay (bored piles, IS 2911:1979 Appendix B);
+  bearing capacity. Because that is a guess, alpha is the lower of Fig. 2 and
+  the older, more careful values 0.7, 0.5, 0.4 and 0.3 (IS 2911:1979);
   sand, Annex B-1: Q = Ap (0.5 g D Ng + pd Nq) + K pd tan(phi) As. The earth
   pressure stops growing 15 diameters down, water stands at the surface unless
   given, and Nq is Prandtl's, below the values in the code's figure for piles.
@@ -71,7 +71,7 @@ AIM = 2.5
 LEAST = 25  # N/mm2 (Cl. 7.3.3)
 
 SAND = {"looseSand": 28.0, "sand": 32.0, "gravel": 34.0}
-SPRING = {"looseSand": 400.0, "sand": 2000.0, "gravel": 3000.0}  # kN/m3 per m, IS 2911 Table 3, low ends
+SPRING = {"looseSand": 200.0, "sand": 1400.0, "gravel": 3000.0}  # kN/m3 per m, IS 2911 Table 3, low ends under water; gravel is not in the table
 
 _R2 = math.sqrt(2)
 _ROW = lambda n: [k - (n - 1) / 2 for k in range(n)]  # noqa: E731
@@ -99,7 +99,7 @@ def soil(kind: str | None, sbc: float, water: float | None) -> dict[str, Any]:
     if kind in SAND:
         return {"type": "sand", "phi": SAND[kind], "spring": SPRING[kind], "water": water or 0.0}
     cu = 0.35 * sbc
-    return {"type": "clay", "cu": cu, "alpha": 0.7 if cu < 25 else 0.5 if cu < 50 else 0.4 if cu < 100 else 0.3}
+    return {"type": "clay", "cu": cu, "alpha": min(borehole.alpha(cu), 0.7 if cu < 25 else 0.5 if cu < 50 else 0.4 if cu < 100 else 0.3)}
 
 
 def lengths(s: dict[str, Any], dia: float, top: float, asked: float | None) -> list[float]:

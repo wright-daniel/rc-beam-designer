@@ -12,6 +12,11 @@ import piles
 CLAY = {"type": "clay", "cu": 50.0, "alpha": 0.7}
 
 
+def test_a_guessed_strength_never_uses_more_than_the_older_values():
+    assert [piles.soil("clay", s, None)["alpha"] for s in (50, 100, 200)] == [0.7, 0.5, 0.4]
+    assert piles.soil("clay", 450, None)["alpha"] < 0.3
+
+
 def _house(floors=5, **more):
     return {"xs": [4, 4], "ys": [4, 4], "off": [], "floors": floors, "storeyHeight": 3, "use": "home", "walls": "brick", "zone": "IV", "soil": "medium",
             "soilKind": "unknown", "fck": 25, "fy": 500, "footDepth": 1.5, **more}

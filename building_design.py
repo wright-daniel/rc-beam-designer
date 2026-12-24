@@ -1387,7 +1387,7 @@ def _foot_todo(r, parts) -> dict[str, Any]:
 
 def _sink_todo(s) -> dict[str, Any]:
     """Never done by the estimate alone: a soil engineer's figure or a finished estimate inside the limit only says that nothing speaks against it."""
-    more = {"over": " That is too much. Compare foundations: a raft or piles may sink less.", "open": " " + " ".join(s["missing"]), "ok": " A soil engineer must confirm it.", "none": ""}[s["state"]]
+    more = {"over": " That is too much. " + ("Longer piles that reach firmer soil sink less, and so may a raft." if s.get("piled") else "Compare foundations: a raft or piles may sink less."), "open": " " + " ".join(s["missing"]), "ok": " A soil engineer must confirm it.", "none": ""}[s["state"]]
     return {"name": "How much it sinks", "done": False, "text": s["text"] + more}
 
 

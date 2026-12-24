@@ -24,7 +24,33 @@ def test_sand_by_hand():
     got = settle.squeeze(borehole.rows([[30, "sand", 15, None, None, None]]), 1.5, (2, 2), 600)
     # The sum of 600 / (2 + z)^2 over 3 m is 600 (1/2 - 1/5) = 180 kN/m; E = 500 x 30 kN/m2.
     assert got["low"] == pytest.approx(1000 * 180 / 15000, rel=0.01)
-    assert got["high"] == pytest.approx(1.5 * 150 * 2 ** 0.7 * 1.71 / 15 ** 1.4, rel=0.01) and got["missing"] == []
+    # IS 8009 Part 1 Fig. 9: N 15 on a width of 2 m reads 0.0184 m for 1 kgf/cm2; twice that with water at the footing.
+    assert got["high"] == pytest.approx(2 * 18.4 * 150 / 98.07, rel=0.01) and got["missing"] == []
+    # Burland and Burbidge lies between, and is all there is besides the sum for a group of piles.
+    piled = settle.squeeze(borehole.rows([[30, "sand", 15, None, None, None]]), 1.5, (2, 2), 600, piled=True)
+    assert piled["high"] == pytest.approx(1.5 * 150 * 2 ** 0.7 * 1.71 / 15 ** 1.4, rel=0.01)
+
+
+def test_the_chart_for_sand():
+    read = {(5, 2): 125, (10, 1.25): 27, (10, 3): 36.5, (20, 2): 13.2, (30, 6): 10.0, (60, 2): 3.8}  # mm, off the printed chart
+    for (n, wide), mm in read.items():
+        assert settle.chart(n, wide, settle.KGF, 10) == pytest.approx(mm, rel=0.08)
+    assert settle.chart(10, 2, 50, 1) == pytest.approx(settle.chart(10, 2, 50, 9) / 0.75)
+    assert settle.chart(3, 2, 50, 9) > settle.chart(5, 2, 50, 9) and settle.chart(90, 2, 50, 9) == settle.chart(60, 2, 50, 9)
+
+
+def test_a_group_of_piles_by_hand():
+    f = {"length": 12, "group": (2, 2), "load": 600, "dia": 0.5, "n": 4}
+    known = borehole.rows([[40, "clay", None, 50, None, None, 0.2]])
+    got = settle._group(f, [], known, 1.0, 1.5)  # its own size at 1.5 + 8 m, IS 8009 Part 2 Fig. 1B
+    assert got["high"] == pytest.approx(180 * 0.2 + 1000 * 180 / 15000, rel=0.01)
+    # Through 6 m of soft clay into sand: a share on the clay from 5.5 to 7.5 m, all of it on the sand.
+    known = borehole.rows([[7.5, "softClay", None, 20, None, None, 1.0], [40, "sand", 30, None, None, None]])
+    one = borehole.one_pile(known, 1.0, 0.5, 1.5, 12)
+    held = one["parts"][0]["skin"] / (one["skin"] + one["end"])
+    got = settle._group(f, [], known, 1.0, 1.5)
+    clay = 600 * held * (1 / 2 - 1 / 4) * (1 + 1000 / 6000)
+    assert got["low"] == pytest.approx(clay + min(1000 * 180 / 22500, 1.5 * 150 * 2 ** 0.7 * 1.71 / 30 ** 1.4), rel=0.01)
 
 
 def test_clay_by_hand():
@@ -56,11 +82,14 @@ def test_a_building_without_layers_works_and_says_so():
 def test_a_building_on_sand():
     got = run(layers=SANDS, water=2, foot="single")
     s = got["loads"]["settle"]
-    assert s["state"] in ("ok", "open") and not s["short"] and 0 < s["low"] < s["high"] < s["limit"] == 50 and len(s["feet"]) == 9
+    # 150 kN/m2 on loose sand under water is too much by the chart of IS 8009.
+    assert s["state"] == "over" and not s["short"] and 0 < s["low"] < s["limit"] == 50 < s["high"] and len(s["feet"]) == 9
     assert s["apart"]["limit"] in (6, 7.5)
     raft = run(layers=SANDS, water=2, foot="raft")["loads"]["settle"]
     assert raft["limit"] == 75 and raft["high"] < s["high"]
     assert run(layers=SANDS, water=2, foot="pile")["loads"]["settle"]["high"] < s["high"]
+    dense = run(layers=[[30, "sand", 30, None, None, 19]], water=2, foot="single")["loads"]["settle"]
+    assert dense["high"] < 50 and dense["state"] in ("ok", "open")
     # Never ticked off by an estimate.
     assert not next(t for t in got["todo"] if t["name"] == "How much it sinks")["done"]
 

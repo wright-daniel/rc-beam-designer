@@ -15,10 +15,16 @@ D, TIP, SIDE = 0.5, math.pi / 4 * 0.25, math.pi * 0.5
 
 def test_clay_by_hand():
     got = borehole.one_pile(borehole.rows(CLAY), 0, D, 1.5, 12)  # 0.5 m in fill, 8 m in clay, 3.5 m in stiff clay
-    skin = SIDE * (0.5 * 40 * 8 + 0.3 * 120 * 3.5)
+    skin = SIDE * (1.0 * 40 * 8 + 0.36 * 120 * 3.5)  # alpha from IS 2911 Fig. 2
     assert got["skin"] == pytest.approx(skin) and got["end"] == pytest.approx(9 * 120 * TIP)
     assert got["safe"] == pytest.approx((skin + 9 * 120 * TIP) / 2.5) and got["stop"] is None
     assert [p["skin"] for p in got["parts"]][0] == 0  # fill carries nothing
+
+
+def test_the_charts_of_the_pile_standard():
+    assert [borehole.alpha(c) for c in (15, 40, 60, 100, 140, 400)] == [1, 1, 0.75, 0.44, 0.31, 0.27]
+    nq = [borehole._bearing(p)[0] for p in (20, 25, 30, 35, 40, 45)]
+    assert nq == pytest.approx([6.4, 10, 20, 48, 118, 350], rel=0.01)
 
 
 def test_count_by_hand():
@@ -36,7 +42,8 @@ def test_sand_with_an_angle_by_hand():
     # The pressure grows down to 7.5 m, 15 widths, and then stays.
     skin = SIDE * math.tan(f) * 19 * ((7.5 ** 2 - 1.5 ** 2) / 2 + 7.5 * 6)
     nq = math.exp(math.pi * math.tan(f)) * math.tan(math.pi / 4 + f / 2) ** 2
-    end = TIP * (19 * 7.5 * nq + 0.5 * (19 - 9.81) * D * 2 * (nq + 1) * math.tan(f))
+    chart = 20 * (48 / 20) ** 0.4  # IS 2911 Fig. 1: 20 at 30 degrees, 48 at 35, on a logarithmic scale
+    end = TIP * (19 * 7.5 * chart + 0.5 * (19 - 9.81) * D * 2 * (nq + 1) * math.tan(f))
     assert got["skin"] == pytest.approx(skin, rel=2e-3) and got["end"] == pytest.approx(end)
 
 
