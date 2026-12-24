@@ -3,6 +3,7 @@ import { partAdvice } from './api'
 import type { BuildingBeam, BuildingLoads, Changes, EconomyData, Member, Part, Suggestions } from './api'
 import { NEW_BALCONY, cutRange, floorName, piecesOf, roomAt, sizeOf } from './grid'
 import type { Grid, Pick } from './grid'
+import { FootingSection } from './FootingSection'
 import type { Edit } from './Plan'
 import { fmt } from './shared'
 import type { Form } from './shared'
@@ -277,6 +278,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
       <Result part={part} />
       <Forces part={part} />
       {column && footing && <Result part={footing} title={shared ? `Its footing, shared by ${footing.columns!.join(', ')}` : 'Its footing'} />}
+      {column && footing && <FootingSection part={footing} loads={loads} grid={grid} />}
       {slab && <SizeRow id="slab" lists={[SLABS]} names={['Thickness of all slabs']} size={[loads.slab]} auto={[loads.slabAuto]} mine={loads.slabMine} onSize={onSize} />}
       {beam && <SizeRow id={beam.id} lists={[WIDTHS, DEPTHS]} names={['Width', 'Depth']} size={[beam.b, beam.D]} auto={beam.auto} mine={beam.mine} onSize={onSize}
         note={beam.levels.length > 1 ? 'It has one size on every floor.' : ''} />}

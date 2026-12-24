@@ -5,6 +5,7 @@ Concrete, steel and shuttering of a whole building.py building, from the full
 design in building_design.py.
 
 How things are measured, so that nothing is counted twice:
+- Plain levelling concrete under every footing, reaching a little past it.
 - Slabs over the whole floor, out to the outer face of the edge beams.
 - Beams below the slab, between the faces of the columns.
 - Columns from the top of the footing to the roof, without the slab depth.
@@ -19,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 import building
+from foundations import BED, BED_LIP
 from reports.beam_bbs import build_beam_bbs, unit_weight
 from reports.column_report import build_column_bbs
 from reports.footing_report import build_footing_bbs
@@ -90,7 +92,7 @@ def _edge(b: dict[str, Any], cells: set[tuple[int, int]]) -> float:
 def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, Any]:
     """Concrete in m3, shuttering in m2 and steel in kg by diameter, for each kind of part."""
     of = {(p["kind"], p["id"]): p for p in parts}
-    kinds = {k: {"concrete": 0.0, "form": 0.0, "steel": {}} for k in ("slab", "beam", "column", "footing")}
+    kinds = {k: {"concrete": 0.0, "form": 0.0, "steel": {}} for k in ("slab", "beam", "column", "footing", "bed")}
 
     def count(kind: str, concrete: float, form: float, steel: Steel, times: float = 1.0) -> None:
         kinds[kind]["concrete"] += concrete
@@ -137,6 +139,8 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
         if p["kind"] == "footing" and p.get("base"):
             long, wide = p["base"]
             count("footing", long * wide * p["thick"] / 1e9, 2 * (long + wide) * p["thick"] / 1e6, p.get("kg") or {})
+            long, wide = long / 1000 + 2 * BED_LIP, wide / 1000 + 2 * BED_LIP
+            count("bed", long * wide * BED, 2 * (long + wide) * BED, {})
 
     out = [{"kind": k, "concrete": v["concrete"], "form": max(v["form"], 0.0), "steel": [{"dia": d, "kg": kg} for d, kg in sorted(v["steel"].items())]}
            for k, v in kinds.items()]

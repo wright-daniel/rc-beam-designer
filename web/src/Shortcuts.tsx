@@ -9,7 +9,7 @@ const KEYS: [string, [string, string][]][] = [
     ['Delete', 'Take out the chosen column, beam, balcony or room'], ['Esc', 'Choose nothing'], ['P  R  S  B', 'Parts, Rooms, Split, Balcony'], ['[   ]', 'One floor down or up'],
   ]],
   ['Drawing the walls', [
-    ['V  R  W  P  E', 'Select, Room, Wall, Wall by wall, Erase'], ['J  T  X', 'Join, Trim, Extend'], ['Enter', 'Finish walls drawn corner by corner'], ['Backspace', 'Take back the last corner'], ['Delete', 'Remove the chosen walls'], ['Ctrl + A', 'Choose every wall'], ['Shift + click', 'Choose one more wall'], ['Double-click', 'Choose all walls joined to one'], ['Arrow keys', 'Move the chosen walls'],
+    ['V  R  W  P  E  H', 'Select, Room, Wall, Wall by wall, Erase, Move the sheet'], ['J  T  X', 'Join, Trim, Extend'], ['End, Enter or right-click', 'End walls drawn corner by corner, and keep them'], ['Backspace', 'Take back the last corner'], ['Delete', 'Remove the chosen walls'], ['Ctrl + A', 'Choose every wall'], ['Shift + click', 'Choose one more wall'], ['Double-click', 'Choose all walls joined to one'], ['Arrow keys', 'Move the chosen walls'],
     ['+   −   0', 'Zoom in, zoom out, whole paper'], ['Space + drag', 'Move the paper'], ['Esc', 'Stop and go back to Select; again to choose nothing'],
   ]],
 ]

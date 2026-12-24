@@ -5,6 +5,8 @@
 
 import type { BuildingDesign, BuildingInput, Part, ReportMeta } from './api'
 import { memberName, num, pdfText, today } from './browserExports'
+import { cutOf, level } from './footingSection'
+import type { FootingCut } from './footingSection'
 import { floorName } from './grid'
 import { beamEnds, columnLines, gridAt, layouts, onColumns, storeyNames } from './planLines'
 
@@ -174,6 +176,33 @@ function columnSection(d: Drawing, p: Part, x: number, y: number) {
   d.size(at(0, side), at(0, 0), -300, SMALL * 0.7, String(side))
 }
 
+/** A cut through a footing at full size. The ground is at (x, y), x at the left end of the footing. */
+function footingSection(d: Drawing, cut: FootingCut, x: number, y: number) {
+  const [w, end] = [cut.wide, x + cut.wide]
+  d.rect('SECTIONS', x, y + cut.bottom, end, y + cut.top)
+  d.rect('SECTIONS', x - 100, y + cut.bed, end + 100, y + cut.bottom, 'DASHED')
+  d.line('SECTIONS', [x - 500, y], [end + 500, y], 'CENTER')
+  for (const c of cut.columns) {
+    const [a, b] = [x + c.at - c.size / 2, x + c.at + c.size / 2]
+    for (const [side, inward] of [[a, 1], [b, -1]]) {
+      d.line('SECTIONS', [side, y + 300], [side, y + cut.top])
+      d.line('BARS', [side + 60 * inward, y + 300], [side + 60 * inward, y + cut.bottom + 60])
+    }
+    d.text('TEXT', [(a + b) / 2, y + 450], SMALL, c.id, 'middle')
+  }
+  d.line('BARS', [x + 50, y + cut.bottom + 60], [end - 50, y + cut.bottom + 60])
+  if (cut.columns.length > 1) d.line('BARS', [x + 50, y + cut.top - 60], [end - 50, y + cut.top - 60])
+  d.size([x, y + cut.bed], [end, y + cut.bed], -350, SMALL, String(w))
+  d.size([end, y + cut.bottom], [end, y + cut.top], 350)
+  d.size([end, y + cut.bottom], [end, y], 900)
+  const last = { y: Infinity }
+  for (const [name, mm] of [['Ground', 0], ['Top', cut.top], ['Underside', cut.bottom], ['Levelling concrete', cut.bed]] as const) {
+    const at = Math.min(y + mm, last.y - SMALL * 1.4)
+    last.y = at
+    d.text('DIMENSIONS', [x - 3300, at - SMALL / 2], SMALL, `${name} ${level(mm)}`)
+  }
+}
+
 /** A ruled table with its top left corner at (x, y). Returns its width and height. */
 function table(d: Drawing, x: number, y: number, title: string, head: string[], body: string[][], red: (row: number) => boolean = () => false): Spot {
   const widths = head.map((h, k) => (Math.max(h.length, ...body.map((r) => r[k].length)) + 2) * SMALL * 0.95)
@@ -255,7 +284,7 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
   }
 
   let x = 0
-  grid(x, 'FOOTING AND COLUMN PLAN', `Bottom of the footings ${num(loads.footDepth * 1000, 0)} mm below the ground. FT: footing type, CL: column type.`)
+  grid(x, 'FOOTING AND COLUMN PLAN', `Underside of the footings ${num(loads.footDepth * 1000, 0)} mm below the ground, on 100 mm of levelling concrete. FT: footing type, CL: column type.`)
   for (const p of parts) {
     if (!p.rect) continue
     const [a, b, a2, b2] = p.rect.map((v) => v * 1000)
@@ -361,6 +390,23 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
       d.text('TEXT', [sx, sy], TEXT, `${t.mark}: ${t.parts[0].size.replace(' mm', '')}`)
       columnSection(d, t.parts[0], sx, sy - 350)
     })
+  }
+
+  const feet = of('FT').flatMap((t) => { const cut = cutOf(t.parts[0], loads, input.xs, input.ys); return cut ? [{ ...t, cut }] : [] })
+  if (feet.length) {
+    d.text('TEXT', [0, y], TITLE, 'FOOTING SECTIONS, FULL SIZE. HEIGHTS FROM THE GROUND, WHICH IS 0')
+    y -= 900
+    const room = Math.max(step * (layouts(design).length + 1), 40000)
+    const high = Math.max(...feet.map((t) => -t.cut.bed)) + 2600
+    let at = 0
+    for (const t of feet) {
+      const need = t.cut.wide + 5800
+      if (at && at + need > room) { at = 0; y -= high }
+      d.text('TEXT', [at, y], TEXT, `${t.mark}: under ${t.parts.map((p) => p.id.split('/')[0]).join(', ')}`)
+      footingSection(d, t.cut, at + 3600, y - 1100)
+      at += need
+    }
+    y -= high + 800
   }
 
   for (const [mark, title] of [['BM', 'BEAM SCHEDULE'], ['CL', 'COLUMN SCHEDULE'], ['FT', 'FOOTING SCHEDULE'], ['SL', 'SLAB SCHEDULE']]) {

@@ -1,0 +1,93 @@
+// A cut through a footing, with its heights from the ground. The same lines are
+// used on the page and in the PDF. Sizes in mm in, points of a 360 wide picture out.
+
+import type { BuildingLoads, Part } from './api'
+import { gridAt } from './planLines'
+
+export interface FootingCut {
+  /** Length of the cut and thickness of the footing. */
+  wide: number; thick: number
+  /** Below the ground, all negative: top and underside of the footing, underside of the levelling concrete. */
+  top: number; bottom: number; bed: number
+  /** Middle of each column from the left end of the cut, and its size. */
+  columns: { id: string; at: number; size: number }[]
+}
+
+/** The cut along the longer way a shared footing runs, or across the plan for one column. */
+export function cutOf(part: Part, loads: BuildingLoads, xs: number[], ys: number[]): FootingCut | null {
+  if (!part.rect || !part.levels || !part.thick) return null
+  const on = loads.columns.filter((c) => part.columns?.includes(c.id))
+  const axis = new Set(on.map((c) => c.at[1])).size > new Set(on.map((c) => c.at[0])).size ? 1 : 0
+  const from = part.rect[axis]
+  const { top, bottom, bed } = part.levels
+  return {
+    wide: Math.round((part.rect[axis + 2] - from) * 1000), thick: part.thick, top: top * 1000, bottom: bottom * 1000, bed: bed * 1000,
+    columns: on.map((c) => ({ id: c.id, at: (gridAt(axis ? ys : xs, c.at[axis]) - from) * 1000, size: c.size })),
+  }
+}
+
+export type Ink = 'earth' | 'concrete' | 'bed' | 'bar' | 'size'
+export interface Picture {
+  w: number; h: number
+  boxes: { ink: Ink; x: number; y: number; w: number; h: number }[]
+  lines: { ink: Ink; at: [number, number, number, number] }[]
+  texts: { x: number; y: number; text: string; align: 'left' | 'center' | 'right' }[]
+  /** Heights and widths have their own scale when a long footing would be too flat to read. */
+  stretched: boolean
+}
+
+export const level = (mm: number) => `${mm < 0 ? '-' : ''}${(Math.abs(mm) / 1000).toFixed(2)} m`
+const LIP = 100 // mm, how far the levelling concrete reaches past the footing
+
+export function draw(cut: FootingCut, bars: { top: boolean }): Picture {
+  const [left, right, ground] = [118, 292, 42]
+  const across = Math.min((right - left) / (cut.wide + 2 * LIP), 0.11)
+  const down = Math.min(Math.max(across, 130 / -cut.bed), 190 / -cut.bed)
+  const mid = (left + right) / 2
+  const X = (mm: number) => mid + (mm - cut.wide / 2) * across
+  const Y = (mm: number) => ground - mm * down
+  const p: Picture = { w: 360, h: Y(cut.bed) + 44, boxes: [], lines: [], texts: [], stretched: Math.abs(down / across - 1) > 0.05 }
+  const box = (ink: Ink, x1: number, y1: number, x2: number, y2: number) => p.boxes.push({ ink, x: x1, y: y1, w: x2 - x1, h: y2 - y1 })
+  const line = (ink: Ink, ...at: [number, number, number, number]) => p.lines.push({ ink, at })
+  const text = (x: number, y: number, t: string, align: 'left' | 'center' | 'right' = 'left') => p.texts.push({ x, y, text: t, align })
+
+  box('earth', left - 6, ground, right + 6, Y(cut.bed))
+  box('bed', X(-LIP), Y(cut.bottom), X(cut.wide + LIP), Y(cut.bed))
+  box('concrete', X(0), Y(cut.top), X(cut.wide), Y(cut.bottom))
+  const cover = Math.min(50 * down, (Y(cut.bottom) - Y(cut.top)) / 3)
+  for (const c of cut.columns) {
+    const [a, b] = [X(c.at - c.size / 2), X(c.at + c.size / 2)]
+    box('concrete', a, ground - 22, b, Y(cut.top))
+    const inset = Math.min(3, (b - a) / 4)
+    for (const x of [a + inset, b - inset]) line('bar', x, ground - 22, x, Y(cut.bottom) - cover)
+    text((a + b) / 2, ground - 27, c.id, 'center')
+  }
+  line('bar', X(0) + 3, Y(cut.bottom) - cover, X(cut.wide) - 3, Y(cut.bottom) - cover)
+  if (bars.top) line('bar', X(0) + 3, Y(cut.top) + cover, X(cut.wide) - 3, Y(cut.top) + cover)
+  line('size', left - 12, ground, right + 12, ground)
+
+  // Heights on the left, moved apart where they would overlap.
+  let last = -Infinity
+  for (const [name, mm] of [['Ground', 0], ['Top of footing', cut.top], ['Underside', cut.bottom], ['Levelling layer', cut.bed]] as const) {
+    const at = Y(mm), y = Math.max(at, last + 12)
+    last = y
+    text(2, y + 3.5, `${name} ${level(mm)}`)
+    line('size', 104, y, left - 8, at)
+  }
+  // Sizes on the right and below.
+  const size = (x: number, y1: number, y2: number, t: string[], at = (y1 + y2) / 2) => {
+    line('size', x, y1, x, y2)
+    for (const y of [y1, y2]) line('size', x - 3, y, x + 3, y)
+    t.forEach((s, k) => text(x + 5, at + 3.5 + 11 * (k - (t.length - 1) / 2), s))
+  }
+  size(right + 12, ground, Y(cut.bottom), ['Depth', `${num(-cut.bottom)} mm`], (ground + Y(cut.top)) / 2)
+  size(right + 6, Y(cut.top), Y(cut.bottom), [])
+  text(right + 17, (Y(cut.top) + Y(cut.bottom)) / 2 + 8, `${num(cut.thick)} thick`)
+  const under = Y(cut.bed) + 14
+  line('size', X(0), under, X(cut.wide), under)
+  for (const x of [X(0), X(cut.wide)]) line('size', x, under - 3, x, under + 3)
+  text(mid, under + 13, `${num(cut.wide)} mm`, 'center')
+  return p
+}
+
+const num = (v: number) => String(Math.round(v))
