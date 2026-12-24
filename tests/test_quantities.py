@@ -77,7 +77,7 @@ def test_everything_is_counted_once_per_floor():
 
 def test_steel_and_cost_are_in_the_usual_range():
     r, q = _by_kind(HOUSE)
-    steel = {k: sum(s["kg"] for s in v["steel"]) / v["concrete"] for k, v in q.items()}
+    steel = {k: sum(s["kg"] for s in v["steel"]) / v["concrete"] for k, v in q.items() if v["concrete"]}
     assert 30 < steel["slab"] < 110 and 80 < steel["beam"] < 250 and 90 < steel["column"] < 350 and 15 < steel["footing"] < 100
     p = r["loads"]["quantities"]["rates"]
     by_hand = sum(k["concrete"] for k in q.values()) * 1.03 * p["concrete"] + sum(k["form"] for k in q.values()) * p["form"] + sum(s["kg"] for k in q.values() for s in k["steel"]) * 1.07 * p["steel"]

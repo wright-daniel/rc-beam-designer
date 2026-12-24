@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
-import type { BuildingBeam, BuildingLoads } from './api'
-import { HIGH, LOW, NEW_BALCONY, SMALLEST, addRooms, beside, canHang, cutRange, floorName, isRoom, joinAt, nodeName, removeRooms, roomName, roomAt, roomSpots, roomsOn, sizeOf, splitOne, splitRoom, storeys, toggleBalcony, usualDir } from './grid'
+import type { BuildingBeam, BuildingLoads, Stair } from './api'
+import { HIGH, LOW, NEW_BALCONY, SMALLEST, addRooms, beside, canHang, cutRange, floorName, isRoom, joinAt, nodeName, removeRooms, roomName, roomAt, roomSpots, roomsOn, sizeOf, splitOne, splitRoom, stairIn, storeys, toggleBalcony, usualDir } from './grid'
 import type { Dir, Grid, Pick, Room } from './grid'
+import { fits, planLines, placer } from './stairShape'
 import { footingsOf, lookOf, partKey } from './status'
 import type { Parts } from './status'
 
@@ -11,7 +12,7 @@ const SIDE = 62
 const SNAP = 0.1
 const RING = 1.6 // m, the strip outside the plan where a new room or balcony can go
 
-export type Tool = 'loads' | 'rooms' | 'split' | 'balcony'
+export type Tool = 'loads' | 'rooms' | 'split' | 'balcony' | 'stair'
 type Axis = 'xs' | 'ys'
 
 /** Every change says what it did, for the list of steps. Changes with the same key in a row are one step. */
@@ -44,7 +45,7 @@ function linesWith(loads: BuildingLoads | null, axis: 0 | 1, count: number): num
 }
 
 /** The plan of one floor: type or drag its sizes, tap a part to see its loads, or change rooms and balconies. */
-export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, wholeLine, cut: want, hangOut, parts, sketch, say }: {
+export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, wholeLine, cut: want, hangOut, parts, sketch, say, ground, onStair }: {
   grid: Grid; level: number; loads: BuildingLoads | null; picked: Pick | null; onPick: (p: Pick) => void; onGrid: Edit; tool: Tool
   /** Edits reach the other floors too. */
   wide: boolean
@@ -57,6 +58,10 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
   parts: Parts
   /** Walls from the sketch, moved to this plan. */
   sketch: number[][]; say: (s: string) => void
+  /** Show what is in the ground: footings, and the beams between the columns there. */
+  ground: boolean
+  /** Put a stair in this room, or take it out. */
+  onStair: (r: Room) => void
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const [drag, setDrag] = useState<{ axis: Axis; line: number; key: string } | null>(null)
@@ -211,15 +216,17 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
     const gapped = outside ? 3 : 0
     const [across, down] = [(x2 - x1) * k, (y2 - y1) * k]
     const act = {
-      loads: here || open ? { name: `Slab ${id}`, sign: open ? 'open' : cut || across < 56 ? '' : sizeOf(grid, r).join(' × '), go: () => onPick({ kind: 'slab', id }) } : null,
+      loads: here || open ? { name: `Slab ${id}`, sign: open ? 'open' : cut || across < 56 || stairIn(grid, r, level) ? '' : sizeOf(grid, r).join(' × '), go: () => onPick({ kind: 'slab', id }) } : null,
       rooms: here ? { name: `Remove room ${id}`, sign: '×', go: () => room(r, id) } : { name: `Add room ${outside ? `outside, ${i},${j}` : id}`, sign: '+', go: () => room(r, id) },
       split: here || open ? { name: `${cut && !wholeLine ? 'Join' : 'Split'} room ${id}`, sign: cut && !wholeLine ? '×' : '÷', go: () => split(r, id) } : null,
       balcony: null,
+      stair: here ? { name: `${stairIn(grid, r, level) ? 'Remove the stair from' : 'Put a stair in'} room ${id}`, sign: stairIn(grid, r, level) ? '×' : '+', go: () => onStair(r) } : null,
     }[tool]
     const small = tool === 'loads'
+    const stepped = small && !!stairIn(grid, r, level)
     return (
       <g key={`${i},${j}`} {...(act ? { ...press(act.go), 'aria-label': act.name } : {})}>
-        <rect className={`room ${here && small ? lookOf(parts.get(partKey('slab', id))) : ''} ${here ? '' : open ? 'open' : 'gone'} ${tool === 'rooms' && !here ? 'add' : ''} ${is('slab', id) ? 'picked' : ''}`} x={x(x1) + gapped} y={y(y1) + gapped}
+        <rect className={`room ${here && small && !(stepped && !loads?.slabs.some((s) => s.id === id)) ? lookOf(parts.get(partKey('slab', id))) : ''} ${here ? '' : open ? 'open' : 'gone'} ${tool === 'rooms' && !here ? 'add' : ''} ${is('slab', id) ? 'picked' : ''}`} x={x(x1) + gapped} y={y(y1) + gapped}
           width={across - 2 * gapped} height={down - 2 * gapped} rx={gapped} />
         {act?.sign && <text className={small ? 'soft-text' : 'sign'} x={x((x1 + x2) / 2)} y={y((y1 + y2) / 2) + (small ? 4 : cut && tool === 'split' ? 26 : 8)} textAnchor="middle">{act.sign}</text>}
       </g>
@@ -234,7 +241,9 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
       return [{ b, x1: x(X[b.from[0]]), y1: y(Y[b.from[1]]), x2: x(X[b.to[0]]), y2: y(Y[b.to[1]]) }]
     }
     const [i, j] = b.bay
-    const cut = grid.splits[`${i},${j},${level}`] // from the grid, so it follows at once
+    const held = b.cuts.find((c) => c.level === level)
+    // From the grid, so it follows at once; the beam at the open side of a stair is the engine's.
+    const cut = grid.splits[`${i},${j},${level}`] ?? (held && stairIn(grid, roomAt(grid, i, j, level), level) ? { dir: held.dir, at: held.share } : null)
     if (!cut || i >= grid.xs.length || j >= grid.ys.length) return []
     const r = roomAt(grid, i, j, level)
     const [wide, long] = sizeOf(grid, r)
@@ -283,6 +292,57 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
   const flag = (cx: number, cy: number, look: string) => (look === 'fail' || look === 'check' ? <text className={`flag ${look}`} x={cx} y={cy + 5} textAnchor="middle">!</text>
     : look === 'mine' ? <circle className="flag-dot" cx={cx} cy={cy} r={2.6} /> : null)
 
+  // Stairs that go up from this floor, and the openings of those that come up to it.
+  const stairs = (loads?.stairs ?? []).filter((st) => fits(st, X, Y)).flatMap((st): { st: Stair; lines: ReturnType<typeof planLines> | null; open: number[] }[] => {
+    const here = st.levels.find((l) => l.level === level)
+    if (!here) return st.levels.some((l) => l.level === level - 1) ? [{ st, lines: null, open: placer(st, X, Y).rect(0, st.run, 0, st.zone) }] : []
+    if (!stairIn(grid, { i: st.room[0][0], j: st.room[0][1], p: st.room[1][0], q: st.room[1][1] }, level)) return []
+    const lines = planLines(st, here.geometry, X, Y)
+    return [{ st, lines, open: lines.opening }]
+  })
+  const boxOf = ([a, b, c, d]: number[]) => ({ x: x(a), y: y(b), width: (c - a) * k, height: (d - b) * k })
+  const stairMark = ({ st, lines, open }: (typeof stairs)[number]) => {
+    if (!lines) return <rect key={st.id} className="stair-hole" {...boxOf(open)} />
+    const state = lookOf(parts.get(partKey('stair', st.id)))
+    const [from, to] = lines.up.map(([a, b]) => [x(a), y(b)])
+    const turn = Math.atan2(to[1] - from[1], to[0] - from[0])
+    const tip = (off: number) => `${to[0] - 7 * Math.cos(turn + off)},${to[1] - 7 * Math.sin(turn + off)}`
+    const draw = (
+      <>
+        <rect className={`stair ${state} ${is('stair', st.id) ? 'picked' : ''}`} {...boxOf(open)} />
+        {lines.boxes.map((b, n) => <rect key={n} className="stair-line" {...boxOf(b)} />)}
+        {lines.steps.map(([a, b, c, d], n) => <line key={n} className="stair-line" x1={x(a)} y1={y(b)} x2={x(c)} y2={y(d)} />)}
+        <path className="stair-up" d={`M${from.join()} L${to.join()} M${tip(0.5)} L${to.join()} L${tip(-0.5)}`} />
+      </>
+    )
+    return tool === 'loads' ? <g key={st.id} {...press(() => onPick({ kind: 'stair', id: st.id }))} aria-label={`Stair ${st.id}`}>{draw}{flag(x((open[0] + open[2]) / 2), y((open[1] + open[3]) / 2), state)}</g> : <g key={st.id} className="still">{draw}</g>
+  }
+
+  // Beams in the ground, and places for one.
+  const between = (from: number[], to: number[]) => ({ x1: x(X[from[0]]), y1: y(Y[from[1]]), x2: x(X[to[0]]), y2: y(Y[to[1]]) })
+  const buried = ground && loads ? (
+    <>
+      {loads.untied.filter((u) => u.possible && known(u.from) && known(u.to)).map((u) => {
+        const name = `${nodeName(...u.from)}-${nodeName(...u.to)}`
+        return (
+          <g key={name} {...press(() => { onGrid({ ...grid, tieSet: { ...grid.tieSet, [u.at.join(',')]: 1 } }, `Beam in the ground ${name}`); say(`Beam ${name} added in the ground.`) })} aria-label={`Add a beam in the ground at ${name}`}>
+            <line {...between(u.from, u.to)} className="hit" /><line {...between(u.from, u.to)} className={`was ${u.want ? 'wanted' : ''}`} />
+          </g>
+        )
+      })}
+      {loads.ties.filter((t) => known(t.from) && known(t.to)).map((t) => {
+        const line = between(t.from, t.to)
+        const state = lookOf(parts.get(partKey('tie', t.id)))
+        return (
+          <g key={t.id} {...press(() => onPick({ kind: 'tie', id: t.id }))} aria-label={`${t.name} ${t.id.replace('/t', '')}`}>
+            <line {...line} className="hit" /><line {...line} className={`beam ${t.kind === 'tie' ? 'deep' : ''} ${state} ${is('tie', t.id) ? 'picked' : ''}`} strokeWidth={2 + t.D / 130} />
+            {flag((line.x1 + line.x2) / 2, (line.y1 + line.y2) / 2, state)}
+          </g>
+        )
+      })}
+    </>
+  ) : null
+
   const pc = (v: number, of: number) => `${(100 * v) / of}%`
   return (
     <div className="plan-box" style={{ aspectRatio: `${width} / ${height}`, maxWidth: Math.min(620, (560 * width) / height) }}>
@@ -290,9 +350,10 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
         onPointerMove={onMove} onPointerUp={() => setDrag(null)} onPointerCancel={() => setDrag(null)}>
         {shown.xs.map((i) => <line key={`x${i}`} className="grid-line" x1={x(X[i])} x2={x(X[i])} y1={24} y2={y(H)} />)}
         {shown.ys.map((j) => <line key={`y${j}`} className="grid-line" x1={24} x2={x(W)} y1={y(Y[j])} y2={y(Y[j])} />)}
-        {cells}
-        {edges.map(balcony)}
-        {beams.map(({ b, ...line }) => {
+        {!ground && cells}
+        {!ground && edges.map(balcony)}
+        {!ground && stairs.map(stairMark)}
+        {!ground && beams.map(({ b, ...line }) => {
           const state = lookOf(parts.get(partKey('beam', b.id)))
           const look = `beam ${'bay' in b ? 'extra' : ''} ${state} ${is('beam', b.id) ? 'picked' : ''}`
           // Drawn thicker as it gets deeper, so heavy beams stand out.
@@ -301,8 +362,8 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
             <g key={b.id} {...press(() => onPick({ kind: 'beam', id: b.id }))} aria-label={`Beam ${b.id}`}><line {...line} className="hit" />{beam}{flag((line.x1 + line.x2) / 2, (line.y1 + line.y2) / 2, state)}</g>
           ) : <g key={b.id} className="still">{beam}</g>
         })}
-        {sketch.map(([x1, y1, x2, y2], n) => <line key={n} className="drawn" x1={x(x1)} y1={y(y1)} x2={x(x2)} y2={y(y2)} />)}
-        {tool === 'loads' && goneBeams.map(([d, i, j]) => {
+        {!ground && sketch.map(([x1, y1, x2, y2], n) => <line key={n} className="drawn" x1={x(x1)} y1={y(y1)} x2={x(x2)} y2={y(y2)} />)}
+        {tool === 'loads' && !ground && goneBeams.map(([d, i, j]) => {
           const [a, b] = [Number(i), Number(j)]
           const line = { x1: x(X[a]), y1: y(Y[b]), x2: x(X[a + (d === 'x' ? 1 : 0)]), y2: y(Y[b + (d === 'y' ? 1 : 0)]) }
           const key = `${d},${i},${j},${level}`
@@ -316,6 +377,7 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
         {level === 1 && tool === 'loads' && footingsOf(columns, parts, (c) => [X[c.at[0]], Y[c.at[1]]]).map((f) => (
           <rect key={`foot${f.id}`} className={`footing ${lookOf(f.part)}`} x={x(f.x)} y={y(f.y)} width={f.w * k} height={f.h * k} />
         ))}
+        {buried}
         {columns.map((c) => {
           const state = lookOf(parts.get(partKey('column', c.id)))
           const box = <rect className={`column ${state} ${is('column', c.id) ? 'picked' : ''}`} x={x(X[c.at[0]]) - 6} y={y(Y[c.at[1]]) - 6} width={12} height={12} />

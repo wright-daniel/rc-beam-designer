@@ -17,7 +17,7 @@ export function QuantitiesCard({ design, form, set, meta }: { design: BuildingDe
   const { area } = design.loads.total
   const bad = design.parts.some((p) => p.state !== 'ok')
   const notes = ['Slabs are measured over the whole floor, beams below the slab and between columns, columns from the footing to the roof. The levelling concrete under footings is 100 mm thick, at the same rate.',
-    'Not counted: digging, walls, stairs, tie beams, plaster, flooring, doors, pipes and wiring.']
+    'Not counted: digging, walls, plaster, railings, flooring, doors, pipes and wiring.']
   async function excel() {
     setFile('busy')
     try {

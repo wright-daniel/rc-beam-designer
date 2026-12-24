@@ -5,8 +5,8 @@ import type { BuildingDesign, BuildingInput, BuildingLoads, Idea, Changes, Membe
 import { Checks, Legend } from './Checks'
 import { Fixes } from './Fixes'
 import { Layouts } from './Layouts'
-import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, setFloors } from './grid'
-import type { Dir, Grid, Pick } from './grid'
+import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, roomName, setFloors, setStair, stairIn, stairStoreys, stairWishes } from './grid'
+import type { Dir, Grid, Pick, Room, StairWish } from './grid'
 import { PartCard } from './PartCard'
 import type { Trial } from './PartCard'
 import { Plan } from './Plan'
@@ -31,7 +31,7 @@ const Scene = lazy(() => import('./Scene'))
 
 const DEFAULTS: Form = {
   text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
-  heights: '', goneColumns: '', goneBeams: '', foot: 'auto', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
+  heights: '', goneColumns: '', goneBeams: '', stairs: '', ties: 'auto', tieSet: '', foot: 'auto', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
   rateConcrete: '', rateSteel: '', rateForm: '', rateSpill: '', rateLaps: '',
 }
@@ -42,6 +42,7 @@ const USUAL_WALLS: Record<string, [number, number]> = { brick: [230, 115], block
 const INNER: Record<string, string> = { usual: 'Not decided yet (usual amount)', many: 'Many small rooms', none: 'None, open floor', beams: 'One on every inner beam' }
 const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own figure' }
 const FEET: Record<string, string> = { auto: 'Join them under one footing', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
+const TIES: Record<string, string> = { auto: 'Where they are needed', all: 'Between all columns', own: 'Only the ones I place' }
 const MODES: Record<string, string> = { guided: 'Guided', pro: 'Professional' }
 const SOIL: Record<string, string> = { auto: 'From the kind of soil', hard: 'Rock or hard', medium: 'Medium', soft: 'Soft' }
 
@@ -58,7 +59,7 @@ function toInput(f: Form): BuildingInput {
     xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'),
     footDepth: n('footDepth'), floors: n('floors'), storeyHeight: n('storeyHeight'), use: f.use, walls: f.walls, zone: f.zone, soil: f.soil,
     sbc: maybe('sbc'), sbcSource: f.sbcSource || null, soilKind: f.soilKind || null, water: maybe('water'), settlement: maybe('settlement'), salts: f.salts || null, slope: f.slope || null,
-    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto',
+    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), ties: f.ties || 'auto', tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto',
   }
 }
 
@@ -75,24 +76,25 @@ interface Step { label: string; key?: string; form: Form }
 const text = (c: Changes): Form => Object.fromEntries(Object.entries(c).map(([k, v]) => [k, String(v)]))
 
 const VIEWS: Record<View3d, string> = { all: 'Everything', frame: 'Structure', ground: 'Foundations', problems: 'Problems' }
-const TOOLS: Record<Tool, string> = { loads: 'Parts', rooms: 'Rooms', split: 'Split', balcony: 'Balcony' }
+const TOOLS: Record<Tool, string> = { loads: 'Parts', rooms: 'Rooms', split: 'Split', balcony: 'Balcony', stair: 'Stairs' }
 const HELP: Record<Tool, string> = {
   loads: 'Tap a part to see its checks, change its size or take it out. Type a size in the boxes, or drag a circle to move that line of columns. Press Delete to take out the chosen part, and tap a dashed part to put it back.',
   rooms: 'Tap + to add a room, inside or outside the plan. Tap × to remove one.',
   split: 'Tap a room to split it. Tap it again to join the parts. Leave the box empty for the middle.',
   balcony: 'Tap + on an outer wall to hang a balcony there. No columns are added.',
+  stair: 'Tap a room to put a stair in it. The steps, landing and opening are worked out for you. Tap × to remove one.',
 }
 
 /** What a change reaches: this floor, or the others as well. */
-const REACH: Record<Exclude<Tool, 'loads'>, string> = { rooms: 'With floors below or above', split: 'Every floor', balcony: 'Every floor' }
+const REACH: Record<Exclude<Tool, 'loads'>, string> = { rooms: 'With floors below or above', split: 'Every floor', balcony: 'Every floor', stair: 'All the way up' }
 
 const FIELD: Record<string, string> = {
   storeyHeight: 'Usual floor height', footDepth: 'Footing depth', sbc: 'Safe bearing capacity', use: 'Used as', walls: 'Walls', zone: 'Earthquake zone', soil: 'Soil for earthquakes',
   wallOut: 'Outer walls', wallIn: 'Inner walls', inner: 'Inner walls', fck: 'Concrete', fy: 'Steel', mode: 'Way of working', soilKind: 'Kind of soil', sbcSource: 'Soil strength from', water: 'Ground water',
-  settlement: 'Settlement', foot: 'Footings that would touch', salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
+  settlement: 'Settlement', foot: 'Footings that would touch', ties: 'Beams in the ground', salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
   ...Object.fromEntries(Object.values(RATE_FIELDS).map((r) => [r.field, r.label])),
 }
-const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, foot: FEET, mode: MODES }
+const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, foot: FEET, ties: TIES, mode: MODES }
 
 /** Everything done so far, newest first. Tapping one goes back, or forward again, to just after it. */
 function Steps({ steps, at, go }: { steps: Step[]; at: number; go: (k: number) => void }) {
@@ -124,6 +126,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const [at, setLevel] = useState(1)
   const [said, say] = useState<string | null>(null)
   const [wide, setWide] = useState(false)
+  const [ground, setGround] = useState(false)
+  /** A new stair goes from the ground to the top floor, not only up from the open floor. */
+  const [allUp, setAllUp] = useState(true)
   const [wholeLine, setWholeLine] = useState(false)
   const [way, setWay] = useState<'words' | 'sketch'>('words')
   /** Storey being drawn; 0 is the drawing that every floor follows. */
@@ -208,7 +213,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   }
   function onSize(id: string, size: number[] | null) {
     const { [id]: _, ...rest } = grid.sizes
-    const name = id.replace('/s', ' (extra beam)')
+    const name = id.replace('/s', ' (extra beam)').replace('/t', ' (in the ground)')
     setGrid({ ...grid, sizes: size ? { ...rest, [id]: size } : rest }, `${name === 'slab' ? 'All slabs' : name}: ${size ? `${size.join(' × ')} mm` : 'automatic size'}`)
   }
   function floors(n: number) {
@@ -251,7 +256,10 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   }
   const mainFor = (p: Pick2): Pick => (p.kind === 'footing' ? { kind: 'column', id: p.id.split('/')[0].split('-')[0] } : { kind: p.kind, id: p.id })
   function show(p: Pick2) {
+    const stair = p.kind === 'stair' && loads?.stairs.find((s) => s.id === p.id)
+    if (stair && !stair.levels.some((l) => l.level === level)) setLevel(stair.levels[0].level)
     if (p.storey) setLevel(p.storey)
+    setGround(p.kind === 'tie' || p.kind === 'footing')
     setPicked(mainFor(p))
     setTool('loads')
     planCard.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -298,6 +306,40 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const marks: Mark[] = offered?.failed ? offered.failed.marks.map((at) => ({ at, bad: true }))
     : (offered?.made?.marks ?? []).filter((m) => m.storey === Math.max(drawnFloor, 1) || (m.storey === 1 && planFor(1) === paper)).map(({ at }) => ({ at, bad: false }))
 
+  /** Put a stair in a room, or change it, if the engine finds that it fits. Says why if not. */
+  async function tryStair(r: Room, on: number[], wishes: StairWish[], label: string, done?: string): Promise<boolean> {
+    let why: string | undefined
+    try {
+      for (const wish of wishes) {
+        const next = setStair(grid, r, on, wish)
+        const { back } = await buildingLoads(toInput({ ...form, ...gridText(next) }))
+        const no = back.find((b) => b.startsWith('The stair in ') && !loads?.back.includes(b))
+        if (!no) {
+          setGrid(next, label)
+          if (done) say(done)
+          return true
+        }
+        why ??= no.slice(no.indexOf(': ') + 2)
+      }
+    } catch {
+      why = 'this could not be worked out. Check the boxes marked red, then try again.'
+    }
+    toast(`That stair does not fit here: ${why ?? 'the room is too small.'}`)
+    return false
+  }
+  function onStair(r: Room) {
+    const name = roomName(r)
+    const had = stairIn(grid, r, level)
+    if (had) {
+      const on = levels.filter((s) => (allUp ? stairIn(grid, roomAt(grid, r.i, r.j, s), s) : s === level))
+      setGrid(on.reduce((g, s) => setStair(g, roomAt(g, r.i, r.j, s), [s], null), grid), `Removed the stair in ${name}`)
+      return say('Stair removed. The floor is whole again.')
+    }
+    const on = allUp ? stairStoreys(grid, r).filter((s) => JSON.stringify(roomAt(grid, r.i, r.j, s)) === JSON.stringify(r)) : [level]
+    if (!on.length) return say('Another floor has a room of a different size here. Choose “Only from this floor”.')
+    void tryStair(r, on, stairWishes(grid, r, on[0]), `Stair in ${name}`, 'Stair added, with its opening in the floor above. Under Parts, tap it to change it.')
+  }
+
   /** Take out the chosen part at once. Undo brings it back. */
   async function takeOut() {
     if (!picked) return
@@ -309,6 +351,15 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     const at = (name: string) => [name.charCodeAt(0) - 65, Number(name.slice(1)) - 1]
     const ends = id.replace(/\/.*/, '').split('-').map(at)
     const [i, j] = ends[0]
+    if (kind === 'tie') {
+      const tie = loads?.ties.find((t) => t.id === id)
+      return tie && done({ ...grid, tieSet: { ...grid.tieSet, [tie.at.join(',')]: 0 } }, `Took out beam ${id.replace('/t', '')} in the ground`, 'Beam in the ground taken out. Tap its dashed line to put it back.')
+    }
+    if (kind === 'stair') {
+      const stair = loads?.stairs.find((s) => s.id === id)
+      return stair && done(setStair(grid, roomAt(grid, i, j, stair.levels[0].level), stair.levels.map((l) => l.level), null), `Removed the stair in ${id.replace('/u', '')}`, 'Stair removed. The floor is whole again.')
+    }
+    if (kind === 'beam' && id.endsWith('/s') && !grid.splits[`${i},${j},${level}`]) return toast('This beam holds the stair, so it has to stay. Remove the stair instead.')
     if (kind === 'slab') {
       const next = removeRooms(grid, roomAt(grid, i, j, level), level, false)
       return next ? done(next, `Removed room ${id}, ${floor}`, `Room ${id} removed on the ${floor}.`) : toast('A building needs at least one room.')
@@ -342,10 +393,10 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     if (way) return step(way)
     if (paperKeys || inBox(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
     const k = e.key.toLowerCase()
-    const to = ({ p: 'loads', r: 'rooms', s: 'split', b: 'balcony' } as Record<string, Tool>)[k]
+    const to = ({ p: 'loads', r: 'rooms', s: 'split', b: 'balcony', t: 'stair' } as Record<string, Tool>)[k]
     if ((k === 'delete' || k === 'backspace') && picked) { e.preventDefault(); void takeOut() }
     else if (k === 'escape') { setPicked(null); setTool('loads') }
-    else if (to) { setTool(to); say(null) }
+    else if (to) { setTool(to); setGround(false); say(null) }
     else if (k === '[' || k === ']') { setLevel(Math.min(Math.max(level + (k === ']' ? 1 : -1), 1), grid.floors)); say(null) }
   })
 
@@ -392,7 +443,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const differs = Array.from({ length: grid.floors - level }, (_, k) => level + 1 + k).some((s) => likeness(s) !== likeness(level))
   const floorTabs = (
     <div className="floors" role="group" aria-label="Floor">
-      {Array.from({ length: grid.floors }, (_, k) => k + 1).map((n) => <button key={n} type="button" aria-pressed={n === level} onClick={() => { setLevel(n); say(null) }}>{floorName(n)}</button>)}
+      <button type="button" aria-pressed={ground} onClick={() => { setGround(true); setLevel(1); setTool('loads'); setPicked(null); say(null) }}>In the ground</button>
+      {Array.from({ length: grid.floors }, (_, k) => k + 1).map((n) => <button key={n} type="button" aria-pressed={n === level && !ground} onClick={() => { setLevel(n); setGround(false); say(null) }}>{floorName(n)}</button>)}
       <button type="button" className="step" aria-label="Add a floor" disabled={grid.floors >= MAX_FLOORS} onClick={() => floors(grid.floors + 1)}>+</button>
       <button type="button" className="step" aria-label="Remove the top floor" disabled={grid.floors <= 1} onClick={() => floors(grid.floors - 1)}>−</button>
     </div>
@@ -477,9 +529,15 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             </div>
             <Steps steps={steps} at={now} go={go} />
             {floorTabs}
-            <div className="view-switch small" role="group" aria-label="What a tap does">
+            {ground ? (
+              <div className="reach-row">
+                <label>Beams in the ground
+                  <select value={form.ties} onChange={(e) => set('ties', e.target.value)}>{Object.entries(TIES).map(([v, name]) => <option key={v} value={v}>{name}</option>)}</select>
+                </label>
+              </div>
+            ) : <div className="view-switch small" role="group" aria-label="What a tap does">
               {(Object.keys(TOOLS) as Tool[]).map((t) => <button key={t} type="button" aria-pressed={tool === t} onClick={() => { setTool(t); say(null) }}>{TOOLS[t]}</button>)}
-            </div>
+            </div>}
             {tool !== 'loads' && (
               <div className="reach-row">
                 {tool === 'split' && (
@@ -490,7 +548,15 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                     </select>
                   </label>
                 )}
-                {!(tool === 'split' && wholeLine) && (
+                {tool === 'stair' && (
+                  <label>Go
+                    <select value={allUp ? 'all' : 'one'} onChange={(e) => { setAllUp(e.target.value === 'all'); say(null) }}>
+                      <option value="all">From the ground to the top floor</option>
+                      <option value="one">Only up from this floor</option>
+                    </select>
+                  </label>
+                )}
+                {tool !== 'stair' && !(tool === 'split' && wholeLine) && (
                   <label>Change
                     <select value={wide ? 'wide' : 'one'} onChange={(e) => { setWide(e.target.value === 'wide'); say(null) }}>
                       <option value="one">This floor only</option>
@@ -520,31 +586,31 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 <button type="button" onClick={() => { setWay('sketch'); setOnPaper(true); void make(spacing); startCard.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Update the structure</button>
               </div>
             )}
-            <Plan grid={grid} level={level} loads={loads} picked={picked} onPick={setPicked} onGrid={setGrid} tool={tool} wide={wide} wholeLine={wholeLine} cut={cut} hangOut={hangOut} parts={parts} sketch={drawn} say={say} />
-            <p className="row-note" role="status">{said ?? (tool === 'balcony' && level === 1 ? 'Balconies start on the 1st floor. Open a higher floor first.'
+            <Plan grid={grid} level={level} loads={loads} picked={picked} onPick={setPicked} onGrid={setGrid} tool={tool} wide={wide} wholeLine={wholeLine} cut={cut} hangOut={hangOut} parts={parts} sketch={drawn} say={say} ground={ground} onStair={onStair} />
+            <p className="row-note" role="status">{said ?? (ground ? 'Tap a beam or column to see its design and its footing. Tap a dashed line to put a beam there. Plinth beams carry the ground floor walls; foundation tie beams hold the footings together.' : tool === 'balcony' && level === 1 ? 'Balconies start on the 1st floor. Open a higher floor first.'
               : tool === 'split' && wholeLine ? 'Tap a room to put a line of columns through it. Tap an × in a circle to take that line out.' : HELP[tool])}</p>
             {picked && tool === 'loads' && (
               <div className="picked-row">
-                <strong>{{ slab: 'Room', beam: picked.id.endsWith('/s') ? 'Extra beam in' : 'Beam', column: 'Column', balcony: 'Balcony' }[picked.kind]} {picked.id.replace(/\/.*/, '')}</strong>
+                <strong>{{ slab: 'Room', beam: picked.id.endsWith('/s') ? 'Extra beam in' : 'Beam', column: 'Column', balcony: 'Balcony', stair: 'Stair in', tie: 'Beam in the ground' }[picked.kind]} {picked.id.replace(/\/.*/, '')}</strong>
                 <button type="button" className="secondary danger" title="Delete key" onClick={() => takeOut()}>Delete</button>
                 <button type="button" className="secondary" onClick={() => setPicked(null)}>Close</button>
               </div>
             )}
             <div className="plan-extras">
-              <NumberBox key={`${level} ${now}`} label={`Height of the ${floorName(level).toLowerCase()} floor`} value={grid.heights[level] ?? null} low={lowest} high={highest} placeholder={`${usual} (usual)`}
+              {!ground && <NumberBox key={`${level} ${now}`} label={`Height of the ${floorName(level).toLowerCase()} floor`} value={grid.heights[level] ?? null} low={lowest} high={highest} placeholder={`${usual} (usual)`}
                 onChange={(v) => {
                   const { [level]: _, ...rest } = grid.heights
                   setGrid({ ...grid, heights: v && v !== usual ? { ...rest, [level]: v } : rest }, `${floorName(level)} floor: ${v ? `${v} m high` : 'usual height'}`, `height-${level}`)
-                }} />
-              {grid.heights[level] && <button type="button" className="secondary" onClick={() => commit(`Every floor ${grid.heights[level]} m high`, { ...gridText({ ...grid, heights: {} }), storeyHeight: String(grid.heights[level]) })}>Use on every floor</button>}
-              <NumberField name="storeyHeight" label="Usual floor height" unit="m" error={errors.storeyHeight} {...p} />
+                }} />}
+              {!ground && grid.heights[level] && <button type="button" className="secondary" onClick={() => commit(`Every floor ${grid.heights[level]} m high`, { ...gridText({ ...grid, heights: {} }), storeyHeight: String(grid.heights[level]) })}>Use on every floor</button>}
+              {!ground && <NumberField name="storeyHeight" label="Usual floor height" unit="m" error={errors.storeyHeight} {...p} />}
               <NumberField name="footDepth" label="Footing depth" unit="m" hint="Ground to its underside" error={errors.footDepth} {...p} />
-              {differs && (
+              {!ground && differs && (
                 <button type="button" className="secondary" onClick={() => { setGrid(repeatUp(grid, level), `Copied the ${floorName(level).toLowerCase()} floor to all above`); say('Every floor above is now the same as this one.') }}>Copy this floor to all above</button>
               )}
             </div>
             <Legend looks={['ok', 'mine', 'check', 'fail', 'wait']} />
-            {level === 1 && <p className="row-note">The dotted squares are the footings.</p>}
+            {(level === 1 || ground) && <p className="row-note">The dotted squares are the footings.</p>}
           </section>
           <div className="card form">
             <SaveRow meta={meta} setMeta={setMeta} onSave={onSave} note={note} />
@@ -622,12 +688,13 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             {loads ? (
               <Suspense fallback={<div className="scene" />}>
                 <Scene grid={grid} heights={heights} footDepth={Math.min(Math.max(Number(form.footDepth) || 1.5, 0.5), 5)} level={level} hidden={unseen} parts={byLoad ? null : parts} loads={loads} picked={picked} walls={walls} show={show3d}
-                  onPick={(part, on) => { setLevel(on); if (part) { setPicked(part); setTool('loads'); say(null) } }} />
+                  onPick={(part, on) => { setLevel(on); setGround(part?.kind === 'tie'); if (part) { setPicked(part); setTool('loads'); say(null) } }} />
               </Suspense>
             ) : <div className="scene waiting">Getting ready…</div>}
             <p className="row-note">Drag sideways to turn, pinch or scroll to zoom. Tap a floor to open its plan. {byLoad ? 'Columns go from green to red as their load grows; the open floor is blue.' : 'Colours show the checks, as on the plan.'}</p>
           </section>
-          {loads && <PartCard loads={loads} grid={grid} picked={picked} level={level} parts={parts} pro={pro} open={open} onSize={onSize} onSizes={onSizes} onUse={onUse} onGrid={setGrid} onTry={onTry} />}
+          {loads && <PartCard loads={loads} grid={grid} picked={picked} level={level} parts={parts} pro={pro} open={open} onSize={onSize} onSizes={onSizes} onUse={onUse} onGrid={setGrid} onTry={onTry}
+            onStair={(st, on, wish, label) => tryStair({ i: st.room[0][0], j: st.room[0][1], p: st.room[1][0], q: st.room[1][1] }, on, [wish], label)} onDelete={() => takeOut()} />}
           {loads && <Checks design={design} pro={pro} onPick={show} onReport={async () => {
             if (!design) return
             const [{ buildBuildingPdf }, { saveFile }] = await Promise.all([import('./buildingReport'), import('./engine')])

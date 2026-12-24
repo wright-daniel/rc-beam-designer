@@ -9,7 +9,8 @@ import { cutOf, draw, level } from './footingSection'
 import type { Ink } from './footingSection'
 import { floorName } from './grid'
 import { SOIL_KINDS, USES, WALLS } from './names'
-import { beamEnds, columnLines, gridAt, layouts, onColumns, storeyNames } from './planLines'
+import { pieces, planLines } from './stairShape'
+import { beamEnds, columnLines, gridAt, gridLines, layouts, onColumns, storeyNames } from './planLines'
 import { KIND_NAMES, amounts, costRows } from './quantities'
 import type { Rates } from './quantities'
 
@@ -22,7 +23,7 @@ const M = 15
 const n = (p: Part, k: string) => Number(p.send[k]) || 0
 const barsOf = (p: Part, ...labels: string[]) => p.bars.filter((b) => !labels.length || labels.includes(b.label)).map((b) => pdfText(b.text)).join(', ') || '-'
 
-/** Beams, columns and gaps of one storey, drawn into a box. */
+/** Beams, columns, stairs and gaps of one storey, drawn into a box. Storey 0 is what lies in the ground. */
 function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, storey: number, left: number, top: number, w: number, h: number) {
   const { beams, columns } = design.loads
   const at = gridAt
@@ -35,7 +36,7 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
   const colour = (key: string): Rgb => (states.get(key) === 'ok' ? [60, 72, 88] : STATE[states.get(key) ?? 'check'][1])
   const label = (text: string, x: number, y: number, more = {}) => doc.text(text, x, y, { align: 'center', baseline: 'middle', ...more })
   doc.setFont('helvetica', 'normal')
-  if (storey === 1) {
+  if (storey === 0) {
     doc.setLineWidth(0.2).setLineDashPattern([1, 1], 0)
     for (const p of design.parts) {
       if (!p.rect) continue
@@ -53,6 +54,27 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
     doc.setFontSize(Math.min(6, Math.max(4, scale * 0.6))).setTextColor(90)
     if (flat) label(size, X((ends[0] + ends[2]) / 2), Y(ends[1]) - 1.6)
     else doc.text(size, X(ends[0]) - 0.8, Y((ends[1] + ends[3]) / 2) + 3.5, { angle: 90 })
+  }
+  if (storey === 0) {
+    for (const t of design.loads.ties) {
+      doc.setDrawColor(...colour(`tie ${t.id}`)).setLineWidth(0.6).setLineDashPattern(t.kind === 'tie' ? [1.5, 1] : [], 0)
+      const [x1, y1, x2, y2] = [X(at(input.xs, t.from[0])), Y(at(input.ys, t.from[1])), X(at(input.xs, t.to[0])), Y(at(input.ys, t.to[1]))]
+      doc.line(x1, y1, x2, y2)
+      doc.setFontSize(Math.min(6, Math.max(4, scale * 0.6))).setTextColor(90)
+      if (y1 === y2) label(`${t.b}x${t.D}`, (x1 + x2) / 2, y1 - 1.6)
+      else doc.text(`${t.b}x${t.D}`, x1 - 0.8, (y1 + y2) / 2 + 3.5, { angle: 90 })
+    }
+    doc.setLineDashPattern([], 0)
+  }
+  for (const st of design.loads.stairs) {
+    const on = st.levels.find((l) => l.level === storey)
+    if (!on) continue
+    const lines = planLines(st, on.geometry, gridLines(input.xs), gridLines(input.ys))
+    doc.setDrawColor(...colour(`stair ${st.id}`)).setLineWidth(0.15)
+    for (const [a, b, c, d] of [lines.opening, ...lines.boxes]) doc.rect(X(a), Y(b), (c - a) * scale, (d - b) * scale)
+    for (const [a, b, c, d] of lines.steps) doc.line(X(a), Y(b), X(c), Y(d))
+    doc.setFontSize(5.5).setTextColor(60)
+    label('UP', X((lines.opening[0] + lines.opening[2]) / 2), Y((lines.opening[1] + lines.opening[3]) / 2))
   }
   for (const c of columns.filter((c) => c.storeys.length >= storey)) {
     const s = Math.max((c.size / 1000) * scale, 1.6)
@@ -73,7 +95,9 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
       else label(`${num(z - a)} m`, X((a + z) / 2), top + 4)
     })
   }
-  return 14 + deep * scale
+  // Footings reach past the last grid line.
+  const past = storey ? 0 : Math.max(0, ...design.parts.map((p) => (p.rect ? p.rect[3] - deep : 0)))
+  return 14 + (deep + past) * scale
 }
 
 export async function buildBuildingPdf(design: BuildingDesign, input: BuildingInput, meta: ReportMeta, soil: { soilRef?: string; soilNotes?: string }, rates: Rates) {
@@ -167,12 +191,12 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
 
   space(150) // keeps the heading on the page of its first plan
   heading('3. Plans', 'Beam sizes in mm, width x depth. Parts that need attention are red or amber.')
-  for (const storeys of layouts(design)) {
+  for (const storeys of [[0], ...layouts(design)]) {
     const deep = input.ys.reduce((a, b) => a + b, 0)
     const wide = input.xs.reduce((a, b) => a + b, 0)
     const h = Math.min(105, 14 + ((W - 2 * M - 14) / wide) * deep)
     space(h + 8)
-    doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(`Beams over the ${storeyNames(storeys)}`, M, y + 3)
+    doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(storeys[0] ? `Beams over the ${storeyNames(storeys)}${loads.stairs.some((s) => s.levels.some((l) => l.level === storeys[0])) ? ', and the stairs up from it' : ''}` : 'In the ground: footings and the beams between the columns', M, y + 3)
     y += 5 + drawPlan(doc, design, input, storeys[0], M, y + 5, W - 2 * M, h) + 5
   }
 
@@ -231,7 +255,31 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     y += p.h * s + 9
   }
 
-  heading('9. Quantities and cost', `Made with ${rates.own ? 'your own rates' : 'rough usual rates, which differ from place to place'}. Not counted: digging, walls, stairs, plaster, flooring, doors, pipes and wiring.`)
+  let next = 9
+  const buried = kind('tie')
+  if (buried.length) {
+    heading(`${next++}. Beams in the ground`, 'Plinth beams have their top at ground level and carry the ground floor walls. Foundation tie beams lie just above the footings and hold them together in an earthquake. Forces are with load factors.')
+    table(['Beam', 'Kind', 'Size', 'Mu span / column (kN.m)', 'Vu (kN)', 'Pull or push (kN)', 'Bars, top and bottom', 'Stirrups', 'Used', 'Result'], buried.map((p) => [p.id.replace('/t', ''), p.title ?? '', p.size.replace(' mm', ''),
+      `${num(p.forces?.sag ?? 0, 0)} / ${num(p.forces?.hog ?? 0, 0)}`, num(p.forces?.shear ?? 0, 0), num(p.forces?.axial ?? 0, 0), barsOf(p, 'Bottom bars'), barsOf(p, 'Stirrups'), used(p), STATE[p.state][0]]), [3, 4, 5, 8], buried)
+  }
+  const stairs = kind('stair')
+  if (stairs.length) {
+    heading(`${next++}. Stairs`, 'Each flight spans with its landing from the beam at the floor to the beam under the half-way landing. The loads on those beams and columns are included in their design. How a stair braces the frame in an earthquake is not worked out.')
+    table(['Stair', 'Design', 'Used', 'Result'], stairs.map((p) => [`${p.title}\n${p.id.replace('/u', '')}`, p.bars.map((x) => `${x.label}: ${x.text}`).join('\n'), used(p), STATE[p.state][0]]), [2], stairs)
+    const st = loads.stairs[0], g = st.levels[0].geometry
+    const s = Math.min(80 / g.run, 55 / g.height)
+    space(g.height * s + 22)
+    doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(`Stair ${st.id.replace('/u', '')} from the side, ${num(g.height)} m high`, M, y + 3)
+    const [ox, oy] = [M + 10, y + 8 + g.height * s]
+    doc.setLineWidth(0.15).setDrawColor(120).line(ox - 5, oy, ox + g.run * s + 5, oy).line(ox - 5, oy - g.height * s, ox + g.run * s + 5, oy - g.height * s)
+    for (const p of pieces(g, st.waist, st.side)) {
+      const [first, ...rest] = p.outline.map(([u, z]) => [ox + u * s, oy - z * s])
+      doc.setFillColor(203, 208, 215).setDrawColor(...NAVY).lines(rest.map(([a, b], k) => [a - (k ? rest[k - 1] : first)[0], b - (k ? rest[k - 1] : first)[1]]), first[0], first[1], [1, 1], 'FD', true)
+    }
+    y = oy + 12
+  }
+
+  heading(`${next++}. Quantities and cost`, `Made with ${rates.own ? 'your own rates' : 'rough usual rates, which differ from place to place'}. Not counted: digging, walls, plaster, railings, flooring, doors, pipes and wiring.`)
   const q = amounts(loads.quantities!, rates)
   table(['Part', 'Concrete (m3)', 'Shuttering (m2)', 'Steel (kg)'], [...q.kinds.map((k) => [KIND_NAMES[k.kind], num(k.concrete, 1), num(k.form, 0), num(k.steel, 0)]), ['Total', num(q.concrete, 1), num(q.form, 0), num(q.steel, 0)]], [1, 2, 3])
   table(['Steel by bar size', ...q.byDia.map((d) => `${d.dia} mm`)], [['kg', ...q.byDia.map((d) => num(d.kg, 0))]], q.byDia.map((_, k) => k + 1))
@@ -239,10 +287,10 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     ['Total', '', '', q.cost.toLocaleString('en-IN', { maximumFractionDigits: 0 })]], [1, 2, 3])
 
   if (bad.length) {
-    heading('10. What needs attention')
+    heading(`${next++}. What needs attention`)
     table(['Part', 'Why'], bad.map((p) => [`${p.kind} ${p.id.split('/')[0]}`, p.fails.length ? p.fails.map((f) => `${f.name}: needs ${num(f.required)}, has ${num(f.provided)} ${f.unit}`).join('\n') : p.reason]))
   }
-  heading(`${bad.length ? 11 : 10}. What this is based on`)
+  heading(`${next}. What this is based on`)
   list(loads.assumptions)
   if (loads.warnings.length) { heading('Look out for'); list(loads.warnings) }
   footer(doc)

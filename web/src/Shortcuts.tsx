@@ -6,7 +6,7 @@ import type { Note } from './toast'
 const KEYS: [string, [string, string][]][] = [
   ['Everywhere', [['Ctrl + Z', 'Undo'], ['Ctrl + Y', 'Redo (also Ctrl + Shift + Z)'], ['Ctrl + S', 'Save this design'], ['?', 'Show this list']]],
   ['Floor plan and 3D view', [
-    ['Delete', 'Take out the chosen column, beam, balcony or room'], ['Esc', 'Choose nothing'], ['P  R  S  B', 'Parts, Rooms, Split, Balcony'], ['[   ]', 'One floor down or up'],
+    ['Delete', 'Take out the chosen column, beam, balcony, stair or room'], ['Esc', 'Choose nothing'], ['P  R  S  B  T', 'Parts, Rooms, Split, Balcony, Stairs'], ['[   ]', 'One floor down or up'],
   ]],
   ['Drawing the walls', [
     ['V  R  W  P  E  H', 'Select, Room, Wall, Wall by wall, Erase, Move the sheet'], ['J  T  X', 'Join, Trim, Extend'], ['End, Enter or right-click', 'End walls drawn corner by corner, and keep them'], ['Backspace', 'Take back the last corner'], ['Delete', 'Remove the chosen walls'], ['Ctrl + A', 'Choose every wall'], ['Shift + click', 'Choose one more wall'], ['Double-click', 'Choose all walls joined to one'], ['Arrow keys', 'Move the chosen walls'],

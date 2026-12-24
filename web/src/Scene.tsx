@@ -4,10 +4,11 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { BuildingLoads } from './api'
 import { beside, isRoom, storeys } from './grid'
 import type { Grid, Pick } from './grid'
+import { fits, floorLeft, pieces, placer } from './stairShape'
 import { LOOK_COLOURS, footingsOf, lookOf, partKey } from './status'
 import type { Parts } from './status'
 
-const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, extra: 0xc9a13b, balcony: 0xb9a7e0, slab: 0xd7dce3, floor: 0x9cc3ff, footing: 0x9a7b55, bed: 0xc9c4b8, earth: 0x9c7a4d, wall: 0xd9a27c, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff }
+const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, extra: 0xc9a13b, balcony: 0xb9a7e0, slab: 0xd7dce3, floor: 0x9cc3ff, footing: 0x9a7b55, tie: 0x7d8794, stair: 0xc7b299, bed: 0xc9c4b8, earth: 0x9c7a4d, wall: 0xd9a27c, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff }
 
 /** What the 3D view shows: everything, the frame, what is in the ground, or only what needs attention. */
 export type View3d = 'all' | 'frame' | 'ground' | 'problems'
@@ -97,16 +98,18 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     const slab = loads.slab / 1000
     /** Whether a part fails or needs a closer look. */
     const trouble = (...of: Parameters<typeof partKey>) => { const p = parts?.get(partKey(...of)); return !!p && p.state !== 'ok' }
-    const add = (size: [number, number, number], at: [number, number, number], colour: number, on: number, part?: Pick, see = 1, footing = false) => {
+    const put = (geometry: THREE.BufferGeometry, at: [number, number, number], colour: number, on: number, part?: Pick, see = 1, footing = false) => {
       if (hidden.includes(on) || (show === 'frame' && footing) || (show === 'ground' && !footing)) return
-      if (show === 'problems' && !(part && (footing ? trouble('footing', `${part.id}/f`) : trouble(part.kind, part.id, part.kind === 'balcony' ? on : undefined)))) see = Math.min(see, 0.1)
+      if (show === 'problems' && !(part && (footing && part.kind === 'column' ? trouble('footing', `${part.id}/f`) : trouble(part.kind, part.id, part.kind === 'balcony' ? on : undefined)))) see = Math.min(see, 0.1)
       const chosen = part && picked?.kind === part.kind && picked.id === part.id
+      if (picked?.kind === 'stair' && !chosen) see = Math.min(see, 0.25) // it stands inside, behind the rest
       const material = new THREE.MeshLambertMaterial({ color: chosen ? COLOURS.picked : colour, transparent: see < 1 && !chosen, opacity: chosen ? 1 : see, depthWrite: see === 1 || !!chosen })
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material)
+      const mesh = new THREE.Mesh(geometry, material)
       mesh.position.set(at[0] - W / 2, at[1], at[2] - D / 2)
       mesh.userData = { part, level: on }
       v.model.add(mesh)
     }
+    const add = (size: [number, number, number], ...rest: Parameters<typeof put> extends [unknown, ...infer R] ? R : never) => put(new THREE.BoxGeometry(...size), ...rest)
     /** The colour of a part's result, or `plain` when colouring by load. */
     const tint = (plain: number, ...of: Parameters<typeof partKey>) => (parts ? LOOK_COLOURS[lookOf(parts.get(partKey(...of)))] : plain)
     const pale = (c: number) => (parts ? new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.6).getHex() : c)
@@ -176,11 +179,53 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
         }
       }
     }
+    for (const t of loads.ties.filter((t) => has(t.from) && has(t.to))) {
+      const x = t.from[1] === t.to[1]
+      const L = x ? X[t.to[0]] - X[t.from[0]] : Y[t.to[1]] - Y[t.from[1]]
+      // Just above the footings, whose thickness comes with the design.
+      const top = parts?.get(partKey('tie', t.id))?.levels?.top ?? (t.kind === 'plinth' ? 0 : rough - footDepth + t.D / 1000)
+      const at: [number, number, number] = [(X[t.from[0]] + X[t.to[0]]) / 2, top - t.D / 2000 - 0.005, (Y[t.from[1]] + Y[t.to[1]]) / 2]
+      const [tD, tB] = [t.D / 1000, t.b / 1000]
+      add(x ? [L, tD, tB] : [tB, tD, L], at, tint(COLOURS.tie, 'tie', t.id), 1, { kind: 'tie', id: t.id }, 1, true)
+    }
+    const stairs = loads.stairs.filter((st) => fits(st, X, Y))
+    for (const st of stairs) {
+      const { at } = placer(st, X, Y)
+      // Turn each outline, drawn along and up, so that it runs away from its wall.
+      const [o, u, a] = [at(0, 0), at(1, 0), at(0, 1)]
+      const turn = new THREE.Matrix4().makeBasis(new THREE.Vector3(u[0] - o[0], 0, u[1] - o[1]), new THREE.Vector3(0, 1, 0), new THREE.Vector3(a[0] - o[0], 0, a[1] - o[1]))
+      const flip = turn.determinant() < 0
+      for (const { level: on, geometry: g } of st.levels) {
+        if (on >= tops.length) continue
+        const part: Pick = { kind: 'stair', id: st.id }
+        for (const p of pieces(g, st.waist, st.side)) {
+          const shape = new THREE.ExtrudeGeometry(new THREE.Shape(p.outline.map(([x, y]) => new THREE.Vector2(x, y))), { depth: p.to - p.from, bevelEnabled: false })
+          shape.translate(0, 0, p.from).applyMatrix4(turn)
+          if (flip) { // a mirrored shape is inside out
+            const n = shape.getAttribute('position')
+            for (let k = 0; k < n.count; k += 3) {
+              const [bx, by, bz] = [n.getX(k + 1), n.getY(k + 1), n.getZ(k + 1)]
+              n.setXYZ(k + 1, n.getX(k + 2), n.getY(k + 2), n.getZ(k + 2))
+              n.setXYZ(k + 2, bx, by, bz)
+            }
+            shape.computeVertexNormals()
+          }
+          put(shape, [o[0], tops[on - 1], o[1]], tint(COLOURS.stair, 'stair', st.id), on, part)
+        }
+        if (g.kind === 'dog') { // the beam under the half-way landing
+          const [b, h] = [st.beam[0] / 1000, st.beam[1] / 1000]
+          const { box, down } = placer(st, X, Y)
+          const L = down ? box[2] - box[0] : box[3] - box[1]
+          const [mx, mz] = at(0, L / 2 - st.start)
+          add(down ? [L, h, b] : [b, h, L], [mx, tops[on - 1] + g.flights[0] * g.rise - h / 2 - 0.005, mz], tint(COLOURS.stair, 'stair', st.id), on, part)
+        }
+      }
+    }
     for (const s of loads.slabs) {
       for (const { level: on, room: [[i, j], [p, q]] } of s.areas) {
         if (p + 1 >= X.length || q + 1 >= Y.length || on >= tops.length) continue
-        const [w, l] = [X[p + 1] - X[i], Y[q + 1] - Y[j]]
-        add([w, slab, l], [X[i] + w / 2, tops[on] - slab / 2, Y[j] + l / 2], parts ? pale(tint(COLOURS.slab, 'slab', s.id)) : on === level ? COLOURS.floor : COLOURS.slab, on, { kind: 'slab', id: s.id }, on === level ? 0.95 : 0.6)
+        const st = stairs.find((st) => String(st.room[0]) === `${i},${j}` && st.levels.some((v) => v.level === on))
+        for (const [a, b, c, d] of st ? floorLeft(st, X, Y) : [[X[i], Y[j], X[p + 1], Y[q + 1]]]) add([c - a, slab, d - b], [(a + c) / 2, tops[on] - slab / 2, (b + d) / 2], parts ? pale(tint(COLOURS.slab, 'slab', s.id)) : on === level ? COLOURS.floor : COLOURS.slab, on, { kind: 'slab', id: s.id }, on === level ? 0.95 : 0.6)
       }
     }
     const ground = new THREE.GridHelper(Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, 0x888888, 0x888888)

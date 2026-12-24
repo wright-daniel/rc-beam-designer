@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
+    "test": "node --test tests/*.test.mjs",
     "build:browser": "tsc -b && vite build --mode browser --base ./ --outDir dist-browser && python3 ../browser/build_engine.py dist-browser"
   },
   "dependencies": {

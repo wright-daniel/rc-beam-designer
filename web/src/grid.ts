@@ -1,3 +1,4 @@
+import type { Wall } from './api'
 import type { Form } from './shared'
 
 export type Dir = 'x' | 'y'
@@ -13,14 +14,20 @@ export type Dir = 'x' | 'y'
  *  - sizes: members sized by hand (mm), and "slab"
  *  - heights: storeys with a height of their own (m)
  *  - goneColumns: "i,j", the storey from which the column is left out (1: all of it)
- *  - goneBeams: "dir,i,j,s" */
+ *  - goneBeams: "dir,i,j,s"
+ *  - stairs: from the floor of storey s up to the next
+ *  - tieSet: beams in the ground put in (1) or taken out (0) by hand, by "dir,i,j" */
 export interface Grid {
   xs: number[]; ys: number[]; floors: number; tall: Record<string, number>; open: Record<string, true>
   splits: Record<string, { dir: Dir; at: number }>; partitions: Record<string, number>; balconies: Record<string, number>; sizes: Record<string, number[]>
   heights: Record<string, number>; goneColumns: Record<string, number>; goneBeams: Record<string, true>
+  stairs: Record<string, StairWish>; tieSet: Record<string, 0 | 1>
 }
 
-export interface Pick { kind: 'slab' | 'beam' | 'column' | 'balcony'; id: string }
+export interface Pick { kind: 'slab' | 'beam' | 'column' | 'balcony' | 'stair' | 'tie'; id: string }
+
+/** A stair as the user asked for it. width and landing in m, 0 for automatic. */
+export interface StairWish { kind: 'dog' | 'straight'; end: Wall; side: 0 | 1; width: number; landing: number }
 
 export const MAX_BAYS = 16
 export const MAX_FLOORS = 10
@@ -110,6 +117,8 @@ export function gridOf(f: Form): Grid {
     heights: Object.fromEntries(rows(f, 'heights').map(([s, m]) => [s, Number(m)])),
     goneColumns: Object.fromEntries(rows(f, 'goneColumns').map(([i, j, s]) => [`${i},${j}`, Number(s)])),
     goneBeams: Object.fromEntries(rows(f, 'goneBeams').map((r) => [r.join(','), true])),
+    stairs: Object.fromEntries(rows(f, 'stairs').map(([i, j, s, kind, end, side, width, landing]) => [`${i},${j},${s}`, { kind, end, side: Number(side), width: Number(width), landing: Number(landing) } as StairWish])),
+    tieSet: Object.fromEntries(rows(f, 'tieSet').map(([d, i, j, on]) => [`${d},${i},${j}`, Number(on) ? 1 : 0])),
   }
   return spots(g).some(([i, j]) => storeys(g, i, j)) ? g : { ...g, tall: {} }
 }
@@ -128,6 +137,8 @@ function clean(g: Grid): Grid {
     heights: keep(g.heights, ([s]) => s <= g.floors),
     goneColumns: Object.fromEntries(Object.entries(g.goneColumns).filter(([, s]) => s <= g.floors)),
     goneBeams: keep(g.goneBeams, (n) => n[3] <= g.floors),
+    stairs: keep(g.stairs, ([i, j, s]) => isRoom(g, i, j, s)),
+    tieSet: keep(g.tieSet, ([, i, j]) => i <= g.xs.length && j <= g.ys.length),
   }
 }
 
@@ -140,11 +151,12 @@ export function gridText(raw: Grid): Form {
     partitions: text(g.partitions, (v: number) => `,${v}`), balconies: text(g.balconies, (v: number) => `,${v}`),
     sizes: Object.entries(g.sizes).map(([id, v]) => `${id}:${v.join('x')}`).join(';'),
     heights: text(g.heights, (v: number) => `,${v}`), goneColumns: text(g.goneColumns, (v: number) => `,${v}`), goneBeams: Object.keys(g.goneBeams).join(';'),
+    stairs: text(g.stairs, (v: StairWish) => `,${v.kind},${v.end},${v.side},${v.width},${v.landing}`), tieSet: text(g.tieSet, (v: number) => `,${v}`),
   }
 }
 
 /** A row of the form as the engine wants it: numbers, and letters as they are. */
-export const listOf = (f: Form, k: string) => rows(f, k).map((r) => r.map((v) => (v === 'x' || v === 'y' ? v : Number(v))))
+export const listOf = (f: Form, k: string) => rows(f, k).map((r) => r.map((v) => (Number.isNaN(Number(v)) ? v : Number(v))))
 
 /** Rename the hand-made sizes when column lines move to other letters or numbers. */
 function rename(sizes: Grid['sizes'], axis: 'xs' | 'ys', to: (line: number) => number | null): Grid['sizes'] {
@@ -164,14 +176,14 @@ function rename(sizes: Grid['sizes'], axis: 'xs' | 'ys', to: (line: number) => n
     // A beam that was cut in two, or joined to its neighbour, is sized again.
     const far = ([a, b]: number[][]) => b[0] - a[0] + b[1] - a[1]
     const was = name.split('-').map((n) => [n.charCodeAt(0) - 65, Number(n.slice(1)) - 1])
-    if (ends.length === 2 && !inside && far(ends as number[][]) !== far(was)) return []
-    return [[ends.map((e) => nodeName(...e!)).join('-') + (inside ? '/s' : ''), size]]
+    if (ends.length === 2 && (!inside || inside === 't') && far(ends as number[][]) !== far(was)) return []
+    return [[ends.map((e) => nodeName(...e!)).join('-') + (inside ? `/${inside}` : ''), size]]
   }))
 }
 
 /** Rebuild one direction: `from[k]` is the old gap that new gap k copies its rooms from, or null for no rooms. */
 function rebuild(g: Grid, axis: 'xs' | 'ys', gaps: number[], from: (number | null)[], line: (old: number) => number | null): Grid {
-  const next: Grid = { ...g, [axis]: gaps, tall: {}, open: {}, splits: {}, partitions: {}, balconies: {}, goneColumns: {}, goneBeams: {}, sizes: rename(g.sizes, axis, line) }
+  const next: Grid = { ...g, [axis]: gaps, tall: {}, open: {}, splits: {}, partitions: {}, balconies: {}, goneColumns: {}, goneBeams: {}, stairs: {}, tieSet: {}, sizes: rename(g.sizes, axis, line) }
   for (const [i, j] of spots(next)) {
     const old = from[axis === 'xs' ? i : j]
     const [oi, oj] = axis === 'xs' ? [old, j] : [i, old]
@@ -183,6 +195,7 @@ function rebuild(g: Grid, axis: 'xs' | 'ys', gaps: number[], from: (number | nul
       if (g.open[was]) next.open[to] = true
       // A room cut by a new column line loses an extra beam that ran the same way.
       if (g.splits[was] && (halves === 1 || g.splits[was].dir !== (axis === 'xs' ? 'y' : 'x'))) next.splits[to] = g.splits[was]
+      if (g.stairs[was] && from.indexOf(old) === (axis === 'xs' ? i : j)) next.stairs[to] = g.stairs[was]
       if (g.partitions[was]) next.partitions[to] = cm(g.partitions[was] / halves)
     }
   }
@@ -203,6 +216,7 @@ function rebuild(g: Grid, axis: 'xs' | 'ys', gaps: number[], from: (number | nul
   for (const k of Object.keys(g.goneBeams)) { // a beam that was cut in two comes back
     for (const to of edge(k)) next.goneBeams[to] = true
   }
+  for (const [k, on] of Object.entries(g.tieSet)) for (const to of edge(`${k},0`)) next.tieSet[to.slice(0, -2)] = on
   return next
 }
 
@@ -416,6 +430,35 @@ export function joinAt(g: Grid, axis: 'xs' | 'ys', line: number): Grid | null {
   return next
 }
 
+/** The stair in a room on storey s, under the cell it is kept by. */
+export const stairIn = (g: Grid, r: Room, s: number) => cellsOf(r).map(([i, j]) => `${i},${j},${s}`).find((k) => g.stairs[k])
+
+/** Storeys from which a stair in this room can go up to another floor: those with a room over them, or only the roof. */
+export function stairStoreys(g: Grid, r: Room): number[] {
+  const high = storeys(g, r.i, r.j)
+  const all = Array.from({ length: high }, (_, k) => k + 1).filter((s) => isRoom(g, r.i, r.j, s))
+  const under = all.filter((s) => s < high)
+  return under.length ? under : all
+}
+
+/** Put a stair in a room on these storeys, or take it out there. */
+export function setStair(g: Grid, r: Room, on: number[], wish: StairWish | null): Grid {
+  const cells = new Set(cellsOf(r).map(([i, j]) => `${i},${j}`))
+  const stairs = keep(g.stairs, ([i, j, s]) => !(cells.has(`${i},${j}`) && on.includes(s)))
+  if (wish) for (const s of on) stairs[`${r.i},${r.j},${s}`] = wish
+  return { ...g, stairs }
+}
+
+/** Stairs worth trying in a room, best first: half-way landing on an outer wall where a window fits, flights along the longer side. */
+export function stairWishes(g: Grid, r: Room, s: number): StairWish[] {
+  const [w, l] = sizeOf(g, r)
+  const outer: Record<Wall, boolean> = { top: !isRoom(g, r.i, r.j - 1, s), bottom: !isRoom(g, r.i, r.q + 1, s), left: !isRoom(g, r.i - 1, r.j, s), right: !isRoom(g, r.p + 1, r.j, s) }
+  const long = (e: Wall) => (e === 'top' || e === 'bottom') === l >= w
+  const walls = (['top', 'bottom', 'left', 'right'] as Wall[]).sort((a, b) => Number(long(b)) - Number(long(a)) || Number(outer[b]) - Number(outer[a]))
+  const at = (kind: StairWish['kind']) => walls.map((end): StairWish => ({ kind, end, side: (end === 'top' || end === 'bottom') ? (outer.left || !outer.right ? 0 : 1) : outer.top || !outer.bottom ? 0 : 1, width: 0, landing: 0 }))
+  return [...at('dog'), ...at('straight')]
+}
+
 /** Copy the walls, beams and balconies of storey `from` to storey `to`. */
 function copyStorey(g: Grid, from: number, to: number): Grid {
   const copy = <T,>(r: Record<string, T>) => {
@@ -423,8 +466,12 @@ function copyStorey(g: Grid, from: number, to: number): Grid {
     for (const [k, v] of Object.entries(r)) if (k.endsWith(`,${from}`)) out[k.replace(/\d+$/, String(to))] = v
     return out
   }
-  return { ...g, splits: copy(g.splits), partitions: copy(g.partitions), balconies: from >= 2 ? copy(g.balconies) : g.balconies, goneBeams: copy(g.goneBeams) }
+  return { ...g, splits: copy(g.splits), partitions: copy(g.partitions), balconies: from >= 2 ? copy(g.balconies) : g.balconies, goneBeams: copy(g.goneBeams), stairs: copy(g.stairs) }
 }
+
+const stairsOn = (g: Grid, s: number) => Object.keys(g.stairs).some((k) => k.endsWith(`,${s}`))
+/** Stairs end at the top floor, unless one went on to the roof before. */
+const noRoofStair = (g: Grid, before: Grid): Grid => (stairsOn(before, before.floors) ? g : { ...g, stairs: keep(g.stairs, ([, , s]) => s < g.floors) })
 
 /** More floors repeat the top one; fewer cut it off. */
 export function setFloors(g: Grid, floors: number): Grid {
@@ -432,7 +479,9 @@ export function setFloors(g: Grid, floors: number): Grid {
   const tall = Object.fromEntries(spots(g).map(([i, j]) => [i, j, storeys(g, i, j)] as const).filter(([, , h]) => h < g.floors && h < n).map(([i, j, h]) => [`${i},${j}`, h]))
   let next: Grid = { ...g, floors: n, tall }
   for (let s = g.floors + 1; s <= n; s++) {
+    const up = !stairsOn(next, s - 1) && s > 2 ? keep(next.stairs, ([, , k]) => k === s - 2) : {}
     next = copyStorey(next, s - 1, s)
+    next.stairs = { ...next.stairs, ...Object.fromEntries(Object.entries(up).map(([k, v]) => [k.replace(/\d+$/, String(s - 1)), v])) }
     if (next.heights[s - 1]) next.heights = { ...next.heights, [s]: next.heights[s - 1] }
   }
   if (n < g.floors) { // columns that now hold nothing go too
@@ -442,7 +491,7 @@ export function setFloors(g: Grid, floors: number): Grid {
       if (h < n) next.tall[`${i},${j}`] = h
     }
   }
-  return clean(next)
+  return clean(noRoofStair(next, g))
 }
 
 /** Give every floor above the rooms, walls and balconies of this one. */
@@ -450,7 +499,7 @@ export function repeatUp(g: Grid, level: number): Grid {
   const tall = Object.fromEntries(spots(g).filter(([i, j]) => !isRoom(g, i, j, level)).map(([i, j]) => [`${i},${j}`, Math.min(storeys(g, i, j), level - 1)]))
   let next: Grid = { ...g, tall, open: keep(g.open, ([, , s]) => s < level) }
   for (let s = level + 1; s <= g.floors; s++) next = copyStorey(next, level, s)
-  return clean(next)
+  return clean(noRoofStair(next, g))
 }
 
 /** Height of every storey, m. `usual` is used where none is set. */

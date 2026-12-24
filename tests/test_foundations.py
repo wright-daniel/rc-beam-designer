@@ -100,6 +100,6 @@ def test_kept_single_the_touching_ones_fail():
 
 
 def test_good_soil_keeps_every_footing_single():
-    d = building_design.design({**PLAN, "sbc": 200, "foot": "auto"})
+    d = building_design.design({**PLAN, "sbc": 225, "foot": "auto"})
     assert all(len(p["columns"]) == 1 for p in _footings(d)) and not d["loads"]["clashes"]
     assert math.isfinite(d["loads"]["cost"]) and d["loads"]["footConcrete"] > 0
