@@ -411,6 +411,10 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .tag { display: inline-block; margin-left: 8px; padding: 1px 8px; font-size: 0.75rem; font-weight: 600; color: var(--ok); background: var(--ok-bg); border: 1px solid var(--ok-line); border-radius: 999px; }
 .fixes { border-color: var(--warn-line); }
 .fixes h2 { margin-top: 0; }
+.searching { display: grid; gap: 8px; justify-items: start; margin-top: 12px; }
+.searching p { margin: 0; }
+.searching button { width: auto; }
+.searching progress { width: 100%; accent-color: var(--accent); }
 .fixes .idea, .fixes .trial { margin-top: 16px; }
 .fix-option { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .fix-option p { margin: 4px 0 8px; font-size: 0.9rem; }

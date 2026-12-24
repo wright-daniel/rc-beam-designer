@@ -63,24 +63,25 @@ def _patterns(cols) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             for rows in choices:
                 for way in ((1, -1) if any(r["mx"] for r in rows) else (1,)):
                     cases.append({"name": name, "p": [r["p"] for r in rows], "m": [way * r["mx"] for r in rows],
+                                  "n": sum(r["p"] for r in rows), "turn": sum(r["p"] * c["x"] + way * r["mx"] for r, c in zip(rows, cols)),  # about x = 0
                                   "t": sum(r["my"] for r in rows) + abs(sum(r["p"] * c["aside"] for r, c in zip(rows, cols))), "rows": rows})
         out.append(cases)
     return out[0], out[1]
 
 
-def _press(case, xs, start, L, B) -> tuple[float, float, float]:
+def _press(case, start, L, B) -> tuple[float, float, float]:
     """Net pressure at the start and the end of the footing on its middle line, and the extra at the sides, kN/m2. Lengths in m."""
-    n = sum(case["p"])
-    m = sum(p * (x - start - L / 2) for p, x in zip(case["p"], xs)) + sum(case["m"])
+    n = case["n"]
+    m = case["turn"] - n * (start + L / 2)
     mean, swing = n / (L * B), 6 * m / (B * L * L)
     return mean - swing, mean + swing, 6 * case["t"] / (L * B * B)
 
 
-def _soil(i, cases, xs, start, L, B, thick) -> dict[str, Any]:
+def _soil(i, cases, start, L, B, thick) -> dict[str, Any]:
     w = _cover_weight(i, thick)
     high = low = None
     for case in cases:
-        a, b, side = _press(case, xs, start, L, B)
+        a, b, side = _press(case, start, L, B)
         top, least = max(a, b) + side + w, min(a, b) - side + w
         if high is None or top > high[0]:
             high = (top, case["name"])
@@ -89,10 +90,18 @@ def _soil(i, cases, xs, start, L, B, thick) -> dict[str, Any]:
     return {"cover": w, "high": high[0], "case": high[1], "low": low[0], "lowCase": low[1]}
 
 
-def _width(i, cases, xs, start, L, thick, least, most) -> int | None:
+def _width(i, cases, start, L, thick, least, most) -> int | None:
+    """The narrowest width that the soil can carry. Each case is u / B at the ends and v / B2 at the sides, so only B changes."""
+    w = _cover_weight(i, thick)
+    room = i["sbc"] * (1 + 1e-9) - w
+    lines = []
+    for case in cases:
+        n, swing, v = case["n"] / L, 6 * abs(case["turn"] - case["n"] * (start + L / 2)) / (L * L), 6 * case["t"] / L
+        lines.append((n + swing, n - swing, v))
+
     def ok(B):
-        s = _soil(i, cases, xs, start, L, B / 1000, thick)
-        return s["high"] <= i["sbc"] * (1 + 1e-9) and s["low"] >= 0
+        B /= 1000
+        return all((u + v / B) / B <= room and (z - v / B) / B + w >= 0 for u, z, v in lines)
 
     lo, hi = math.ceil(least / STEP), math.floor(most / STEP + 1e-9)
     if hi < lo or not ok(hi * STEP):
@@ -121,7 +130,7 @@ def _along(cols, cases, xs, start, L, B, d) -> dict[str, Any]:
     bend = [(x, sum(s < x for s in at)) for x in bend]
     shear = [(x, sum(s < x for s in at)) for x in shear]
     for case in cases:
-        a, b, _ = _press(case, xs, start, L, B)
+        a, b, _ = _press(case, start, L, B)
         a, slope = a * B, (b - a) * B / L
         load, turn = [0.0], [0.0]
         for p, q, s in zip(case["p"], case["m"], at):
@@ -202,7 +211,7 @@ def _try(i, cols, soil, rows, xs, start, L, B, D, dia, along) -> dict[str, Any]:
         own = 2 * min((x - start) * 1000, (start - x) * 1000 + L)
         transfers.append(_transfer({**i, **c}, [case["rows"][k] for case in rows], own, B, c["colB"], c["colD"], D, d2))
     r = {"L": L, "B": B, "D": D, "start": start, "barDia": dia, "along": along, "tau": tau, "bottom": bottom, "top": top, "side": side, "rest": rest, "punching": punch, "transfers": transfers,
-         "ends": min((xs[0] - start) * 1000 - cols[0]["colD"] / 2, (start - xs[-1]) * 1000 + L - cols[-1]["colD"] / 2), "soil": _soil(i, soil, xs, start, l, b, D)}
+         "ends": min((xs[0] - start) * 1000 - cols[0]["colD"] / 2, (start - xs[-1]) * 1000 + L - cols[-1]["colD"] / 2), "soil": _soil(i, soil, start, l, b, D)}
     strips = min(sum(side["strip"] for _ in cols), L) / 1000
     kg = 7850e-6 * (l * b * (bottom["astProvided"] + top["astProvided"] + 0.5 * rest["astProvided"]) + b * (strips * side["astProvided"] + (l - strips) * rest["astProvided"]))
     r["steel"], r["cost"] = kg, l * b * D / 1000 * CONCRETE_COST + kg * STEEL_COST
@@ -296,7 +305,7 @@ def design_shared(inputs: dict[str, Any]) -> dict[str, Any]:
         if found_at and D > found_at + STEP:
             break
         for start, L in _lengths(cols, xs, soil, D, grip):
-            B = _width(i, soil, xs, start, L / 1000, D, least, widest)
+            B = _width(i, soil, start, L / 1000, D, least, widest)
             if B is None:
                 continue
             if D < deepest and _punches(i, cols, rows, L, B, D):

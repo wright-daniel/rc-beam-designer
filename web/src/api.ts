@@ -553,7 +553,10 @@ export async function designBuilding(input: BuildingInput, live: () => boolean, 
 }
 /** Whether this building has been designed already. */
 export const isDesigned = (input: BuildingInput) => designs.has(JSON.stringify(input))
-export const findFixes = (input: BuildingInput, live: () => boolean) => inSlices<Fixes>('building/fixes', 'rc_fixes', input, live, 'ahead')
+/** How far a search for fixes has got: changes tried, and the best of them, which can be applied as it is. */
+export interface FixProgress { tried: number; plan: Fixes['plan'] }
+export const findFixes = (input: BuildingInput, live: () => boolean, onTurn?: (p: FixProgress) => void) =>
+  inSlices<Fixes, FixProgress>('building/fixes', 'rc_fixes', input, live, 'ahead', onTurn)
 /** The stairs and lifts of one plan, in the nearest rooms of another that they fit; lost counts those that fit nowhere. */
 export const rehouse = (from: BuildingInput, to: Partial<BuildingInput>, shift: [number, number]) => ask<{ set: Partial<BuildingInput>; lost: number }>('building/rehouse', 'rc_rehouse', { from, to, shift })
 /** The same rooms with their columns set out again; null where that cannot be done. */
@@ -562,10 +565,11 @@ export const rearrangeBuilding = async (input: BuildingInput, spacing: Spacing |
 export const columnChoices = (input: BuildingInput) => ask<ColumnChoice[]>('building/columns', 'rc_columns', input, 'ahead')
 
 /** Work that is done a little at a time, so that the page stays alive. Null once it is no longer wanted. */
-async function inSlices<T>(path: string, fn: EngineCall, input: BuildingInput, live: () => boolean, lane: Lane): Promise<T | null> {
+async function inSlices<T, P = object>(path: string, fn: EngineCall, input: BuildingInput, live: () => boolean, lane: Lane, onTurn?: (p: P) => void): Promise<T | null> {
   while (live()) {
-    const r = await ask<({ done: true } & T) | { done: false }>(path, fn, { ...input, seconds: 0.2 }, lane)
+    const r = await ask<({ done: true } & T) | ({ done: false } & P)>(path, fn, { ...input, seconds: lane === 'ahead' ? 0.5 : 0.2 }, lane)
     if (r.done) return live() ? r : null
+    if (live()) onTurn?.(r)
     await new Promise((go) => setTimeout(go, 0))
   }
   return null
