@@ -54,7 +54,7 @@ export function nextName(list: Version[]): string {
   return `Version ${n}`
 }
 
-const KINDS: [Part['kind'], string][] = [['slab', 'Slabs'], ['beam', 'Beams'], ['column', 'Columns'], ['footing', 'Footings'], ['balcony', 'Balconies'], ['stair', 'Stairs'], ['lift', 'Lifts'], ['tank', 'Water tanks'], ['tie', 'Beams in the ground']]
+const KINDS: [Part['kind'], string][] = [['slab', 'Slabs'], ['beam', 'Beams'], ['column', 'Columns'], ['footing', 'Footings'], ['balcony', 'Balconies'], ['stair', 'Stairs'], ['lift', 'Lifts'], ['core', 'Lift walls'], ['tank', 'Water tanks'], ['tie', 'Beams in the ground']]
 
 /** What decides between two buildings. */
 export interface Facts { floors: number; area: number; columns: number; beams: number; concrete: number; steel: number; cost: number; drift: number | null; bad: number; parts: number; sizes: Record<string, string> }

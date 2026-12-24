@@ -11,7 +11,7 @@ import { cutOf, level } from './footingSection'
 import { edgeOf } from './status'
 import type { FootingCut } from './footingSection'
 import { floorName } from './grid'
-import { wellLines } from './liftDrawing'
+import { wallCut, wellLines } from './liftDrawing'
 import { floorLeft, pieces, planLines } from './stairShape'
 import { beamEnds, columnLines, gridAt, gridLines, layouts, onColumns, storeyNames } from './planLines'
 
@@ -101,7 +101,7 @@ class Drawing {
 
 /** Parts that are built alike: same size, same bars. */
 interface Type { mark: string; parts: Part[] }
-const MARKS: [Type['mark'], Part['kind'][]][] = [['SL', ['slab', 'balcony']], ['BM', ['beam']], ['CL', ['column']], ['FT', ['footing']], ['GB', ['tie']], ['ST', ['stair']], ['LF', ['lift']], ['WT', ['tank']]]
+const MARKS: [Type['mark'], Part['kind'][]][] = [['SL', ['slab', 'balcony']], ['BM', ['beam']], ['CL', ['column']], ['FT', ['footing']], ['GB', ['tie']], ['ST', ['stair']], ['LF', ['lift']], ['LW', ['core']], ['WT', ['tank']]]
 
 export function typesOf(parts: Part[]): Type[] {
   return MARKS.flatMap(([mark, kinds]) => {
@@ -209,19 +209,20 @@ function liftSection(d: Drawing, l: Lift, p: Part, tall: number[], x: number, y:
   const deep = l.well[1] * 1000, floor = p.floor ?? 200, pit = -l.pit * 1000
   const box = (layer: Layer, u1: number, v1: number, u2: number, v2: number) => d.rect(layer, x + u1, y + v1, x + u2, y + v2)
   box('GROUND_BEAMS', -200, pit - floor, deep + 200, pit)
-  for (const u of [-200, deep]) box('GROUND_BEAMS', u, pit, u + 200, 0)
+  for (const u of l.core ? [deep] : [-200, deep]) box('GROUND_BEAMS', u, pit, u + 200, 0)
   let at = 0
   for (const h of tall.slice(0, l.levels.length)) {
     d.line('SECTIONS', [x - 600, y + at], [x + deep + 900, y + at], 'CENTER')
     const next = at + h * 1000
-    box('STAIRS', -230, at, 0, next)
+    if (!l.core) box('STAIRS', -230, at, 0, next)
     box('STAIRS', deep, at + 2100, deep + 230, next)
     d.size([x + deep, y + at], [x + deep, y + next], 1100)
     at = next
   }
   d.line('SECTIONS', [x - 600, y + at], [x + deep + 900, y + at], 'CENTER')
   const top = at + l.up * 1000
-  if (l.up > 0.01) for (const u of [-230, deep]) box('STAIRS', u, at, u + 230, top)
+  if (l.up > 0.01) for (const u of l.core ? [deep] : [-230, deep]) box('STAIRS', u, at, u + 230, top)
+  if (l.core) box('COLUMNS', -l.core.thick, pit - floor, 0, top)
   box('SLABS', -230, top, deep + 230, top + 150)
   d.size([x, y + pit], [x, y], -900)
   d.size([x, y + pit - floor], [x + deep, y + pit - floor], -500, SMALL)
@@ -389,9 +390,9 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
     for (const l of loads.lifts.filter((l) => l.levels.some((v) => v.level === level))) {
       const p = part('lift', l.id)
       const layer = layerOf(p, 'STAIRS')
-      const { opening, inside, car } = wellLines(l, gridLines(input.xs), gridLines(input.ys))
+      const { opening, inside, car, walls } = wellLines(l, gridLines(input.xs), gridLines(input.ys))
       const box = ([a, b, c, e]: number[]) => d.rect(layer, x + a * 1000, -e * 1000, x + c * 1000, -b * 1000)
-      for (const b of [opening, inside, car]) box(b)
+      for (const b of [opening, inside, car, ...walls]) box(b)
       d.line(layer, [x + car[0] * 1000, -car[1] * 1000], [x + car[2] * 1000, -car[3] * 1000])
       d.line(layer, [x + car[2] * 1000, -car[1] * 1000], [x + car[0] * 1000, -car[3] * 1000])
       d.text(layer, [x + 500 * (inside[0] + inside[2]), -1000 * inside[1] - SMALL * 1.4], SMALL, p ? markOf.get(p) ?? '' : '', 'middle')
@@ -543,6 +544,24 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
       y = base - t.l.pit * 1000 - 2200
     }
     y -= 800
+  }
+
+  const cores = of('LW').flatMap((t) => { const l = loads.lifts.find((l) => l.id.replace(/e$/, 'w') === t.parts[0].id); return l ? [{ ...t, l }] : [] })
+  if (cores.length) {
+    d.text('TEXT', [0, y], TITLE, 'CONCRETE LIFT WALLS, CUT LEVEL, FULL SIZE')
+    y -= 900
+    for (const t of cores) {
+      const cut = wallCut(t.l, t.parts[0])
+      d.text('TEXT', [0, y], TEXT, `${t.mark}: lift in rooms ${t.parts.map((p) => p.id.split('/')[0]).join(', ')}, back wall at the top, door at the bottom`)
+      const top = y - 1100
+      for (const [a, b, c, e] of cut.walls) d.rect('COLUMNS', 900 + a, top - e, 900 + c, top - b)
+      for (const [a, b, c, e] of [...cut.links, ...cut.rings]) d.rect('BARS', 900 + a, top - e, 900 + c, top - b)
+      for (const o of cut.dots) d.circle('BARS', [900 + o.x, top - o.y], o.dia / 2)
+      d.size([900, top], [900 + cut.B, top], 400)
+      d.size([900, top - cut.H], [900, top], -500)
+      t.parts[0].bars.forEach((b, k) => d.text('TEXT', [cut.B + 1800, top - k * SMALL * 2], SMALL, pdfText(`${b.label}: ${b.text}`)))
+      y = Math.min(top - cut.H, top - t.parts[0].bars.length * SMALL * 2) - 1500
+    }
   }
 
   for (const t of of('WT')) {

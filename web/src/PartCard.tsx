@@ -8,7 +8,7 @@ import { PartBars } from './BarDrawing'
 import { FootingSection } from './FootingSection'
 import { StairSection } from './StairSection'
 import { PictureView } from './BarDrawing'
-import { liftPicture } from './liftDrawing'
+import { liftPicture, wallPicture } from './liftDrawing'
 import type { Edit } from './Plan'
 import { fmt } from './shared'
 import type { Form } from './shared'
@@ -270,8 +270,8 @@ function StairCard({ stair, loads, grid, level, part, onStair, onDelete }: {
   )
 }
 
-function LiftCard({ lift, loads, grid, part, onLift, onDeep, onDelete }: {
-  lift: Lift; loads: BuildingLoads; grid: Grid; part?: Part; onDelete: () => void; onDeep: (m: number) => void
+function LiftCard({ lift, loads, grid, part, core, onLift, onDeep, onDelete }: {
+  lift: Lift; loads: BuildingLoads; grid: Grid; part?: Part; core?: Part; onDelete: () => void; onDeep: (m: number) => void
   onLift: (l: Lift, wish: LiftWish, label: string) => Promise<boolean>
 }) {
   const [busy, setBusy] = useState(false)
@@ -295,7 +295,25 @@ function LiftCard({ lift, loads, grid, part, onLift, onDeep, onDelete }: {
           <PictureView picture={liftPicture(lift, part, loads.tall)} label={`Lift well with a pit ${lift.pit} m deep, ${lift.levels.length} doors, and ${fmt(lift.up, 2)} m above the roof`} />
         </details>
       )}
+      {lift.core && (
+        <>
+          <h3>Concrete walls</h3>
+          <Result part={core} />
+          {core && (
+            <details className="footing-cut" open>
+              <summary>The walls cut level, with their bars</summary>
+              <PictureView picture={wallPicture(lift, core)} label={`Concrete walls ${core.wallThick} mm thick on the back and both sides of the lift, with their bars`} />
+            </details>
+          )}
+        </>
+      )}
       <div className="size-boxes">
+        <label>Walls round it
+          <select disabled={busy} value={wish.walls ?? 'brick'} onChange={(e) => change({ walls: e.target.value === 'concrete' ? 'concrete' : undefined }, `${e.target.value} walls`)}>
+            <option value="brick">Brick</option>
+            <option value="concrete">Concrete, to stiffen the building</option>
+          </select>
+        </label>
         <label>Size
           <select disabled={busy} value={wish.people} onChange={(e) => change({ people: Number(e.target.value) }, Number(e.target.value) ? `${e.target.value} people` : 'usual size')}>
             <option value={0}>Usual size</option>
@@ -315,7 +333,8 @@ function LiftCard({ lift, loads, grid, part, onLift, onDeep, onDelete }: {
         </label>
         <button type="button" className="secondary danger" disabled={busy} onClick={onDelete}>Remove the lift</button>
       </div>
-      <p className="row-note">The door is opposite the back. Its walls stand on the beams of each floor, and the lift hangs from the top. Both go on to the columns and footings. The pit is a concrete box on its own in the ground.</p>
+      {lift.core ? <p className="row-note">The door is opposite the back. The concrete walls take part of the earthquake and the wind off the columns and beams, and stand on one slab under the whole building (raft). They cost more than brick, and most buildings of up to 10 floors do not need them. They work best near the middle of the plan: at a side, the building twists in an earthquake. The beams that meet them are pulled along in an earthquake, which an engineer must check.</p>
+        : <p className="row-note">The door is opposite the back. Its walls stand on the beams of each floor, and the lift hangs from the top. Both go on to the columns and footings. The pit is a concrete box on its own in the ground.</p>}
       <p className="row-note">These are usual sizes. Every maker needs a little more or less, so get your lift maker’s drawing before you build.</p>
     </section>
   )
@@ -450,7 +469,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
   const stair = picked?.kind === 'stair' ? loads.stairs.find((s) => s.id === picked.id) : undefined
   if (stair) return <StairCard key={stair.id} stair={stair} loads={loads} grid={grid} level={level} part={parts.get(partKey('stair', stair.id))} onStair={onStair} onDelete={onDelete} />
   const lift = picked?.kind === 'lift' ? loads.lifts.find((l) => l.id === picked.id) : undefined
-  if (lift) return <LiftCard key={lift.id} lift={lift} loads={loads} grid={grid} part={parts.get(partKey('lift', lift.id))} onLift={onLift} onDeep={onDeep} onDelete={onDelete} />
+  if (lift) return <LiftCard key={lift.id} lift={lift} loads={loads} grid={grid} part={parts.get(partKey('lift', lift.id))} core={parts.get(partKey('core', lift.id.replace(/e$/, 'w')))} onLift={onLift} onDeep={onDeep} onDelete={onDelete} />
   const tank = picked?.kind === 'tank' ? loads.tanks.find((t) => t.id === picked.id) : undefined
   if (tank) return <TankCard key={tank.id} tank={tank} grid={grid} part={parts.get(partKey('tank', tank.id))} onTank={onTank} onDelete={onDelete} />
   const tie = picked?.kind === 'tie' ? loads.ties.find((t) => t.id === picked.id) : undefined
@@ -499,7 +518,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
       {column && footing && <Result part={footing} title={footing.shape ? 'The raft, one slab under the whole building' : shared ? `Its footing, shared by ${footing.columns!.join(', ')}` : 'Its footing'} />}
       {column && footing && !shared && <FootingPlace part={footing} />}
       {column && footing?.shape && (
-        <p className="row-note">{loads.raft === 'needed' ? 'Separate or shared footings would touch or not pass on this soil, so the app chose a raft. ' : ''}It spreads the load of all columns over {fmt(footing.area!, 0)} m² of ground.
+        <p className="row-note">{loads.raft === 'walls' ? 'The concrete lift walls need a raft to stand on. ' : loads.raft === 'needed' ? 'Separate or shared footings would touch or not pass on this soil, so the app chose a raft. ' : ''}It spreads the load of all columns over {fmt(footing.area!, 0)} m² of ground.
           {' '}The bars run both ways, at the bottom and at the top. An engineer should confirm it with a plate analysis before building.</p>
       )}
       {column && footing && <FootingSection part={footing} loads={loads} grid={grid} />}

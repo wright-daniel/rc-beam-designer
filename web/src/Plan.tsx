@@ -5,7 +5,7 @@ import { HIGH, LOW, NEW_BALCONY, SMALLEST, addRooms, beside, canHang, canStickOu
 import type { Dir, Grid, Pick, Room } from './grid'
 import { wellLines } from './liftDrawing'
 import { fits, planLines, placer } from './stairShape'
-import { edgeOf, footingsOf, lookOf, partKey } from './status'
+import { edgeOf, footingsOf, liftPart, lookOf, partKey } from './status'
 import type { Parts } from './status'
 
 const FOOT = 40 // room for the size boxes below the plan and to its right
@@ -340,12 +340,13 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
   }
 
   const lifts = (loads?.lifts ?? []).filter((l) => fits(l, X, Y) && l.levels.some((v) => v.level === level) && liftIn(grid, { i: l.room[0][0], j: l.room[0][1], p: l.room[1][0], q: l.room[1][1] })).map((l) => {
-    const { opening, inside, car, door } = wellLines(l, X, Y)
-    const state = lookOf(parts.get(partKey('lift', l.id)))
+    const { opening, inside, car, door, walls } = wellLines(l, X, Y)
+    const state = lookOf(liftPart(parts, l.id))
     const c = boxOf(car)
     const draw = (
       <>
         <rect className={`stair ${state} ${is('lift', l.id) ? 'picked' : ''}`} {...boxOf(opening)} />
+        {walls.map((w, n) => <rect key={n} className="lift-wall" {...boxOf(w)} />)}
         <rect className="stair-line" {...boxOf(inside)} /><rect className="lift-car" {...c} />
         <line className="stair-line" x1={c.x} y1={c.y} x2={c.x + c.width} y2={c.y + c.height} /><line className="stair-line" x1={c.x + c.width} y1={c.y} x2={c.x} y2={c.y + c.height} />
         <rect className="lift-door" {...boxOf(door)} />

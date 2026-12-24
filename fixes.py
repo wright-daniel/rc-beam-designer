@@ -242,7 +242,7 @@ def _name(p: dict[str, Any]) -> str:
         return "The raft"
     if p["kind"] == "footing":
         return f"The footing of {name}"
-    if p["kind"] in ("tie", "stair", "lift", "tank"):
+    if p["kind"] in ("tie", "stair", "lift", "core", "tank"):
         return f"{p['title']} {name}"
     return f"The extra beam in {name}" if p["id"].endswith("/s") else f"{KIND[p['kind']].capitalize()} {name}"
 
@@ -301,7 +301,7 @@ def _open(then) -> list[str]:
         out.append("The walls must really be built of light blocks. The price of the blocks is not counted here.")
     if "fck" in then["set"]:
         out.append(f"All concrete must then be M{b['fck']:g}, mixed and tested as such.")
-    if r["raft"] in ("asked", "needed"):
+    if r["raft"] in ("asked", "needed", "walls"):
         out.append("An engineer must check the raft before it is built.")
     return out
 
@@ -322,7 +322,14 @@ def _whole(b, now, base: dict[str, Any], stuck: list[dict[str, Any]]) -> list[tu
     if b.get("walls") == "brick":
         out.append(({"walls": "block", "wallOut": None, "wallIn": None}, "Build the walls of light blocks instead of brick",
                     "Brick walls are a large part of the weight. Light blocks weigh less than half as much, so every beam, column and footing carries less."))
-    if ground and now["design"]["loads"]["raft"] not in ("asked", "needed") and {**b, **base}.get("foot") != "raft":
+    lifts = b.get("lifts") or []
+    walls = lambda kind: {"lifts": [[*o[:5], kind] for o in lifts]}  # noqa: E731
+    hard = [o for o in lifts if len(o) > 5 and o[5] == "concrete"]
+    if hard and (ground or any(p["kind"] == "core" for p in stuck)):
+        out.append((walls("brick"), "Use brick walls round the lift", "The concrete walls draw a large part of the earthquake to one place, and need a raft to stand on. With brick walls the frames carry it all, spread over every column."))
+    elif lifts and not hard and any(p["kind"] in ("column", "beam") for p in stuck):
+        out.append((walls("concrete"), "Build concrete walls round the lift", "They are very stiff, so they take a large part of the earthquake and the wind off the columns and beams. They need one slab under the whole building (raft)."))
+    if ground and now["design"]["loads"]["raft"] not in ("asked", "needed", "walls") and {**b, **base}.get("foot") != "raft":
         out.append(({"foot": "raft"}, "Put one slab under the whole building (raft)", "It spreads the weight over all the ground there is, and evens out weak spots."))
     return out
 
@@ -377,6 +384,8 @@ def _outcome(b, group: list[dict[str, Any]], then) -> dict[str, str]:
         return {"kind": "unsupported", "text": "What is left is firmer soil, a smaller or lighter building, or piles. Piles are not designed here, so ask a soil engineer."}
     if kind == "lift":
         return {"kind": "judgement", "text": "Move the lift to a room with lighter columns around it, or let an engineer work out the pit and the footings together."}
+    if kind == "core":
+        return {"kind": "judgement", "text": "Use brick walls round the lift, so that the frames carry the earthquake, or let an engineer design a larger set of concrete walls near the middle of the plan."}
     if kind in ("stair", "tank"):
         return {"kind": "judgement", "text": f"Move the {KIND[kind]} or change its size. If it has to stay like this, an engineer must design it."}
     return {"kind": "limit", "text": f"Every usual size was tried, concrete up to M{GRADES[-1]}, and other layouts. Shorten the span with a wall or column, or reduce the load. Bending grows with the square of the span."}
@@ -426,7 +435,7 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
         options = []
         for foot, title in (("auto", "Join the ones that touch"), ("raft", "One slab under the whole building (raft)")):
             then = tries({"foot": foot})
-            slab = then["design"]["loads"]["raft"] in ("asked", "needed")
+            slab = then["design"]["loads"]["raft"] in ("asked", "needed", "walls")
             if foot == "raft" and not slab:
                 continue
             if len(then["design"]["loads"]["clashes"]) < len(clashes):

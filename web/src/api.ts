@@ -451,7 +451,9 @@ export type Detail = { over?: number | null; ld?: number; legs?: number; link: n
 
 /** One part of the building after its full design. A footing has the id of its column and "/f". */
 export interface Part {
-  id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing' | 'tie' | 'stair' | 'lift' | 'tank'; storey?: number
+  id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing' | 'tie' | 'stair' | 'lift' | 'core' | 'tank'; storey?: number
+  /** Concrete lift walls: thickness, and the bars as [size, spacing], [number, size] at each end and corner, and over how many mm from it. */
+  wallThick?: number; upright?: [number, number]; ends?: [number, number]; level?: [number, number]; zone?: number; ties?: number
   /** Sized by the user. */
   mine: boolean
   state: 'ok' | 'check' | 'fail'; big: boolean; verdict: Status; reason: string; size: string; use: number | null
@@ -493,6 +495,8 @@ export interface Stair {
 export interface Lift {
   id: string; bay: Spot; room: [Spot, Spot]; end: Wall; side: 0 | 1; start: number; zone: number; run: number; whole: boolean
   people: number; kg: number; car: [number, number]; well: [number, number]; pit: number; over: number; up: number; levels: { level: number }[]
+  /** Concrete walls (core_wall.py), or null for brick. thick: mm. */
+  core?: { thick: number } | null
 }
 /** A water tank on the roof (tank.py). level: the storey under it. rect: left, top, right, bottom on the plan in m. size: across and high of a bought tank, or length, width and water depth inside a concrete one. thick, wall: mm; tall: m above the roof. */
 export interface Tank {
@@ -557,12 +561,12 @@ export interface BuildingLoads {
   /** Footings that touch: gap in mm, negative for an overlap. */
   clashes?: { a: string; b: string; gap: number }[]
   /** One slab under everything: chosen by the user, or because other footings would not do. */
-  raft?: 'asked' | 'needed' | 'impossible' | null
+  raft?: 'asked' | 'needed' | 'walls' | 'impossible' | null
 }
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */
 export interface Quantities {
-  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed' | 'tie' | 'stair' | 'lift' | 'tank'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
+  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed' | 'tie' | 'stair' | 'lift' | 'core' | 'tank'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
   /** Parts whose design gave no bars to count. */
   missing: number
   /** Usual rates in rupees, and what is added for waste (spill) and for laps and waste of steel, in %. */
@@ -575,6 +579,8 @@ export interface Quantities {
 /** One way the ground can shake (frame.py). */
 export interface Sway {
   base: number; share: number; period: number; weight: number; offCentre: number; push: number[]; drift: number; stability: number; twist: number
+  /** Share that concrete lift walls take. */
+  walls?: number
   storeys: { level: number; shear: number; move: number; ratio: number; stability: number }[]
 }
 /** The wind one way (wind.py). total, push: kN; sway: movement of the top over the height; worse: it pushes harder than the earthquake. */

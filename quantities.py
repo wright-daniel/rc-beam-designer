@@ -10,6 +10,7 @@ How things are measured, so that nothing is counted twice:
 - Stairs with their steps and the beam of the half-way landing. Their opening is
   not counted as slab.
 - Beams in the ground between the faces of the columns, poured on the earth.
+- Concrete lift walls from the top of the raft to the slab over the well.
 - Beams below the slab, between the faces of the columns.
 - Columns from the top of the footing to the roof, without the slab depth.
 - Steel from the bar schedules of the design pages, bar by bar. Bars that pass
@@ -23,6 +24,7 @@ from __future__ import annotations
 from typing import Any
 
 import building
+import lift
 import raft
 import stairs
 from foundations import BED, BED_LIP
@@ -97,7 +99,7 @@ def _edge(b: dict[str, Any], cells: set[tuple[int, int]]) -> float:
 def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, Any]:
     """Concrete in m3, shuttering in m2 and steel in kg by diameter, for each kind of part."""
     of = {(p["kind"], p["id"]): p for p in parts}
-    kinds = {k: {"concrete": 0.0, "form": 0.0, "steel": {}} for k in ("slab", "beam", "column", "footing", "bed", "tie", "stair", "lift", "tank")}
+    kinds = {k: {"concrete": 0.0, "form": 0.0, "steel": {}} for k in ("slab", "beam", "column", "footing", "bed", "tie", "stair", "lift", "core", "tank")}
 
     def count(kind: str, concrete: float, form: float, steel: Steel, times: float = 1.0) -> None:
         kinds[kind]["concrete"] += concrete
@@ -131,6 +133,13 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
         p = of["lift", one["id"]]
         count("lift", sum(p["concrete"].values()), p["form"], p.get("kg") or {})
         count("bed", (p["outer"][0] + 2 * BED_LIP) * (p["outer"][1] + 2 * BED_LIP) * BED, 0.0, {})
+        if one["core"]:
+            p = of["core", one["id"][:-1] + "w"]
+            count("core", p["concrete"], p["form"], p.get("kg") or {})
+            # Three walls of the pit are the lift walls themselves.
+            (wide, deep), t = one["well"], lift.PIT_WALL / 1000
+            inside = wide + 2 * deep + 2 * t
+            count("lift", -inside * t * one["pit"], -2 * inside * one["pit"], {})
     for one in r["tanks"]:
         p = of["tank", one["id"]]
         count("tank", p["concrete"], p["form"], p.get("kg") or {})

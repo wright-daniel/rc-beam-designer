@@ -193,10 +193,10 @@ export function estimate(q: Quantities, form: Form, today: string): Estimate {
   const extras = { material: place.sundries + (mix === 'site' ? recipe!.additive : 0) }
   const plant = mix === 'site' ? recipe!.plant : 0
   add('low', `${grade} concrete up to the ground`, 'm³', 1, m3('footing', 'tie', 'lift'), percent.spill, concrete, crew, { ...extras, equipment: place.pump + place.vibrator + plant }, `CPWD ${place.items}`, all.concrete)
-  add('high', `${grade} concrete above the ground`, 'm³', 1, m3('column', 'beam', 'slab', 'stair', 'tank'), percent.spill, concrete, crew, { ...extras, equipment: place.pumpHigh + place.vibrator + plant }, `CPWD ${place.items}`, all.concrete)
+  add('high', `${grade} concrete above the ground`, 'm³', 1, m3('column', 'beam', 'slab', 'stair', 'core', 'tank'), percent.spill, concrete, crew, { ...extras, equipment: place.pumpHigh + place.vibrator + plant }, `CPWD ${place.items}`, all.concrete)
   const kg = sum(q.kinds.flatMap((k) => k.steel.map((s) => s.kg)))
   add('steel', 'Steel bars, cut, bent and tied', 'kg', 0, kg, percent.laps, [{ key: 'steel', amount: 1 }], [{ key: 'bender', amount: W.steel.bender }, { key: 'helper', amount: W.steel.helper }], { material: W.steel.sundries }, `CPWD ${W.steel.item}`, all.steel)
-  for (const [id, name, kinds] of [['footing', q.kinds.some((k) => k.kind === 'lift' && k.form) ? 'footings and the lift pit' : 'footings', ['footing', 'bed', 'lift']], ['column', 'columns', ['column']], ['beam', 'beams', ['beam', 'tie']], ['slab', q.kinds.some((k) => k.kind === 'tank' && k.form) ? 'slabs and the water tank' : 'slabs', ['slab', 'tank']], ['stair', 'stairs', ['stair']]] as const) {
+  for (const [id, name, kinds] of [['footing', q.kinds.some((k) => k.kind === 'lift' && k.form) ? 'footings and the lift pit' : 'footings', ['footing', 'bed', 'lift']], ['column', q.kinds.some((k) => k.kind === 'core' && k.form) ? 'columns and lift walls' : 'columns', ['column', 'core']], ['beam', 'beams', ['beam', 'tie']], ['slab', q.kinds.some((k) => k.kind === 'tank' && k.form) ? 'slabs and the water tank' : 'slabs', ['slab', 'tank']], ['stair', 'stairs', ['stair']]] as const) {
     const f = W.form[id]
     add(`form-${id}`, `Shuttering of ${name}`, 'm²', 0, sum(of(...kinds).map((k) => k.form)), 0, [], [{ key: 'carpenter', amount: f.carpenter }, { key: 'helper', amount: f.helper }], { material: f.money }, `CPWD ${f.item}`, all.form)
   }
@@ -241,7 +241,7 @@ export function estimate(q: Quantities, form: Form, today: string): Estimate {
   return { items, shopping, missing, material, labour, equipment, allIn, waste, delivery, overhead, tax, contingency, total,
     low: Math.max(total + down * load - wasted, 0), high: total + up * load + wasted, fromPrices: ((up - down) / 2) * load, fromAmounts: wasted,
     percent, mix, guesses, grade: q.fck, place: placeOf(form),
-    notes: ['Not in this cost: walls, plaster, paint, flooring, doors, windows, water, drains, wiring, railings, the lift itself and the walls of its well, bought water tanks and waterproofing, the design fee and permits.',
+    notes: ['Not in this cost: walls, plaster, paint, flooring, doors, windows, water, drains, wiring, railings, the lift itself and the brick walls of its well, bought water tanks and waterproofing, the design fee and permits.',
       'Digging leaves 0.3 m to work in around each footing, with upright sides. Taking away the soil that is left over is not counted.',
       'Work for one unit comes from the CPWD Delhi Analysis of Rates 2023.'] }
 }
@@ -249,10 +249,10 @@ export function estimate(q: Quantities, form: Form, today: string): Estimate {
 /** Where the money goes, by kind of part, with everything on top shared out. */
 export function byKind(q: Quantities, e: Estimate): { kind: Quantities['kinds'][number]['kind']; cost: number }[] {
   const of = (id: string) => e.items.find((i) => i.id === id)?.rate ?? 0
-  const low = ['footing', 'tie']
+  const low = ['footing', 'tie', 'lift']
   const own = q.kinds.map((k) => ({ kind: k.kind,
     cost: k.concrete * of(k.kind === 'bed' ? 'lean' : low.includes(k.kind) ? 'low' : 'high') + sum(k.steel.map((s) => s.kg)) * of('steel')
-      + k.form * of(`form-${k.kind === 'tie' ? 'beam' : k.kind === 'tank' ? 'slab' : k.kind === 'bed' ? 'footing' : k.kind}`) }))
+      + k.form * of(`form-${k.kind === 'tie' ? 'beam' : k.kind === 'tank' ? 'slab' : k.kind === 'core' ? 'column' : k.kind === 'lift' ? 'footing' : k.kind === 'bed' ? 'footing' : k.kind}`) }))
   const parts = sum(own.map((k) => k.cost))
   return own.filter((k) => k.cost > 0).map((k) => ({ ...k, cost: parts ? (k.cost / parts) * e.total : 0 })).sort((a, b) => b.cost - a.cost)
 }
