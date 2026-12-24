@@ -26,7 +26,7 @@ import layout
 SPACING = {"usual": ("Set the columns out again, balanced", "following the rooms, about 4 m apart"),
            "fewer": ("Set out fewer columns, with larger beams", "about 5.5 m apart"),
            "closer": ("Set out more columns, with shorter beams", "about 3 m apart")}
-KIND = {"slab": "slab", "balcony": "balcony", "beam": "beam", "column": "column", "footing": "footing", "tie": "beam in the ground"}
+KIND = {"slab": "slab", "balcony": "balcony", "beam": "beam", "column": "column", "footing": "footing", "tie": "beam in the ground", "stair": "stair"}
 MOST = 12  # problems listed one by one
 
 
@@ -53,7 +53,13 @@ def rearranged(b: dict[str, Any], spacing: str) -> dict[str, Any] | None:
         if not row or not cols or abs(new[along][cols[0]] - a) > 0.01 or abs(new[along][cols[-1] + 1] - z) > 0.01:
             return None
         balconies += [[d, k, row[0], s, out] if d == "x" else [d, row[0], k, s, out] for k in cols]
-    out = {**got, "balconies": balconies, "splits": [], "partitions": [], "sizes": {}, "tieSet": []}
+    stairs = []
+    for i, j, s, *how in b.get("stairs") or []:
+        # Any cell of the same room finds it again.
+        x, y = (lines[k][(i, j)[k]] + 0.05 for k in (0, 1))
+        cell = [max(n for n, v in enumerate(new[k][:-1]) if v <= at) for k, at in ((0, x), (1, y))]
+        stairs.append([*cell, s, *how])
+    out = {**got, "stairs": stairs, "balconies": balconies, "splits": [], "partitions": [], "sizes": {}, "tieSet": []}
     if b.get("partitions"):  # walls placed by hand are spread over the floor, by the floor with the most
         room = {s: sum(b["xs"][i] * b["ys"][j] for (i, j), h in tall.items() if h >= s) for s in range(1, b["floors"] + 1)}
         metres: dict[int, float] = {}
@@ -92,9 +98,11 @@ class _Tries:
 
 def _name(p: dict[str, Any]) -> str:
     name = p["id"].split("/")[0]
+    if p["id"].endswith("/b") and p["kind"] == "slab":
+        return f"The floor beside the stair in {name}"
     if p["kind"] == "footing":
         return f"The footing of {name}"
-    if p["kind"] == "tie":
+    if p["kind"] in ("tie", "stair"):
         return f"{p['title']} {name}"
     return f"The extra beam in {name}" if p["id"].endswith("/s") else f"{KIND[p['kind']].capitalize()} {name}"
 
