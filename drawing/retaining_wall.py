@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from drawing.column_footing import BLUE, HEAD, _line, _text
@@ -13,8 +14,10 @@ def render_wall(i: dict[str, Any], r: dict[str, Any]) -> str:
     g = r["geometry"]
     H, B, key = g["H"], g["B"], g["key"]
     W, Ht = 640, 500
-    k = min(330 / (H + key), 330 / B)
-    x0, y0 = 70, 50  # underside of the base is at y0 + H*k
+    lean = math.tan(math.radians(i.get("slope") or 0.0))
+    rise = g["heel"] * lean
+    k = min(330 / (H + key + rise), 330 / B)
+    x0, y0 = 70, 50 + rise * k  # underside of the base is at y0 + H*k
     X = lambda x: x0 + x * k  # noqa: E731
     Y = lambda y: y0 + (H - y) * k  # noqa: E731  height above the underside
     back = g["toe"] + g["stem"]
@@ -27,9 +30,12 @@ def render_wall(i: dict[str, Any], r: dict[str, Any]) -> str:
     # earth behind and in front
     out.append(f'<rect x="{X(back):.1f}" y="{Y(H):.1f}" width="{right - X(back):.1f}" height="{H * k:.1f}" fill="{EARTH}"/>')
     out.append(f'<rect x="{x0 - 40}" y="{Y(i["depth"]):.1f}" width="{X(g["toe"] + g["stem"]) - x0 + 40:.1f}" height="{i["depth"] * k:.1f}" fill="{EARTH}"/>')
+    end = Y(H) - (right - X(back)) * lean  # the ground may rise behind
+    if lean:
+        out.append(f'<path d="M{X(back):.1f} {Y(H) + 1:.1f} L{right:.1f} {Y(H) + 1:.1f} L{right:.1f} {end:.1f} Z" fill="{EARTH}"/>')
     # gravel behind the wall
     out.append(f'<rect x="{X(back):.1f}" y="{Y(H) + 0.3 * k:.1f}" width="{max(0.3 * k, 5):.1f}" height="{(g["hs"] - 0.3) * k:.1f}" fill="#cfd3d8"/>')
-    out += [_line(X(back), Y(H), right, Y(H), 1.2, "#7a5a2e"), _line(x0 - 40, Y(i["depth"]), X(g["toe"]), Y(i["depth"]), 1.2, "#7a5a2e")]
+    out += [_line(X(back), Y(H), right, end, 1.2, "#7a5a2e"), _line(x0 - 40, Y(i["depth"]), X(g["toe"]), Y(i["depth"]), 1.2, "#7a5a2e")]
     hw = r["water"]
     if hw:
         out += [f'<line x1="{X(back):.1f}" y1="{Y(hw):.1f}" x2="{right:.1f}" y2="{Y(hw):.1f}" stroke="{BLUE}" stroke-width="1.4" stroke-dasharray="6 3"/>', _text(right - 6, Y(hw) - 5, "water", 11, "end")]

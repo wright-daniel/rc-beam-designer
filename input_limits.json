@@ -34,7 +34,7 @@
   },
   "wall": {
     "height": [0.5, 8, "m"], "depth": [0.5, 3, "m"], "gamma": [14, 22, "kN/m³"], "phi": [20, 42, "degrees"], "mu": [0.2, 0.7, ""], "sbc": [50, 1000, "kN/m²"],
-    "surcharge": [0, 50, "kN/m²"], "water": [0, 11, "m"], "length": [1, 1000, "m"], "cover": [40, 100, "mm"],
+    "surcharge": [0, 50, "kN/m²"], "slope": [0, 35, "degrees"], "strip": [0, 100, "kN/m²"], "stripFrom": [0, 20, "m"], "stripWidth": [0.3, 50, "m"], "water": [0, 11, "m"], "length": [1, 1000, "m"], "cover": [40, 100, "mm"],
     "stem": [200, 1200, "mm"], "base": [250, 1500, "mm"], "B": [600, 10000, "mm"], "toe": [0, 5000, "mm"], "key": [0, 1500, "mm"]
   }
 }

@@ -140,7 +140,9 @@ export function WallDiagram({ f }: { f: Form }) {
   const depth = num(f, 'depth')
   const H = h + depth
   const phi = (num(f, 'phi') * Math.PI) / 180
-  const ka = (1 - Math.sin(phi)) / (1 + Math.sin(phi))
+  const slope = Math.min((num(f, 'slope') * Math.PI) / 180, phi)
+  const c = Math.cos(slope), root = Math.sqrt(Math.max(c * c - Math.cos(phi) ** 2, 0))
+  const ka = (c * c * (c - root)) / (c + root)
   const water = Math.min(num(f, 'water'), H)
   const load = num(f, 'surcharge')
   const g = num(f, 'gamma')
@@ -154,7 +156,9 @@ export function WallDiagram({ f }: { f: Form }) {
   const key = num(f, 'key') / 1000
   const k = Math.min(150 / (H + key), 150 / Math.max(B, 1))
   const x0 = 62
-  const ground = 34
+  const kind = f.kind
+  const strip = num(f, 'strip') > 0 && num(f, 'stripWidth') > 0
+  const ground = 34 + (slope ? 14 : 0)
   const y = (v: number) => ground + v * k
   const back = x0 + (toe + stem) * k
   const front = back - Math.min(stem, 0.2) * k
@@ -167,12 +171,15 @@ export function WallDiagram({ f }: { f: Form }) {
       <svg viewBox="0 0 340 226" role="img" aria-label={`Wall holding ${fmt(h, 2)} m of earth, base ${fmt(depth, 2)} m deep, push ${fmt(push, 0)} kN on every metre`}>
         <rect className="earth" x={back} y={ground} width={right - back} height={H * k} />
         <rect className="earth" x={8} y={y(h)} width={back - 8} height={depth * k} />
-        <line className="ground" x1={back} y1={ground} x2={right} y2={ground} />
+        {slope > 0 && <path className="earth" d={`M${back} ${ground} H${right} V${ground - Math.min((right - back) * Math.tan(slope), 42)} Z`} />}
+        <line className="ground" x1={back} y1={ground} x2={right} y2={ground - Math.min((right - back) * Math.tan(slope), 42)} />
         <line className="ground" x1={8} y1={y(h)} x2={back} y2={y(h)} />
-        {load > 0 && Array.from({ length: 4 }, (_, n) => <Down key={n} x={back + 8 + ((right - back - 16) * n) / 3} y1={ground - 20} y2={ground - 1} kind="live" />)}
+        {load > 0 && !slope && Array.from({ length: 4 }, (_, n) => <Down key={n} x={back + 8 + ((right - back - 16) * n) / 3} y1={ground - 20} y2={ground - 1} kind="live" />)}
         {water > 0 && <line className="water" x1={back} y1={y(H - water)} x2={right} y2={y(H - water)} />}
-        <path className="shape" strokeDasharray={chosen ? '4 3' : undefined}
-          d={`M${front} ${ground} H${back} V${y(H - base)} H${x0 + B * k} V${y(H)} ${key ? `H${back} V${y(H + key)} H${back - stem * k} V${y(H)}` : ''} H${x0} V${y(H - base)} H${back - stem * k} Z`} />
+        {strip && <rect className="strip" x={Math.min(back + num(f, 'stripFrom') * k, right - 8)} y={ground - 8 - (slope ? 10 : 0)} width={Math.max(Math.min(num(f, 'stripWidth') * k, right - Math.min(back + num(f, 'stripFrom') * k, right - 8)), 6)} height={6} />}
+        {kind === 'counterfort' && <path className="shape" strokeDasharray="4 3" d={`M${back} ${ground} L${x0 + B * k} ${y(H - base)} H${back} Z`} />}
+        <path className="shape" strokeDasharray={chosen || kind ? '4 3' : undefined}
+          d={kind === 'gravity' ? `M${back - 0.3 * k} ${ground} H${back} L${x0 + B * k} ${y(H)} H${x0} Z` : `M${front} ${ground} H${back} V${y(H - base)} H${x0 + B * k} V${y(H)} ${key ? `H${back} V${y(H + key)} H${back - stem * k} V${y(H)}` : ''} H${x0} V${y(H - base)} H${back - stem * k} Z`} />
         {wide > 0 && (
           <g className="push">
             <path className="band" d={`M${right + 4} ${ground} H${right + 4 + p(0)} ${water > 0 ? `L${right + 4 + p(H - water)} ${y(H - water)}` : ''} L${right + 4 + p(H)} ${y(H)} H${right + 4} Z`} />
@@ -190,9 +197,10 @@ export function WallDiagram({ f }: { f: Form }) {
         </g>
       </svg>
       <figcaption>
+        {strip && <span className="live"><span className="key">Road or footing behind {fmt(num(f, 'strip'), 1)} kN/m², not in the push shown here</span></span>}
         {load > 0 && <span className="live"><span className="key">Load on the ground behind {fmt(load, 1)} kN/m²</span></span>}
         <span className="push"><span className="key">Push of the earth{water > 0 ? ' and water' : ''}, strongest at the bottom</span></span>
-        {chosen && <span>Dashed: a first guess. The app works out the real sizes.</span>}
+        {(chosen || kind) && <span>Dashed: a first guess. The app works out the real sizes.</span>}
       </figcaption>
     </figure>
   )

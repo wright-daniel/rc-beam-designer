@@ -20,6 +20,8 @@ export function MemberPage<T extends Response>(props: PageProps & {
   design: (form: Form) => Promise<T>
   fields: (p: FieldsProps) => ReactNode
   summary: (data: T) => ReactNode
+  /** Shown under the summary; use() fills in boxes and designs again. */
+  more?: (data: T, use: (changes: Changes) => void) => ReactNode
   promise: string
 }) {
   const { member, name, defaults, design, saved, onChange, loadingEngine, active } = props
@@ -91,6 +93,7 @@ export function MemberPage<T extends Response>(props: PageProps & {
             <Suggestions data={data.suggestions} onUse={onUse} busy={busy} />
             <Economy data={data.economy} onUse={onUse} busy={busy} />
             {props.summary(data)}
+            {props.more?.(data, onUse)}
             <PassOnCard data={data.passOn} from={meta.member || name} onSend={props.onSend} />
             <Exports member={member} data={data} meta={meta} setMeta={setMeta} />
             {data.svg && (

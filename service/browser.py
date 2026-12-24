@@ -36,6 +36,10 @@ def design_wall(wall_json: str) -> str:
     return _reply(wall_service.wall_response, wall_json)
 
 
+def compare_walls(wall_json: str) -> str:
+    return _reply(wall_service.compare_response, wall_json)
+
+
 def building_loads(building_json: str) -> str:
     return _reply(building_service.building_response, building_json)
 
