@@ -354,7 +354,9 @@ kbd { padding: 2px 7px; font: inherit; font-size: 0.82rem; white-space: pre; bac
 .plan .stair-hole { fill: var(--card); fill-opacity: 0.6; stroke: var(--muted); stroke-dasharray: 5 4; pointer-events: none; }
 .plan .beam.deep { stroke-dasharray: 10 4; }
 .plan .was.wanted { stroke: var(--warn); }
+.plan .raft-edge { stroke: var(--st); stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
 .plan .footing { fill: color-mix(in srgb, var(--st) 12%, transparent); stroke: var(--st); stroke-dasharray: 3 3; pointer-events: none; }
+.plan .footing.slab { stroke: none; }
 .plan .plot-line { stroke: var(--text); stroke-width: 1.4; stroke-dasharray: 12 4 2 4; pointer-events: none; }
 .plan .was { fill: var(--card); stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 3; }
 .plan .flag { fill: #fff; stroke: var(--st); stroke-width: 5; paint-order: stroke; font-size: 14px; font-weight: 800; }

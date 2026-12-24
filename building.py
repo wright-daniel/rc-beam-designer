@@ -141,7 +141,7 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     if b.get("floors") is not None and b["floors"] != int(b["floors"]):
         err("floors", "Use a whole number")
     for k, known in (("use", USES), ("walls", WALLS), ("zone", quake.ZONE_FACTOR), ("soil", (*quake.SOIL, "auto")), ("soilKind", (*GROUND, None)),
-                     ("foot", ("auto", "single", "x", "y", None)), ("ties", ("auto", "all", "own", None)), ("sbcSource", ("report", "own", None)), ("inner", ("beams", "none", *INNER, None))):
+                     ("foot", ("auto", "single", "x", "y", "raft", None)), ("ties", ("auto", "all", "own", None)), ("sbcSource", ("report", "own", None)), ("inner", ("beams", "none", *INNER, None))):
         if b.get(k) not in known and not (k == "inner" and _number(b[k]) is not None):
             err(k, "Choose one from the list")
     for o in b.get("stairs") or []:

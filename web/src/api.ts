@@ -389,7 +389,9 @@ export interface Part {
   columns?: string[]; rect?: [number, number, number, number]
   /** Footings: designed thickness in mm, and heights in m from the ground, which is 0. bed: underside of the levelling concrete. */
   /** Footings of one column: middle of the footing from the column in mm (x, y), how far the steady load leans in mm, and what the shape is for. */
-  off?: [number, number]; lean?: [number, number]; line?: 'lean' | 'narrow' | 'strap' | 'stuck'
+  off?: [number, number]; lean?: [number, number]; line?: 'lean' | 'narrow' | 'strap' | 'stuck' | 'raft'
+  /** A raft: its rectangles on the plan in m, side by side, and their area in m². */
+  shape?: [number, number, number, number][]; area?: number
   thick?: number; levels?: { top: number; bottom: number; bed: number }
   /** Beams in the ground and stairs: what they are, and why a beam is there. */
   title?: string; why?: string
@@ -466,6 +468,8 @@ export interface BuildingLoads {
   cost?: number; footConcrete?: number; quantities?: Quantities
   /** Footings that touch: gap in mm, negative for an overlap. */
   clashes?: { a: string; b: string; gap: number }[]
+  /** One slab under everything: chosen by the user, or because other footings would not do. */
+  raft?: 'asked' | 'needed' | 'impossible' | null
 }
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */

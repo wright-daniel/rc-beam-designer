@@ -439,8 +439,12 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
       <Result part={part} />
       <Forces part={part} />
       {(beam || column) && <PartBars part={part} loads={loads} />}
-      {column && footing && <Result part={footing} title={shared ? `Its footing, shared by ${footing.columns!.join(', ')}` : 'Its footing'} />}
+      {column && footing && <Result part={footing} title={footing.shape ? 'The raft, one slab under the whole building' : shared ? `Its footing, shared by ${footing.columns!.join(', ')}` : 'Its footing'} />}
       {column && footing && !shared && <FootingPlace part={footing} />}
+      {column && footing?.shape && (
+        <p className="row-note">{loads.raft === 'needed' ? 'Separate or shared footings would touch or not pass on this soil, so the app chose a raft. ' : ''}It spreads the load of all columns over {fmt(footing.area!, 0)} m² of ground.
+          {' '}The bars run both ways, at the bottom and at the top. An engineer should confirm it with a plate analysis before building.</p>
+      )}
       {column && footing && <FootingSection part={footing} loads={loads} grid={grid} />}
       {slab && <SizeRow id="slab" lists={[SLABS]} names={['Thickness of all slabs']} size={[loads.slab]} auto={[loads.slabAuto]} mine={loads.slabMine} onSize={onSize} />}
       {beam && <SizeRow id={beam.id} lists={[WIDTHS, DEPTHS]} names={['Width', 'Depth']} size={[beam.b, beam.D]} auto={beam.auto} mine={beam.mine} onSize={onSize}

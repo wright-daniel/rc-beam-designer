@@ -46,7 +46,7 @@ const INNER: Record<string, string> = { usual: 'Not decided yet (usual amount)',
 const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own figure' }
 /** Free ground up to the plot line, in the order the engine wants. */
 const EDGES = [['edgeLeft', 'Left side'], ['edgeTop', 'Top side'], ['edgeRight', 'Right side'], ['edgeBottom', 'Bottom side']] as const
-const FEET: Record<string, string> = { auto: 'Join them under one footing', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
+const FEET: Record<string, string> = { auto: 'Automatic: join them, or a raft if needed', raft: 'Raft: one slab under everything', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
 const TIES: Record<string, string> = { auto: 'Where they are needed', all: 'Between all columns', own: 'Only the ones I place' }
 const MODES: Record<string, string> = { guided: 'Guided', pro: 'Professional' }
 const SOIL: Record<string, string> = { auto: 'From the kind of soil', hard: 'Rock or hard', medium: 'Medium', soft: 'Soft' }
@@ -97,7 +97,7 @@ const REACH: Record<Exclude<Tool, 'loads'>, string> = { rooms: 'With floors belo
 const FIELD: Record<string, string> = {
   storeyHeight: 'Usual floor height', footDepth: 'Footing depth', sbc: 'Safe bearing capacity', use: 'Used as', walls: 'Walls', zone: 'Earthquake zone', soil: 'Soil for earthquakes',
   wallOut: 'Outer walls', wallIn: 'Inner walls', inner: 'Inner walls', fck: 'Concrete', fy: 'Steel', mode: 'Way of working', soilKind: 'Kind of soil', sbcSource: 'Soil strength from', water: 'Ground water',
-  settlement: 'Settlement', foot: 'Footings that would touch', ties: 'Beams in the ground', ...Object.fromEntries(EDGES.map(([k, name]) => [k, `Room outside, ${name.toLowerCase()}`])), salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
+  settlement: 'Settlement', foot: 'Kind of footings', ties: 'Beams in the ground', ...Object.fromEntries(EDGES.map(([k, name]) => [k, `Room outside, ${name.toLowerCase()}`])), salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
   ...Object.fromEntries([...Object.values(ALL_IN), ...Object.values(PERCENTS)].map((r) => [r.field, r.label])),
   quotes: 'My prices', city: 'Where you build', town: 'Your town', nearCity: 'Nearest price list', mix: 'How concrete is made', delivery: 'Delivery',
 }
@@ -686,7 +686,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               )}
             </div>
             <Legend looks={['ok', 'mine', 'check', 'fail', 'wait']} />
-            {(level === 1 || ground) && <p className="row-note">The dotted squares are the footings.{EDGES.some(([k]) => form[k]) && ' The long dashes are your plot line.'} Tap a column to see why its footing stands where it does.</p>}
+            {(level === 1 || ground) && <p className="row-note">{loads?.raft === 'needed' || loads?.raft === 'asked' ? 'The dotted outline is the raft, one slab under the whole building.' : 'The dotted squares are the footings.'}{EDGES.some(([k]) => form[k]) && ' The long dashes are your plot line.'} Tap a column to see why its footing stands where it does.</p>}
           </section>
           <div className="card form">
             <SaveRow meta={meta} setMeta={setMeta} onSave={onSave} note={note} />
@@ -711,7 +711,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <SelectField name="zone" label="Earthquake zone" options={['II', 'III', 'IV', 'V']} {...p} />
               <SelectField name="soilKind" label="Kind of soil" options={Object.keys(SOIL_KINDS)} render={(o) => SOIL_KINDS[o]} {...p} {...(form.soilKind ? {} : { allowBlank: 'Not given' })} />
               <NumberField name="sbc" label="Safe bearing capacity" unit="kN/m²" optional hint="Empty: a careful value is assumed" error={errors.sbc} {...p} />
-              <SelectField name="foot" label="Footings that would touch" options={Object.keys(FEET)} render={(o) => FEET[o]} {...p} />
+              <SelectField name="foot" label="Footings" options={Object.keys(FEET)} render={(o) => FEET[o]} {...p} />
               <SelectField name="sbcSource" label="That figure is from" options={Object.keys(SOURCES)} render={(o) => SOURCES[o]} {...p} />
               {loads && loads.ground.source !== 'report' && (
                 <p className="wide assumed" role="status">

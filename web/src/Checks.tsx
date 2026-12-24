@@ -7,7 +7,7 @@ import type { Look } from './status'
 
 const KINDS: [string, Part['kind'][]][] = [['Slabs', ['slab', 'balcony']], ['Beams', ['beam']], ['Columns', ['column']], ['Footings', ['footing']], ['Beams in the ground', ['tie']], ['Stairs', ['stair']], ['Lifts', ['lift']]]
 const NAME: Record<Part['kind'], string> = { slab: 'Slab', balcony: 'Balcony', beam: 'Beam', column: 'Column', footing: 'Footing of', tie: 'Beam in the ground', stair: 'Stair', lift: 'Lift' }
-const nameOf = (p: Part) => `${p.id.endsWith('/s') ? 'Extra beam' : p.title ?? NAME[p.kind]} ${p.id.split('/')[0]}${p.storey ? `, ${floorName(p.storey).toLowerCase()} floor` : ''}`
+const nameOf = (p: Part) => p.shape ? 'Raft under the whole building' : `${p.id.endsWith('/s') ? 'Extra beam' : p.title ?? NAME[p.kind]} ${p.id.split('/')[0]}${p.storey ? `, ${floorName(p.storey).toLowerCase()} floor` : ''}`
 
 export function Legend({ looks }: { looks: Look[] }) {
   return <ul className="legend" aria-label="What the colours mean">{looks.map((l) => <li key={l} className={l}>{LOOK_NAMES[l]}</li>)}</ul>

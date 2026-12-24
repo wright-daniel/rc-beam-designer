@@ -23,6 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 import building
+import raft
 import stairs
 from foundations import BED, BED_LIP
 from reports.beam_bbs import build_beam_bbs, unit_weight
@@ -167,7 +168,11 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
         count("column", side ** 2 * clear, 4 * side * clear, steel)
         kinds["slab"]["form"] -= side ** 2 * storeys
     for p in parts:
-        if p["kind"] == "footing" and p.get("base"):
+        if p["kind"] == "footing" and p.get("shape"):
+            edge = raft.around(p["shape"])
+            count("footing", p["area"] * p["thick"] / 1000, edge * p["thick"] / 1000, p.get("kg") or {})
+            count("bed", (p["area"] + edge * BED_LIP) * BED, edge * BED, {})
+        elif p["kind"] == "footing" and p.get("base"):
             long, wide = p["base"]
             count("footing", long * wide * p["thick"] / 1e9, 2 * (long + wide) * p["thick"] / 1e6, p.get("kg") or {})
             long, wide = long / 1000 + 2 * BED_LIP, wide / 1000 + 2 * BED_LIP
@@ -198,11 +203,14 @@ def earth(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) -> 
     for p in parts:
         if p["kind"] != "footing" or not p.get("rect") or not p.get("levels"):
             continue
-        left, top, right, bottom = p["rect"]
         out = BED_LIP + PIT
-        pits.append((left - out, top - out, right + out, bottom + out, -p["levels"]["bed"]))
-        long, wide = right - left, bottom - top
-        built += long * wide * p["thick"] / 1000 + (long + 2 * BED_LIP) * (wide + 2 * BED_LIP) * BED
+        for left, top, right, bottom in p.get("shape") or [p["rect"]]:
+            pits.append((left - out, top - out, right + out, bottom + out, -p["levels"]["bed"]))
+        if p.get("shape"):
+            built += p["area"] * p["thick"] / 1000 + (p["area"] + raft.around(p["shape"]) * BED_LIP) * BED
+        else:
+            long, wide = right - left, bottom - top
+            built += long * wide * p["thick"] / 1000 + (long + 2 * BED_LIP) * (wide + 2 * BED_LIP) * BED
         thick.update({name: p["thick"] / 1000 for name in p.get("columns") or []})
     for c in r["columns"]:
         built += (c["size"] / 1000) ** 2 * max(r["footDepth"] - thick.get(c["id"], 0.0), 0.0)
