@@ -560,6 +560,19 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .shake-row select { padding: 7px 8px; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
 .shake-slide { display: block; margin: 8px 0; font-size: 0.88rem; }
 .shake-slide input { display: block; width: 100%; height: 28px; accent-color: var(--accent); }
+.heat-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0; font-size: 0.83rem; }
+.heat-key i { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); }
+.ranking { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.ranking button { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; width: 100%; padding: 9px 12px; text-align: left; font-weight: 400; color: inherit; background: var(--field); border: 1px solid var(--line); border-left-width: 6px; border-radius: 8px; }
+.ranking button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.ranking small { grid-column: 1 / -1; color: var(--muted); }
+.ranking-use { font-weight: 600; }
+.flow button.link { padding: 6px 4px; }
+.in-quake h4 { margin: 14px 0 4px; }
+.in-quake td small { display: block; color: var(--muted); }
+.in-quake td b { border-bottom: 3px solid; }
+.table-scroll { overflow-x: auto; }
+@media (max-width: 640px) { .in-quake table { font-size: 0.78rem; } .in-quake th, .in-quake td { padding: 6px 4px; } }
 .shake-facts { margin: 8px 0; font-size: 0.9rem; }
 .shake-facts > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--line); }
 .shake-facts dt { color: var(--muted); }

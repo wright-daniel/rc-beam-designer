@@ -63,13 +63,15 @@ function bendable(at: THREE.Matrix4[], of: Bent[], shift: [number, number], move
 }
 
 /** The building in 3D: drag to turn, pinch or scroll to zoom, tap a part to see its loads. */
-export default function Scene({ grid, heights, footDepth, level, hidden, parts, loads, picked, onPick, walls, show, lit = null, shake = null }: {
+export default function Scene({ grid, heights, footDepth, level, hidden, parts, loads, picked, onPick, walls, show, lit = null, shake = null, heat = null }: {
   grid: Grid; heights: number[]; footDepth: number; level: number; hidden: number[]
   /** Colour by what the checks found; null colours columns by load. */
   parts: Parts | null; loads: BuildingLoads; picked: Pick | null; onPick: (p: Pick | null, level: number) => void; walls: boolean; show: View3d
   /** Only these parts in full colour: the way of a load (loadPath.ts). */
   lit?: Set<string> | null
   shake?: Shake | null
+  /** A colour of its own for a part on one floor, instead of the colour of its checks. */
+  heat?: ((part: Pick, on: number, footing: boolean) => number) | null
 }) {
   const box = useRef<HTMLDivElement>(null)
   const view = useRef<View | null>(null)
@@ -181,6 +183,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       if (hidden.includes(on) || (show === 'frame' && footing) || (show === 'ground' && !footing)) return
       if (show === 'problems' && !(part && (footing && part.kind === 'column' ? trouble('footing', `${part.id}/f`) : trouble(part.kind, part.id, part.kind === 'balcony' ? on : undefined)))) see = Math.min(see, 0.1)
       if (!onWay(part, on, footing)) see = Math.min(see, 0.08)
+      if (heat && part) colour = heat(part, on, footing)
       const chosen = part && picked?.kind === part.kind && picked.id === part.id
       if ((picked?.kind === 'stair' || picked?.kind === 'lift') && !chosen) see = Math.min(see, 0.25) // it stands inside, behind the rest
       const look = `${chosen ? 'chosen' : colour} ${see}`
@@ -474,7 +477,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       v.size = size
     }
     v.draw()
-  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show, lit, shake])
+  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show, lit, shake, heat])
 
   // Move the building. Nothing is built anew: only how far the picture goes changes.
   useEffect(() => {
@@ -503,7 +506,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     m.onWake(wake)
     wake()
     return () => { cancelAnimationFrame(next); m.onWake(null) }
-  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show, lit, shake])
+  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show, lit, shake, heat])
 
   return <div ref={box} className="scene" role="img" aria-label="The building in 3D" />
 }

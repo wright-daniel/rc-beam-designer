@@ -291,8 +291,8 @@ def _up(v: float) -> float:
     return math.ceil(v / step - 1e-6) * step
 
 
-def analyse(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
-    """b: the building as entered. r: building.loads(b)."""
+def analyse(b: dict[str, Any], r: dict[str, Any], apart: bool = False) -> dict[str, Any]:
+    """b: the building as entered. r: building.loads(b). apart: also the steady loads and each way of the earthquake on their own, for impact.py."""
     tall = [r["tall"][0] + r["footDepth"], *r["tall"][1:]]
     e = 5000 * math.sqrt(b.get("fck") or 25) * 1000  # kN/m2, IS 456 Cl. 6.2.3.1
     x_at = [sum(b["xs"][:i]) for i in range(len(b["xs"]) + 1)]
@@ -348,6 +348,11 @@ def analyse(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
     for t in plinths:
         got = _envelope(t, spans[(t["id"], 0)], lateral["beams"].get((t["id"], 0), (0.0, 0.0)), side)
         result["ties"][t["id"]] = {k: _up(v) for k, v in got.items() if k != "reach"}
+    split: dict[str, dict[int, dict[str, Any]]] = {}
+    quakes = lateral["apart"]["beams"]
+    if apart:
+        for m in beams:
+            split[m["id"]] = {load["level"]: _apart(m, spans[(m["id"], load["level"])], quakes.get((m["id"], load["level"])), side) for load in m["levels"]}
     for m in beams:
         rows = [_envelope(m, spans[(m["id"], load["level"])], lateral["beams"].get((m["id"], load["level"]), (0.0, 0.0)), side) for load in m["levels"]]
         worst = {k: max(row[k] for row in rows) for k in rows[0]}
@@ -357,8 +362,11 @@ def analyse(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
         for load in m["levels"]:
             wd, wl = load["evenDead"] + load["own"], load["evenLive"]
             for held_by in (0.0, m["span"] ** 2 / 12):
-                rows.append(_envelope(m, {"dead": (wd * held_by,) * 2, "live": [(wl * held_by,) * 2], "own": 0, "wd": wd, "pd": [], "wl": wl, "pl": []},
-                                      lateral["beams"].get((m["id"], load["level"]), (0.0, 0.0)), side))
+                one = {"dead": (wd * held_by,) * 2, "live": [(wl * held_by,) * 2], "own": 0, "wd": wd, "pd": [], "wl": wl, "pl": []}
+                rows.append(_envelope(m, one, lateral["beams"].get((m["id"], load["level"]), (0.0, 0.0)), side))
+                if apart:
+                    got, known = _apart(m, one, quakes.get((m["id"], load["level"])), side), split.setdefault(m["id"], {}).get(load["level"])
+                    split[m["id"]][load["level"]] = {way: {k: max(v, known[way][k], key=lambda x: x[0]) for k, v in row.items()} for way, row in got.items()} if known else got
         result["beams"][m["id"]] = {k: _up(max(row[k] for row in rows)) if k != "reach" else math.ceil(max(row[k] for row in rows) * 20) / 20 for k in rows[0]}
     for at, c in cols.items():
         storeys = []
@@ -370,8 +378,11 @@ def analyse(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
                             **{name: max(abs(v) for v in g[name]) for name in ("xDead", "xLive", "yDead", "yLive")},
                             # The moment of the dead load with its sign: positive leans the foot towards smaller x or y.
                             "leanX": max(g["xDead"], key=abs), "leanY": max(g["yDead"], key=abs),
-                            "eqAxial": q["axial"], "eqX": q["x"], "eqY": q["y"], "baseX": q["baseX"], "baseY": q["baseY"]})
+                            "eqAxial": q["axial"], "eqX": q["x"], "eqY": q["y"], "baseX": q["baseX"], "baseY": q["baseY"],
+                            **{f"{to}With": q[f"{k}With"] for to, k in (("eqX", "x"), ("eqY", "y"), ("baseX", "baseX"), ("baseY", "baseY"))}})
         result["columns"][c["id"]] = storeys
+    if apart:
+        result["apart"] = {"beams": split, "columns": {c["id"]: [{d: lateral["apart"]["columns"][d].get((at, k)) for d in "xy"} for k in range(1, top[at] + 1)] for at, c in cols.items()}}
     return {**result, "sway": lateral["sway"], "cores": lateral["cores"]}
 
 
@@ -451,8 +462,8 @@ def _ground(here, d, ei_col, e, r, gravity, spans) -> None:
         foot[1] = max(foot[1], *(4 * ei_col[at] / h * turn for h in parts))
 
 
-def _envelope(m, s, sway, side) -> dict[str, float]:
-    """The largest factored forces in one span, between the faces of its columns."""
+def _steady(m, s, side) -> tuple:
+    """Places between the faces of the columns, the moments there of the dead load and of the worst live loads, and the shears at the faces."""
     L = m["span"]
     faces = [side.get(tuple(m[end]), 0.0) / 2 for end in ("from", "to")]
     xs = [faces[0] + (L - sum(faces)) * k / STATIONS for k in range(STATIONS + 1)]
@@ -476,6 +487,31 @@ def _envelope(m, s, sway, side) -> dict[str, float]:
         on = (s["wl"], s["pl"]) if k == s["own"] else (0.0, [])
         v_live[0] += max(left_end(*on, ends), 0.0)
         v_live[1] += max(right_end(*on, ends), 0.0)
+    return L, faces, xs, share, dead, high, low, v_dead, v_live
+
+
+def _apart(m, s, ways, side) -> dict[str, dict[str, tuple[float, float, float]]]:
+    """The largest factored moments and shear in one span with no earthquake, and with the earthquake along x and along y:
+    for each the value, the share of it that the earthquake adds, and where, as a share of the span."""
+    L, _, _, share, dead, high, low, v_dead, v_live = _steady(m, s, side)
+    out = {}
+    for way, cases in (("steady", [(1.5, 1.5, 0.0)]), *((d, [c[1:] for c in quake.COMBINATIONS]) for d in "xy")):
+        e_l, e_r = (ways or {}).get(way, (0.0, 0.0))
+        sag = hog = shear = (0.0, 0.0, 0.0)
+        for fd, fl, fe in cases:
+            for g, up, down, f in zip(dead, high, low, share):
+                q = fe * abs(e_l * (1 - f) - e_r * f)
+                sag, hog = max(sag, (fd * g + fl * up + q, q, f)), max(hog, (q - fd * g - fl * down, q, f))
+            q = fe * (e_l + e_r) / L
+            v = [fd * a + fl * b for a, b in zip(v_dead, v_live)]
+            shear = max(shear, (max(v) + q, q, float(v[1] > v[0])))
+        out[way] = {"sagging": sag, "hogging": hog, "shear": shear}
+    return out
+
+
+def _envelope(m, s, sway, side) -> dict[str, float]:
+    """The largest factored forces in one span, between the faces of its columns."""
+    L, faces, xs, share, dead, high, low, v_dead, v_live = _steady(m, s, side)
     e_l, e_r = sway
     quake_m = [e_l * (1 - f) - e_r * f for f in share]
     e_v = (e_l + e_r) / L
@@ -641,10 +677,17 @@ def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, top, held, e,
     columns: dict[Any, dict[str, float]] = {(at, k): {"axial": 0.0, "x": 0.0, "y": 0.0, "baseX": 0.0, "baseY": 0.0} for at, n in top.items() for k in range(1, n + 1)}
     out_beams: dict[Any, tuple[float, float]] = {}
     each: dict[str, dict[Any, list[float]]] = {"x": {}, "y": {}, "xWind": {}, "yWind": {}}
+    singly: dict[str, dict[Any, dict[str, float]]] = {"x": {}, "y": {}}
+    none = {"axial": 0.0, "x": 0.0, "y": 0.0, "footX": 0.0, "footY": 0.0}
     cores: dict[str, dict[str, dict[str, list[list[float]]]]] = {}  # name: way of the push: way of the walls: moment and shear at each storey
     for d, forces in runs:
         for (kind, name, k, own), f in forces.items():
             f = abs(f)
+            if d in singly and kind in ("axial", "top", "bottom", "foot"):
+                c, what = singly[d].setdefault((name, max(k, 1)), dict(none)), own or "axial"
+                c[what] = max(c[what], f)
+                if kind == "foot":
+                    c["foot" + own.upper()] = max(c["foot" + own.upper()], f)
             if kind == "axial":
                 c = columns[(name, max(k, 1))]
                 c["axial"] = max(c["axial"], f)
@@ -665,11 +708,29 @@ def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, top, held, e,
         one, two = each["x"].get(key, [0.0, 0.0]), each["y"].get(key, [0.0, 0.0])
         gusts = [each[d].get(key, [0.0, 0.0]) for d in ("xWind", "yWind")]
         out_beams[key] = tuple(max(p + quake.OTHER_WAY * q, q + quake.OTHER_WAY * p, *w) for p, q, *w in zip(one, two, *gusts))
+    # Each way of the earthquake with 30% of the other, for the forces that it brings by itself.
+    mix = lambda one, two: {k: one[k] + quake.OTHER_WAY * two[k] for k in one}  # noqa: E731
+    # A push one way also bends columns the other way when the building twists, so both moments of one push are kept together.
+    apart = {"columns": {d: {key: mix(singly[d].get(key, none), singly[o].get(key, none)) for key in {**singly["x"], **singly["y"]}} for d, o in ("xy", "yx")},
+             "beams": {key: {d: tuple(p + quake.OTHER_WAY * q for p, q in zip(each[d].get(key, [0.0, 0.0]), each[o].get(key, [0.0, 0.0]))) for d, o in ("xy", "yx")} for key in {**each["x"], **each["y"]}}}
+    blown = {"x": {}, "y": {}}
+    for d, forces in runs:
+        for (kind, name, k, own), f in forces.items() if d.endswith("Wind") else ():
+            if kind in ("top", "bottom", "foot"):
+                c = blown[d[0]].setdefault((name, max(k, 1)), dict(none))
+                c[own] = max(c[own], abs(f))
+                if kind == "foot":
+                    c["foot" + own.upper()] = max(c["foot" + own.upper()], abs(f))
+    for key, c in columns.items():
+        for own, main, other in (("x", "x", "y"), ("y", "y", "x")):
+            for name, field in ((own, own), ("base" + own.upper(), "foot" + own.upper())):
+                along, across = (max(apart["columns"][w].get(key, none)[field], blown[w].get(key, none)[field]) for w in (main, other))
+                c[name], c[name + "With"] = max(c[name], along), across
     both = sway["directions"].values()
     sway.update({k: max(v[k] for v in both) for k in ("drift", "stability", "twist")})
     sway["stability"] = max(sway["stability"], *(one["stability"] for one in blow["directions"].values()))
     sway["moves"] = sway["stability"] > SWAY_LIMIT
-    return {"beams": out_beams, "columns": columns, "sway": sway, "cores": {name: _together(got) for name, got in cores.items()}}
+    return {"beams": out_beams, "columns": columns, "sway": sway, "cores": {name: _together(got) for name, got in cores.items()}, "apart": apart}
 
 
 def _picture(d, one, ways, lines, centre, off, cols, floors) -> dict[str, Any]:
@@ -806,8 +867,8 @@ def _together(got) -> list[list[dict[str, float]]]:
         rows = []
         for main, other in (("x", "y"), ("y", "x")):
             a, z = got.get(main, none), got.get(other, none)
-            rows.append({f"{w}{d}": a[d][k][n] + quake.OTHER_WAY * z[d][k][n] for n, w in enumerate("mvp") for d in "xy"})
-        rows += [{f"{w}{d}": got[g][d][k][n] for n, w in enumerate("mvp") for d in "xy"} for g in ("xWind", "yWind") if g in got]
+            rows.append({f"{w}{d}": a[d][k][n] + quake.OTHER_WAY * z[d][k][n] for n, w in enumerate("mvp") for d in "xy"} | {"way": main})
+        rows += [{f"{w}{d}": got[g][d][k][n] for n, w in enumerate("mvp") for d in "xy"} | {"way": "wind"} for g in ("xWind", "yWind") if g in got]
         out.append(rows)
     return out
 

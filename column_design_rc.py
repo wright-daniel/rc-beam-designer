@@ -108,7 +108,8 @@ def earthquake_forces(eq: dict[str, Any]) -> dict[str, Any]:
     """Unfactored axial load and end moments of a ground floor column."""
     both = eq.get("both", True)
     if eq["mode"] == "given":
-        return {"source": "given", "both": both, "axial": eq.get("axial") or 0.0, "mx": eq.get("mx") or 0.0, "my": eq.get("my") or 0.0}
+        return {"source": "given", "both": both, "axial": eq.get("axial") or 0.0, "mx": eq.get("mx") or 0.0, "my": eq.get("my") or 0.0,
+                **{k: eq[k] for k in ("mxWith", "myWith") if eq.get(k) is not None}}
     est = quake.estimate(eq, eq["beamSpan"])
     n, h, bays = est["storeys"], est["storeyHeight"], est["bays"]
     outer = eq.get("position") == "outer"
@@ -134,11 +135,12 @@ def _cases(i, own, eq) -> list[dict[str, Any]]:
             for axis in ("x", "y"):
                 if not eq["m" + axis] and not eq["axial"]:
                     continue
+                e = quake.at_once(eq, axis, other)
                 for sign in ((1, -1) if eq["axial"] else (1,)):
                     out.append({"name": f"{name.replace('±', '+' if sign > 0 else '-') if eq['axial'] else name}, {quake.direction(axis, other)}",
                                 "pu": fd * pd + fl * pl + sign * fe * push,
-                                "mx0": m("x", fd, fl) + fe * eq["mx"] * (1 if axis == "x" else other),
-                                "my0": m("y", fd, fl) + fe * eq["my"] * (1 if axis == "y" else other), "quake": True})
+                                "mx0": m("x", fd, fl) + fe * e["x"],
+                                "my0": m("y", fd, fl) + fe * e["y"], "quake": True})
     return out
 
 
@@ -267,6 +269,11 @@ def _choose(i, cases, s) -> tuple[dict[str, Any] | None, dict[str, Any], int]:
     so the first pass is found by halving, then the ones just below it."""
     tie = 8
     lays = _layouts(i, tie)
+    fixed = i.get("fixed")
+    if fixed:
+        lays = [x for x in lays if (x["dia"], x["nx"], x["ny"]) == (fixed["dia"], fixed["nx"], fixed["ny"])]
+    if i.get("moreSteel"):
+        lays = [x for x in lays if x["area"] > i["moreSteel"]]
     if not lays:
         return None, {}, tie
     known: dict[int, dict[str, Any]] = {}
@@ -350,15 +357,17 @@ def _ties(i, lay, s, cases, sec) -> dict[str, Any]:
     if ductile:
         limit = min(limit, small / 2)  # IS 13920 Cl. 7.4
     best = None
-    for dia in (t for t in TIES if t >= max(first, phi / 4)):
+    held = i.get("fixed") or {}
+    for dia in (t for t in TIES if t >= max(first, phi / 4, held.get("tie") or 0)):
         area = math.pi / 4 * dia * dia
         pitch = limit
         for v in shear.values():
             if v["vus"] > 0:
                 pitch = min(pitch, 0.87 * fyt * v["legs"] * area * v["d"] / (v["vus"] * 1000))
-        out = {"dia": dia, "limit": limit, "spacing": _down(pitch), "legsX": legs_x, "legsY": legs_y, "shear": shear, "raw": pitch}
+        out = {"dia": dia, "limit": limit, "spacing": min(_down(pitch), held.get("usual") or 999), "legsX": legs_x, "legsY": legs_y, "shear": shear, "raw": pitch}
         if ductile:
             out["confining"] = _confining(i, lay, dia, legs_x, legs_y, sec["gross"], s)
+            out["confining"]["spacing"] = min(out["confining"]["spacing"], held.get("close") or 999)
         tight = min(out["spacing"], out["confining"]["spacing"] if ductile else 999)
         if best is None or tight > best[0]:
             best = (tight, out)
@@ -397,6 +406,8 @@ def _confining(i, lay, dia, legs_x, legs_y, gross, s) -> dict[str, Any]:
 
 
 def design_column(inputs: dict[str, Any]) -> dict[str, Any]:
+    """Two inputs are only for a column that runs through several storeys with the same bars (building_design.py):
+    fixed: its bars {dia, nx, ny} and, once they are known, the ties {tie, close, usual}. moreSteel: mm2 that did not do."""
     i = dict(inputs)
     circ = i["shape"] == "circ"
     if circ:

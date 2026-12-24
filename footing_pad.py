@@ -99,9 +99,10 @@ def _loads(i, factors) -> dict[str, float]:
     g = lambda k: i.get(k) or 0.0  # noqa: E731
     e = lambda k: eq.get(k) or 0.0  # noqa: E731
     other = _other_way(eq)
+    m = quake.at_once(eq, axis, other) if fe else {"x": 0.0, "y": 0.0}
     return {"p": fd * g("pDead") + fl * g("pLive") + sign * fe * e("axial") * (1 + other),
-            "mx": fd * g("mxDead") + fl * g("mxLive") + fe * e("mx") * (1 if axis == "x" else other),
-            "my": fd * g("myDead") + fl * g("myLive") + fe * e("my") * (1 if axis == "y" else other)}
+            "mx": fd * g("mxDead") + fl * g("mxLive") + fe * m["x"],
+            "my": fd * g("myDead") + fl * g("myLive") + fe * m["y"]}
 
 
 def _cases(i) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

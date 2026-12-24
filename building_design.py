@@ -116,8 +116,8 @@ def _beam_form(m: dict[str, Any], forces: dict[str, float], ductile: bool) -> di
     return {**m["sendTrue"], "ductile": "yes" if ductile else "", "moments": "frame", **{field: max(round(forces[name], 2), 0.0 if name in ("reach", "me") else 0.1) for name, field in FRAME_FIELDS.items()}}
 
 
-def _column_forms(b: dict[str, Any], r: dict[str, Any], c: dict[str, Any]) -> list[dict[str, Any]]:
-    """The design page's fields for each storey that can decide the bars, lowest first."""
+def _column_forms(b: dict[str, Any], r: dict[str, Any], c: dict[str, Any], every: bool = False) -> list[dict[str, Any]]:
+    """The design page's fields for each storey that can decide the bars, or for every storey, lowest first."""
     storeys = r["frame"]["columns"][c["id"]]
     deep = max(r["tall"][:len(storeys)]) - c["height"]
     clear = [h - deep + (r["footDepth"] if k == 0 else 0.0) for k, h in enumerate(r["tall"][:len(storeys)])]
@@ -133,14 +133,14 @@ def _column_forms(b: dict[str, Any], r: dict[str, Any], c: dict[str, Any]) -> li
         if min(clear[1:]) < clear[0]:
             pick.add(min(range(1, len(storeys)), key=lambda k: clear[k]))
     out = []
-    for k in sorted(pick):
+    for k in range(len(storeys)) if every else sorted(pick):
         s = storeys[k]
         own = building.CONCRETE * side ** 2 * clear[k]
         dead = s["dead"] + (building.CONCRETE * side ** 2 * r["footDepth"] if k == 0 else 0.0)
         out.append({**{f: v for f, v in c["send"].items() if not f.startswith("eq")}, "height": round(clear[k], 2),
                     "ends": "sway" if r["frame"]["sway"]["moves"] else "fixed", "pDead": max(round(dead - own), 1), "pLive": round(s["live"]),
                     "mxDead": text(s["xDead"]), "mxLive": text(s["xLive"]), "myDead": text(s["yDead"]), "myLive": text(s["yLive"]),
-                    "eqMode": "given", "eqBoth": "yes", "eqAxial": text(s["eqAxial"]), "eqMx": text(max(s["eqX"], 0.1)), "eqMy": text(max(s["eqY"], 0.1)),
+                    "eqMode": "given", "eqBoth": "yes", "eqAxial": text(s["eqAxial"]), "eqMx": text(max(s["eqX"], 0.1)), "eqMy": text(max(s["eqY"], 0.1)), "eqMxWith": text(max(s["eqXWith"], 0.1)), "eqMyWith": text(max(s["eqYWith"], 0.1)),
                     "eqOrdinary": "" if c["send"]["ductile"] else "yes", "storey": s["level"]})
     half = [f for f in out if f["storey"] in _short(r).get(c["id"], ())]
     if half and c["send"]["ductile"]:  # the same strength at its ends over half the height is twice the shear
@@ -154,7 +154,8 @@ def _footing_form(r: dict[str, Any], c: dict[str, Any]) -> dict[str, Any]:
     # Half of a moment at the top of a column reaches its fixed foot.
     return {**c["footing"]["send"], "pDead": round(max(c["footing"]["dead"] + low["dead"] - c["storeys"][0]["dead"], 1.0)), "pLive": round(low["live"]),
             "mxDead": text(low["xDead"] / 2), "mxLive": text(low["xLive"] / 2), "myDead": text(low["yDead"] / 2), "myLive": text(low["yLive"] / 2),
-            "quake": "yes", "eqBoth": "yes", "eqAxial": text(low["eqAxial"]), "eqMx": text(low["baseX"]), "eqMy": text(low["baseY"])}
+            "quake": "yes", "eqBoth": "yes", "eqAxial": text(low["eqAxial"]), "eqMx": text(low["baseX"]), "eqMy": text(low["baseY"]),
+            "eqMxWith": text(low["baseXWith"]), "eqMyWith": text(low["baseYWith"])}
 
 
 # ---- The form fields of a design page ("send") as a request to its service ----
@@ -200,16 +201,17 @@ def request(kind: str, f: dict[str, Any]) -> dict[str, Any]:
         out = {**material, "shape": "rect", "b": f["b"], "D": f["D"], "height": f["height"], "ends": f["ends"], "cover": 40, "pDead": f["pDead"], "pLive": f["pLive"], **moments}
         if f["ductile"]:
             out.update(ductile=True, beamStrength=_n(f, "beamStrength"))
+        out.update({k: f[k] for k in ("fixed", "moreSteel") if f.get(k)})
         if f.get("eqMode") == "given":
             out["earthquake"] = _some({"mode": "given", "both": True, "ordinary": None if f["ductile"] else True,
-                                       "axial": _n(f, "eqAxial"), "mx": _n(f, "eqMx"), "my": _n(f, "eqMy")})
+                                       "axial": _n(f, "eqAxial"), "mx": _n(f, "eqMx"), "my": _n(f, "eqMy"), "mxWith": _n(f, "eqMxWith"), "myWith": _n(f, "eqMyWith")})
         elif f["ductile"]:
             out["earthquake"] = _quake(f, True)
         return _some(out)
     out = {**material, "colShape": "rect", **{k: f[k] for k in ("colB", "colD", "colFck", "colBarDia", "colBars", "pDead", "pLive", "sbc", "depth")}, "cover": 50, **moments}
     out.update({k: f[k] for k in ("L", "B", "offL", "offB") if f.get(k)})
     if f.get("quake"):
-        out["earthquake"] = _some({"axial": _n(f, "eqAxial"), "mx": _n(f, "eqMx"), "my": _n(f, "eqMy"), "both": bool(f.get("eqBoth"))})
+        out["earthquake"] = _some({"axial": _n(f, "eqAxial"), "mx": _n(f, "eqMx"), "my": _n(f, "eqMy"), "mxWith": _n(f, "eqMxWith"), "myWith": _n(f, "eqMyWith"), "both": bool(f.get("eqBoth"))})
     return _some(out)
 
 
@@ -240,6 +242,26 @@ def _strengths(r: dict[str, Any]) -> tuple[float, float]:
     return (r.get("providedSection") or {}).get("muR") or 0.0, top.get("muR") or 0.0
 
 
+def _beam_holds(i: dict[str, Any], r: dict[str, Any]) -> dict[str, float]:
+    """What the bars and stirrups beside the columns can carry: moments in kN.m, shear in kN under steady loads and in an earthquake."""
+    down, up = _strengths(r)
+    s, ends = r.get("shear") or {}, r.get("ductile") or {}
+    pitch = ends.get("endSpacing") or s.get("spacingAdopted")
+    links = 0.87 * s["fyv"] * s["asv"] * s["d"] / pitch / 1000 if pitch and s.get("asv") else 0.0
+    concrete = (s.get("tauC") or 0.0) * i["b"] * (s.get("d") or 0.0) / 1000
+    # IS 13920 Cl. 6.3.4: an earthquake leaves the shear of a ductile beam to its stirrups.
+    return {"sagging": down, "hogging": up, "steady": links + concrete, "quake": links if ends else links + concrete}
+
+
+def _column_holds(i: dict[str, Any], t: dict[str, Any]) -> dict[str, float]:
+    """Shear that the ties, and the concrete with no load pressing on it, can carry along each side, kN."""
+    if not t.get("spacing"):
+        return {"tie": t["dia"], **{k: 0.0 for k in ("linksX", "linksY", "concreteX", "concreteY")}}
+    link = 0.87 * min(i["fy"], 415) * math.pi / 4 * t["dia"] ** 2 / t["spacing"]
+    return {"tie": t["dia"], **{k: v for a, s in t["shear"].items() for k, v in ((f"links{a.upper()}", link * s["legs"] * s["d"] / 1000),
+                                                                                (f"concrete{a.upper()}", s["tauC"] / s["delta"] * s["width"] * s["d"] / 1000))}}
+
+
 def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
     """What the building page shows of a design."""
     fails = _failing(r["checks"])
@@ -255,6 +277,7 @@ def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
         bars = [("Bottom bars", _bars(r.get("tensionBars"))), ("Top bars in the middle", _bars(r.get("compressionBars")) or _bars(r.get("topBars"))),
                 ("Top bars at the columns", _bars(sup["topBars"]) if sup else None), ("Stirrups", links)]
         out["strengths"] = _strengths(r)
+        out["holds"] = _beam_holds(i, r)
         out["detail"] = beam_detail(i, r)
     elif kind == "slab":
         use = max((s["mu"] / s["muR"] for s in r["strips"] if s.get("muR")), default=0.0)
@@ -271,6 +294,7 @@ def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
     out["kg"] = {"beam": quantities.beam_steel, "slab": quantities.slab_steel, "column": quantities.column_steel, "footing": quantities.footing_steel}[kind](i, r)
     if kind == "column" and r.get("bars"):
         out["detail"] = column_detail(i, r)
+        out["holds"] = {**{k: r["bars"][k] for k in ("dia", "count", "area", "nx", "ny")}, **_column_holds(i, r["ties"])}
         out["grid"] = [r["bars"]["nx"], r["bars"]["ny"], r["ties"]["legsY"], r["ties"]["legsX"]]
     return {**out, "use": use, "bars": [{"label": a, "text": t.replace("Ø", " mm")} for a, t in bars if t], "fails": fails}
 
@@ -300,16 +324,45 @@ def _design(kind: str, form: dict[str, Any], clock: Clock) -> dict[str, Any]:
     return out
 
 
-def _column_design(forms: list[dict[str, Any]], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The storey that decides, with the closest ties of all."""
-    all_ = [(form, _design("column", form, clock)) for form in forms]
-    bad = [x for x in all_ if x[1]["verdict"] != "SAFE"]
-    form, d = max(bad or all_, key=lambda x: x[1]["steel"] if x[1].get("steel") else 0.0)
-    tight = min((x for _, x in all_ if x.get("ties")), key=lambda x: x["ties"], default=d)
-    ties = next((x for x in tight["bars"] if x["label"] == "Ties"), None)
-    bars = [ties if ties and x["label"] == "Ties" else x for x in d["bars"]]
-    kg = {**d["kg"], "ties": tight["kg"]["ties"]} if d.get("kg") and tight.get("kg") else d.get("kg")
-    return form, {**d, "bars": bars, "kg": kg, "use": max(x["use"] for _, x in all_), **({"detail": {**tight["detail"], "lap": d["detail"]["lap"]}} if d.get("detail") and tight.get("detail") else {}), "hand": d.get("hand") if not bad else None}
+def _column_design(forms: list[dict[str, Any]], clock: Clock, storeys: list[dict[str, Any]] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """One set of bars and ties for the whole column: the least of those chosen for the storeys that can decide (forms)
+    that passes on every storey."""
+    def through(bars: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        return [(form, _design("column", {**form, "fixed": bars}, clock)) for form in [*forms, *(f for f in storeys or [] if f not in forms)]]
+
+    alone = [(form, _design("column", form, clock)) for form in forms]
+    bad = [x for x in alone if x[1]["verdict"] != "SAFE"]
+    if bad:
+        form, d = max(bad, key=lambda x: x[1].get("steel") or 0.0)
+        return form, {**d, "use": max(x["use"] for _, x in alone), "hand": None}
+    tried = sorted(alone, key=lambda x: x[1]["steel"])
+    for _ in range(4):
+        found = None
+        for form, d in tried:
+            rows = through({k: d["holds"][k] for k in ("dia", "nx", "ny")})
+            if all(x["verdict"] == "SAFE" for _, x in rows):
+                found = form, d
+                break
+        if found:
+            break
+        # More steel for the storey that these bars do not suit.
+        form = next(f for f, x in rows if x["verdict"] != "SAFE")
+        more = _design("column", {**form, "moreSteel": d["steel"]}, clock)
+        if more["verdict"] != "SAFE":
+            break
+        tried = [(form, more)]
+    if not found:
+        form, d = next(x for x in rows if x[1]["verdict"] != "SAFE")
+        return form, {**d, "use": max(x["use"] for _, x in rows), "hand": None}
+    form, bars = found[0], {k: found[1]["holds"][k] for k in ("dia", "nx", "ny")}
+    thick = max(x["holds"]["tie"] for _, x in rows)
+    if any(x["holds"]["tie"] != thick for _, x in rows):
+        rows = through({**bars, "tie": thick})
+    close, usual = (min(x["ties"][n] for _, x in rows) for n in (0, 1))
+    if any(x["ties"] != (close, usual) for _, x in rows):
+        rows = through({**bars, "tie": thick, "close": close, "usual": usual})
+    d = next((x for f, x in rows if f is form), rows[0][1])
+    return form, {**d, "use": max(x["use"] for _, x in rows)}
 
 
 def _close_ties(d: dict[str, Any]) -> dict[str, Any]:
@@ -383,6 +436,8 @@ def _moved(form: dict[str, Any], off: dict[str, float], steady: bool) -> dict[st
         out[f"m{d}Dead"] = frame._up(max(abs(dead - by), by) if steady else dead + by)
         out[f"m{d}Live"] = frame._up(live + form["pLive"] * e)
         out[f"eqM{d}"] = frame._up(quake_ + (_n(form, "eqAxial") or 0.0) * e)
+        if _n(form, f"eqM{d}With") is not None:
+            out[f"eqM{d}With"] = frame._up(_n(form, f"eqM{d}With") + (_n(form, "eqAxial") or 0.0) * e)
         out["off" + side] = off[d]
     return out
 
@@ -715,7 +770,7 @@ def _core_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], thic
     v = "y" if u == "x" else "x"
     count = len(core["own"])
     near = r["total"]["perArea"] * (s["B"] + 2 * s["H"]) * core_wall.NEAR
-    storeys = [{"forces": [{"mu": f["m" + u], "mv": f["m" + v], "vu": f["v" + u], "vv": f["v" + v]} for f in r["frame"]["cores"][one["id"]][k]],
+    storeys = [{"forces": [{"mu": f["m" + u], "mv": f["m" + v], "vu": f["v" + u], "vv": f["v" + v], "way": f.get("way")} for f in r["frame"]["cores"][one["id"]][k]],
                 "dead": sum(core["own"][k:]) + core["hang"], "live": core["live"], "near": near * (count - k), "lean": (core["hang"] + core["live"]) * (s["v"] - s["t"] / 2)} for k in range(count)]
     d = core_wall.design({"wide": one["well"][0], "deep": one["well"][1], "thick": core["thick"], "tall": [r["tall"][0] + r["footDepth"], *r["tall"][1:count]], "up": one["up"], "storeys": storeys,
                           "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or building.FY, "ductile": b["zone"] != "II", "raft": thick})
@@ -728,7 +783,7 @@ def _core_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], thic
     bars = [{"label": a, "text": t} for a, t in (*d["bars"], *joins["bars"])]
     ways = r["frame"]["sway"]["directions"]
     bars.append({"label": "Share of the earthquake", "text": f"up to {100 * ways['x']['walls']:.0f}% across the plan and {100 * ways['y']['walls']:.0f}% down it"})
-    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form", "zone", "ties", "upright", "ends", "level", "high")}, "bars": bars, "fails": fails, "walls": alone,
+    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form", "zone", "ties", "upright", "ends", "level", "high", "ways")}, "along": u, "bars": bars, "fails": fails, "walls": alone,
             "wallsAt": [[round(x, 3) for x in w] for w in plan["walls"]], "wallThick": core["thick"],
             "forces": {"moment": round(max(max(f["mx"], f["my"]) for f in low)), "shear": round(max(max(f["vx"], f["vy"]) for f in low))}}
 
@@ -1021,8 +1076,8 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
     short = _short(r)
     for c in r["columns"]:
         strength = max(_beam_strength(c, ends) if len(c["storeys"]) > 1 else 0.0, _beam_strength(c, ground)) if c["send"]["ductile"] else 0.0
-        forms = [{**form, "beamStrength": round(strength, 1) if strength else ""} for form in _column_forms(b, r, c)]
-        form, d = _column_design(forms, clock)
+        forms, storeys = ([{**form, "beamStrength": round(strength, 1) if strength else ""} for form in _column_forms(b, r, c, every)] for every in (False, True))
+        form, d = _column_design(forms, clock, storeys)
         if c["id"] in short and c["send"]["ductile"]:
             d = _close_ties(d)
         if add("column", c["id"], c["mine"], d, form, f"{c['size']} × {c['size']} mm") and c["size"] < 900:

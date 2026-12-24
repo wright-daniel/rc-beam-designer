@@ -211,11 +211,11 @@ def _area(dia: float) -> float:
 def cases(force: dict[str, Any], dead: float, live: float, near: float, lean: float) -> list[dict[str, Any]]:
     """Factored forces at the foot of one storey. force: its moments and shears from the earthquake and the wind (frame.py).
     near: load of the floors beside it that may come to the walls. lean: moment of the steady load, across the back wall."""
-    out = [{"name": "1.5 (DL + LL)", "p": 1.5 * (dead + live + near), "mu": 0.0, "mv": 1.5 * lean, "vu": 0.0, "vv": 0.0, "shake": False}]
+    out = [{"name": "1.5 (DL + LL)", "p": 1.5 * (dead + live + near), "mu": 0.0, "mv": 1.5 * lean, "vu": 0.0, "vv": 0.0, "shake": False, "way": "steady"}]
     for name, fd, fl, fe in quake.COMBINATIONS:
         for one in force:
             for more in (0.0, near) if fd > 1 else (0.0,):
-                out.append({"name": name, "p": fd * dead + fl * live + fd * more, "mu": fe * one["mu"], "mv": fe * one["mv"] + fd * lean, "vu": fe * one["vu"], "vv": fe * one["vv"], "shake": True})
+                out.append({"name": name, "p": fd * dead + fl * live + fd * more, "mu": fe * one["mu"], "mv": fe * one["mv"] + fd * lean, "vu": fe * one["vu"], "vv": fe * one["vv"], "shake": True, "way": one.get("way")})
     return out
 
 
@@ -235,7 +235,7 @@ def design(i: dict[str, Any]) -> dict[str, Any]:
     slim = whole / max(s["B"], s["H"])
     least = max(0.0025, 0.0025 + 0.5 * (2 - slim) * max(LEVEL[0][0] ** 2 * math.pi / 2 / LEVEL[0][1] / t - 0.0025, 0.0)) if slim < 2 else 0.0025
 
-    def used(spread: float, end: float) -> tuple[float, dict[str, Any]]:
+    def used(spread: float, end: float, rows=rows) -> tuple[float, dict[str, Any]]:
         puz = (0.45 * fck * area + 0.75 * fy * (spread * area + 4 * end)) / 1000
         worst = (0.0, {})
         for k, c in rows:
@@ -264,13 +264,14 @@ def design(i: dict[str, Any]) -> dict[str, Any]:
     total, spread, dia, gap, n, big, (bend, at) = chosen
 
     # Shear of each wall: the back wall along itself, each side wall with half of the other push.
-    need = None
+    need, shears = None, []
     for name, long, key, share in (("back", 1000 * s["B"], "vu", 1.0), ("side", 1000 * s["H"], "vv", 0.5)):
         for k, c in rows:
             v = share * c[key]
             tau = v * 1000 / (t * 0.8 * long)
             hold = interpolate_tau_c(fck, min(100 * (spread + 2 * n * _area(big) / (t * long)), 3.0)) * min(1 + 3 * c["p"] * 1000 / (area * fck), 1.5)
             row = {"wall": name, "storey": k + 1, "case": c["name"], "v": v, "tau": tau, "hold": hold, "more": max(tau - hold, 0.0), "long": long}
+            shears.append((c["way"], row))
             if need is None or (row["more"], tau) > (need["more"], need["tau"]):
                 need = row
     shortest = 1000 * min(s["B"], s["H"])
@@ -279,6 +280,12 @@ def design(i: dict[str, Any]) -> dict[str, Any]:
         if flat >= 0.0025 and step <= min(shortest / 5, 3 * t, 450) and 0.87 * fy * flat >= need["more"]:
             break
     strong = need["hold"] + 0.87 * fy * flat
+    ways = {}  # the same bars under the steady loads, and under each way of the earthquake
+    for way in ("steady", "x", "y"):
+        if some := [x for x in rows if x[1]["way"] == way]:
+            got, row = used(spread, n * _area(big), some), max((x for w, x in shears if w == way), key=lambda x: x["tau"] / (x["hold"] + 0.87 * fy * flat))
+            ways[way] = {"bend": got[0], "at": got[1], "shear": row["tau"] / (row["hold"] + 0.87 * fy * flat), "push": row["v"], "wall": row["wall"], "storey": row["storey"], "case": row["case"],
+                         "hold": (row["hold"] + 0.87 * fy * flat) * t * 0.8 * row["long"] / 1000}
     slide = min(((0.8 * (c["p"] + 0.87 * fy * total / 1000) / max(math.hypot(c["vu"], c["vv"]), 1e-9)), math.hypot(c["vu"], c["vv"])) for _, c in rows if c["shake"])
 
     c: dict[str, dict[str, Any]] = {}
@@ -318,4 +325,4 @@ def design(i: dict[str, Any]) -> dict[str, Any]:
             ("Level bars", f"{bar} mm @ {step} mm c/c on both faces, hooked round the end bars"), *foot_text]
     return {"verdict": says[0], "reason": says[1].replace("The wall does", "The lift walls do"), "checks": c, "use": max(bend, need["tau"] / max(strong, 1e-9)), "bars": bars, "kg": kg,
             "section": s, "concrete": s["area"] * high, "form": 2 * (s["B"] + 2 * s["H"]) * high, "high": high, "squeeze": squeeze, "ringed": ringed, "zone": zone, "ties": ties,
-            "upright": [dia, gap], "ends": [n, big], "level": [bar, step], "at": at, "shear": need, "steel": total}
+            "upright": [dia, gap], "ends": [n, big], "level": [bar, step], "at": at, "ways": ways, "shear": need, "steel": total}

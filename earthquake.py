@@ -45,6 +45,16 @@ def direction(axis: str, other: float) -> str:
     return f"{axis} + 30% {'y' if axis == 'x' else 'x'}" if other else axis
 
 
+def at_once(eq: dict, axis: str, other: float) -> dict[str, float]:
+    """The two moments of an earthquake mainly along `axis`. A frame analysis gives the second one as mxWith or myWith, because
+    a building that also twists can bend a column the other way by more than 30% of that way's own moment."""
+    m = {}
+    for a in "xy":
+        given = eq.get(f"m{a}With")
+        m[a] = (eq.get("m" + a) or 0.0) if a == axis else given if given is not None and other else other * (eq.get("m" + a) or 0.0)
+    return m
+
+
 COMBINATIONS = [("1.2 (DL + LL ± EL)", 1.2, 1.2, 1.2), ("1.5 (DL ± EL)", 1.5, 0.0, 1.5), ("0.9 DL ± 1.5 EL", 0.9, 0.0, 1.5)]
 
 
