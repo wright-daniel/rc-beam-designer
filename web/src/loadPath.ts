@@ -132,7 +132,7 @@ export function route(loads: BuildingLoads, parts: Parts, picked: Pick, level: n
     else if (s.part.estimate) open.add(`${what} is an estimate that a test must prove.`)
     else if (s.part.state !== 'ok') open.add(`${what} ${s.part.state === 'fail' ? 'does not pass its checks' : 'needs a closer look'}.`)
   }
-  if (loads.ground.source !== 'report') open.add(`The soil strength is ${loads.ground.source === 'assumed' ? 'only assumed' : 'not from a soil report'}.`)
+  if (loads.ground.source !== 'report') open.add(`The soil strength is ${loads.ground.source === 'assumed' ? 'only assumed' : loads.ground.source === 'layers' ? 'estimated from the soil layers' : 'not from a soil report'}.`)
   const deep = loads.piles ? `Piles hand it to the soil around and under them, at most ${loads.piles.safe} kN each.` : `Soil that may be pressed with ${Math.round(loads.ground.sbc)} kN/m².`
   const order: Stage[] = ['slab', 'beam', 'column', 'footing']
   return { start, from: from.filter((f) => f.load > 0.05), stops: [...stops.values()].sort((a, b) => order.indexOf(a.stage) - order.indexOf(b.stage)), soil: deep, open: [...open] }

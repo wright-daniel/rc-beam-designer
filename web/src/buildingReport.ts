@@ -235,11 +235,12 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     ['Walls', WALLS[input.walls] ?? input.walls],
     ['Weight on the ground', `dead ${num(t.dead, 0)} kN, live ${num(t.live, 0)} kN`],
     ['Concrete above the footings', `${num(t.concrete, 1)} m3`],
-    ['Soil', `${ground.kind ? SOIL_KINDS[ground.kind] ?? ground.name : 'Kind not given'}. Safe pressure ${num(ground.sbc, 0)} kN/m2, ${{ report: 'from a soil report', own: 'entered without a report', assumed: 'ASSUMED, no value was given' }[ground.source]}`],
+    ['Soil', `${ground.kind ? SOIL_KINDS[ground.kind] ?? ground.name : 'Kind not given'}. Safe pressure ${num(ground.sbc, 0)} kN/m2, ${{ report: 'from a soil report', own: 'entered without a report', assumed: 'ASSUMED, no value was given', layers: 'ESTIMATED from the soil layers (IS 6403), for a soil engineer to confirm' }[ground.source]}`],
     ['Footing depth', `${num(loads.footDepth)} m, from the ground to the underside of the footings`],
     ...(soil.soilRef ? [['Soil report', soil.soilRef] as [string, string]] : []),
     ...[{ name: input.boreName || 'Borehole 1', layers: input.layers }, ...input.bores].filter((o) => o.layers.length).map((o): [string, string] => [o.name!, o.layers.map(([bottom, kind, n, cu, phi, unit, mv]) => `${LAYER_KINDS[kind]} to ${bottom} m${n !== null ? `, N ${n}` : ''}${cu !== null ? `, cu ${cu} kN/m2` : ''}${phi !== null ? `, friction angle ${phi} degrees` : ''}${unit !== null ? `, ${unit} kN/m3` : ''}${mv ? `, mv ${mv} m2/MN` : ''}`).join('; ')]),
     ...(loads.groundView ? [['The ground', [...loads.groundView.lines, ...loads.groundView.differ, loads.groundView.site.why].filter(Boolean).join(' ')] as [string, string]] : []),
+    ...(loads.bearing?.text ? [['Soil strength by the layers', [loads.bearing.text, ...loads.bearing.notes].join(' ').replaceAll('kN/m²', 'kN/m2')] as [string, string]] : []),
     ...(loads.settle ? [['Sinking', [loads.settle.text, ...loads.settle.missing].join(' ')] as [string, string]] : []),
     ...(soil.soilNotes ? [['Soil notes', soil.soilNotes] as [string, string]] : []),
   ])

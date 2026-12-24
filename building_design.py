@@ -44,6 +44,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
+import bearing
 import borehole
 import ground_view
 import settle
@@ -1274,6 +1275,7 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
     _levels(r, parts)
     r["settle"] = settle.building(b, r, parts)
     r["groundView"] = ground_view.view(b, r)
+    r["bearing"] = bearing.building(b, r, parts)
     r["quantities"]["earth"] = quantities.earth(b, r, parts)
     return {"done": True, "loads": r, "parts": parts, "todo": _todo(b, r, parts)}
 
@@ -1418,7 +1420,9 @@ def _todo(b, r, parts) -> list[dict[str, Any]]:
         _tank_todo(r, parts),
         {"name": "Soil report", "done": source == "report",
          "text": {"report": "The soil strength is from your report.", "own": f"{r['ground']['sbc']:g} kN/m² was entered without a report. Get one before building.",
-                  "assumed": f"{r['ground']['sbc']:g} kN/m² is only assumed. Get a soil report before building."}[source]},
+                  "assumed": f"{r['ground']['sbc']:g} kN/m² is only assumed. Get a soil report before building.",
+                  "layers": f"{r['ground']['sbc']:g} kN/m² is estimated from the soil layers. A soil engineer must confirm it before building."}[source]},
+        *([] if r["bearing"]["state"] == "none" else [{"name": "Soil under each footing", "done": r["bearing"]["state"] == "ok", "text": r["bearing"]["text"]}]),
         _sway_todo(r["frame"]["sway"]),
         _wind_todo(r["frame"]["sway"]),
         *([] if r["lifts"] or len(r["tall"]) < 2 else [{"name": "Lift", "done": False, "text": "None on the plan. If the building will have one, add it with the Lift tool."}]),

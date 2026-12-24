@@ -102,6 +102,7 @@ import math
 import re
 from typing import Any
 
+import bearing
 import borehole
 import ground_view
 import earthquake as quake
@@ -161,7 +162,7 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     if b.get("floors") is not None and b["floors"] != int(b["floors"]):
         err("floors", "Use a whole number")
     for k, known in (("use", USES), ("walls", WALLS), ("zone", quake.ZONE_FACTOR), ("soil", (*quake.SOIL, "auto")), ("soilKind", (*GROUND, None)),
-                     ("foot", ("auto", "single", "x", "y", "raft", "pile", "aim", None)), ("ties", ("auto", "all", "own", None)), ("feet", ("held", "soil", None)), ("sbcSource", ("report", "own", None)), ("wind", (*wind.SPEEDS, None)), ("site", (*wind.SITES, None)), ("cyclone", ("yes", "no", None)), ("inner", ("beams", "none", *INNER, None))):
+                     ("foot", ("auto", "single", "x", "y", "raft", "pile", "aim", None)), ("ties", ("auto", "all", "own", None)), ("feet", ("held", "soil", None)), ("sbcSource", ("report", "own", "layers", None)), ("wind", (*wind.SPEEDS, None)), ("site", (*wind.SITES, None)), ("cyclone", ("yes", "no", None)), ("inner", ("beams", "none", *INNER, None))):
         if b.get(k) not in known and not (k == "inner" and _number(b[k]) is not None):
             err(k, "Choose one from the list")
     if b.get("foot") in ("pile", "aim") and b.get("soilKind") == "rock":
@@ -233,11 +234,18 @@ def ground(b) -> dict[str, Any]:
     out = {"kind": kind, "name": name, "sbc": b.get("sbc"), "source": b.get("sbcSource") or "own", "soil": shakes if b["soil"] == "auto" else b["soil"], "why": ""}
     if b["soil"] == "auto" and (found := ground_view.site(b))["soil"]:
         out["soil"] = found["soil"]
+    if out["source"] == "layers":
+        got = bearing.value(b)
+        if got and not got["why"]:
+            out.update(sbc=got["sbc"], why=f"Estimated from the soil layers (IS 6403, safety factor {bearing.SAFETY:g}, and IS 1904 for sinking).")
+            return out
+        out["source"], out["why"] = "own", got["why"] if got else "No checked soil layers to work it out from."
     if out["sbc"] is None:
+        no = out["why"] and out["why"] + " "
         deep, water = b.get("footDepth") or 1.5, borehole.highest(b)
         # IS 6403 Cl. 5.1.2.4: half at the footing or above it, no effect one footing width (about 2 m) below.
         part = 1.0 if water is None or kind not in SAND else min(max(0.5 + 0.25 * (water - deep), 0.5), 1.0)
-        out.update(sbc=max(round(usual * part), 50), source="assumed", why=f"{name}: {usual} kN/m² is a careful value from IS 1904"
+        out.update(sbc=max(round(usual * part), 50), source="assumed", why=f"{no}{name}: {usual} kN/m² is a careful value from an older edition of IS 1904; the 1986 one asks for a calculation instead"
                    + (f", cut to {part:.0%} because water is near the footings." if part < 1 else "."))
     return out
 
@@ -1809,7 +1817,7 @@ def _assumptions(b, slab, cores=(), slanted=False) -> list[str]:
         + {"none": "No inner walls.", "beams": f"Inner walls {b.get('wallIn') or inside:g} mm ({inner:.1f} kN/m²) on every beam line."}.get(
             b["inner"], f"Inner walls {b.get('wallIn') or inside:g} mm ({inner:.1f} kN/m²), spread over the floors at {INNER.get(b['inner']) or _number(b['inner']) or 0:.2f} m of wall per m², "
                         "at least 1 kN/m² (IS 875-2 Cl. 3.1.2). Their exact place does not matter."))
-    soil = {"report": "from your soil report", "own": "entered by you, not checked against a soil report", "assumed": "assumed, because no value was given"}[base["source"]]
+    soil = {"report": "from your soil report", "own": "entered by you, not checked against a soil report", "assumed": "assumed, because no value was given", "layers": "estimated from the soil layers (IS 6403), for a soil engineer to confirm"}[base["source"]]
     return [f"Slab {slab} mm, concrete M{b['fck']:g}, steel Fe{b['fy']:g}. Automatic beams and columns are the smallest usual size for their load and an estimated earthquake, made bigger where the full design needs it.",
             f"Live load {USES[b['use']][1]:g} kN/m² on floors and {ROOF_LIVE:g} on the roof (IS 875-2). Finishes {FINISH:g} and {ROOF_FINISH:g} kN/m².", walls,
             "Beams, columns and footings are designed for a frame analysis of the whole building: each floor under its own load (IS 456 Cl. 22.4), and the whole frame "

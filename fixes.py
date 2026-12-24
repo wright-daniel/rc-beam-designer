@@ -315,6 +315,8 @@ def _open(then) -> list[str]:
     out = []
     if r["ground"]["source"] == "assumed":
         out.append(f"The soil strength of {r['ground']['sbc']:g} kN/m² is only assumed." + (" A soil test costs little beside the piles, and may show that they are not needed." if r.get("piles") else ""))
+    if r["ground"]["source"] == "layers":
+        out.append(f"The soil strength of {r['ground']['sbc']:g} kN/m² is estimated from the soil layers. A soil engineer must confirm it.")
     if "walls" in then["set"]:
         out.append("The walls must really be built of light blocks. The price of the blocks is not counted here.")
     if "fck" in then["set"]:
