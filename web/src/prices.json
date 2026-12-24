@@ -136,6 +136,12 @@
    }
   }
  },
+ "seen": [
+  {"key": "steel", "city": "Bhubaneswar", "source": "Odisha Construction Supplies", "date": "2026-01-27", "price": 65, "url": "https://www.odishaconstructionsupplies.com/todays-prices", "note": "Rungta Fe500D, before GST. The page shows today’s date, but its prices have not changed since this one"},
+  {"key": "ppc", "city": "Bhubaneswar", "source": "Odisha Construction Supplies", "date": "2026-01-27", "price": 365, "url": "https://www.odishaconstructionsupplies.com/todays-prices", "note": "Konark PPC, before GST. The page shows today’s date, but its prices have not changed since this one"},
+  {"key": "cement", "city": "Kolkata", "source": "PL Capital, asking cement dealers", "date": "2026-11-30", "price": 330, "url": "https://english.khabarpatri.com/2026/12/02/india-cement-prices-november-2026-demand-pet-coke-pl-capital/", "note": "The kind of cement and GST are not stated"},
+  {"key": "cement", "city": "Delhi", "source": "PL Capital, asking cement dealers", "date": "2026-11-30", "price": 340, "url": "https://english.khabarpatri.com/2026/12/02/india-cement-prices-november-2026-demand-pet-coke-pl-capital/", "note": "The kind of cement and GST are not stated"}
+ ],
  "government": {
   "source": "CPWD Delhi Analysis of Rates 2023",
   "date": "2023-09-14",

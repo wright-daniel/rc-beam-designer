@@ -8,6 +8,7 @@ import { barText, beamCross, beamSide, columnCross, columnSide, placeOf } from '
 import type { Cross, Side, Tall } from './barDrawing'
 import { memberName, num, pdfText, today } from './browserExports'
 import { cutOf, level } from './footingSection'
+import { edgeOf } from './status'
 import type { FootingCut } from './footingSection'
 import { floorName } from './grid'
 import { wellLines } from './liftDrawing'
@@ -313,7 +314,8 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
     if (!p.rect) continue
     const [a, b, a2, b2] = p.rect.map((v) => v * 1000)
     const layer = layerOf(p, 'FOOTINGS')
-    d.rect(layer, x + a, -b2, x + a2, -b)
+    if (p.shape) for (const [u, v, u2, v2] of edgeOf(p.shape)) d.line(layer, [x + u * 1000, -v * 1000], [x + u2 * 1000, -v2 * 1000])
+    else d.rect(layer, x + a, -b2, x + a2, -b)
     d.text(layer, [x + a + 80, -b2 + 80], SMALL, markOf.get(p) ?? '')
   }
   for (const t of loads.ties) {
@@ -497,7 +499,7 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
     for (const t of feet) {
       const need = t.cut.wide + 5800
       if (at && at + need > room) { at = 0; y -= high }
-      d.text('TEXT', [at, y], TEXT, `${t.mark}: under ${t.parts.map((p) => p.id.split('/')[0]).join(', ')}`)
+      d.text('TEXT', [at, y], TEXT, `${t.mark}: ${t.cut.raft ? 'raft under the whole building, cut along the line of ' + t.cut.columns.map((c) => c.id).join(', ') : `under ${t.parts.map((p) => p.id.split('/')[0]).join(', ')}`}`)
       footingSection(d, t.cut, at + 3600, y - 1100)
       at += need
     }

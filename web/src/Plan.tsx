@@ -5,7 +5,7 @@ import { HIGH, LOW, NEW_BALCONY, SMALLEST, addRooms, beside, canHang, cutRange, 
 import type { Dir, Grid, Pick, Room } from './grid'
 import { wellLines } from './liftDrawing'
 import { fits, planLines, placer } from './stairShape'
-import { footingsOf, lookOf, partKey } from './status'
+import { edgeOf, footingsOf, lookOf, partKey } from './status'
 import type { Parts } from './status'
 
 const FOOT = 40 // room for the size boxes below the plan and to its right
@@ -253,6 +253,7 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
     const [cx, cy] = [x(X[i] + wide * cut.at), y(Y[j] + long * cut.at)]
     return [cut.dir === 'x' ? { b, x1: x(X[i]), y1: cy, x2: x(X[r.p + 1]), y2: cy } : { b, x1: cx, y1: y(Y[j]), x2: cx, y2: y(Y[r.q + 1]) }]
   })
+  const raft = loads?.raft ? [...(parts?.values() ?? [])].find((p) => p.shape) : undefined
   const columns = loads?.columns.filter((c) => known(c.at) && c.storeys.length >= level) ?? []
   // Outer edges where a balcony hangs or could hang.
   const edges = [
@@ -394,7 +395,10 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
           </g>
         ))}
         {level === 1 && tool === 'loads' && footingsOf(columns, parts, (c) => [X[c.at[0]], Y[c.at[1]]]).map((f) => (
-          <rect key={`foot${f.id}`} className={`footing ${lookOf(f.part)}`} x={x(f.x)} y={y(f.y)} width={f.w * k} height={f.h * k} />
+          <rect key={`foot${f.key}`} className={`footing ${lookOf(f.part)}${f.part?.shape ? ' slab' : ''}`} x={x(f.x)} y={y(f.y)} width={f.w * k} height={f.h * k} />
+        ))}
+        {level === 1 && tool === 'loads' && raft?.shape && edgeOf(raft.shape).map((e) => (
+          <line key={`raft${e}`} className={`raft-edge ${lookOf(raft)}`} x1={x(e[0])} y1={y(e[1])} x2={x(e[2])} y2={y(e[3])} />
         ))}
         {(ground || level === 1) && tool === 'loads' && loads?.plot?.map((at, side) => at === null ? null : side % 2
           ? <line key={`plot${side}`} className="plot-line" x1={2} x2={width - 2} y1={y(at)} y2={y(at)} /> : <line key={`plot${side}`} className="plot-line" y1={2} y2={height - 2} x1={x(at)} x2={x(at)} />)}

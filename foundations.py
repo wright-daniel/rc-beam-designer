@@ -12,10 +12,12 @@ cannot be dug and cast on their own. "foot" of the building says what to do:
   tried, and the one with the fewest clashes left, then the cheapest, is kept.
 - "x" or "y": join in that direction only.
 - "single": never join, only report.
+- "raft": one slab under everything (raft.py). "auto" takes it too when
+  shared footings still touch or do not pass.
 
 A shared footing that comes too close to a neighbour is tried narrower and
 longer first, then joined with the next column in its line. What still
-clashes is reported: it needs a raft, or a change of columns.
+clashes is reported.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ CLEAR = 0.1  # m between two footings, for the formwork
 BED, BED_LIP = 0.1, 0.1  # m, plain levelling concrete under a footing: its thickness, and how far it reaches past
 MOST = 12  # columns on one footing
 ASIDE = 0.8  # m that columns on one footing may stand out of line
-FEET = ("auto", "single", "x", "y")
+FEET = ("auto", "single", "x", "y", "raft")
 
 Rect = tuple[float, float, float, float]
 

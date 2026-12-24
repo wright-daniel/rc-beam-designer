@@ -171,6 +171,8 @@ def _name(p: dict[str, Any]) -> str:
     name = p["id"].split("/")[0]
     if p["id"].endswith("/b") and p["kind"] == "slab":
         return f"The floor beside the stair or lift in {name}"
+    if p.get("shape"):
+        return "The raft"
     if p["kind"] == "footing":
         return f"The footing of {name}"
     if p["kind"] in ("tie", "stair", "lift"):
@@ -254,18 +256,22 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
     clashes = now["design"]["loads"]["clashes"]
     if clashes and (b.get("foot") or "auto") != "auto":
         options = []
-        for foot, title in (("auto", "Join the ones that touch"), ("x", "Join across the plan only"), ("y", "Join down the plan only")):
+        for foot, title in (("auto", "Join the ones that touch"), ("x", "Join across the plan only"), ("y", "Join down the plan only"), ("raft", "One slab under the whole building (raft)")):
             then = tries({"foot": foot})
+            slab = then["design"]["loads"]["raft"] in ("asked", "needed")
+            if foot == "raft" and not slab:
+                continue
             if len(then["design"]["loads"]["clashes"]) < len(clashes):
                 joined = [p["id"].split("/")[0] for p in then["design"]["parts"] if len(p.get("columns") or []) > 1]
-                options.append(_option(title, f"One shared footing under each of: {', '.join(joined)}. It is designed for the loads of all its columns together, with bars at the top and the bottom.", now, then))
+                options.append(_option("One slab under the whole building (raft)", "It spreads the load over all the ground there is, and evens out weak spots. It takes more concrete, but only one simple pit and no footings that touch.", now, then) if slab else
+                               _option(title, f"One shared footing under each of: {', '.join(joined)}. It is designed for the loads of all its columns together, with bars at the top and the bottom.", now, then))
         options.sort(key=lambda o: (o["left"], o["cost"]))
         c = clashes[0]
         issues.append({"title": f"{len(clashes)} pair{'s' if len(clashes) > 1 else ''} of footings touch", "part": {"kind": "footing", "id": f"{c['a']}/f"}, "options": [
             o for k, o in enumerate(options) if (o["why"], o["left"]) not in [(x["why"], x["left"]) for x in options[:k]]],
                        "why": f"The footings of {c['a']} and {c['b']} {'overlap by ' + str(-c['gap']) if c['gap'] < 0 else 'are only ' + str(c['gap'])} mm{'' if c['gap'] < 0 else ' apart'}. Each would pass on its own, but they cannot both be built."})
         change["foot"] = "auto"
-        steps.append("Shared footings where single ones touch")
+        steps.append("Shared footings where single ones touch, or one slab under everything if they still do")
     # 3. Footings in the way of a lift pit. Deeper ones can grow, so look twice.
     pits = [p for p in now["bad"] if p.get("needs")]
     if pits:
@@ -300,7 +306,7 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
                      f"{_name(p)} has no usual size that passes" if len(group) == 1 else f"{len(group)} {'footings' if group is soil else 'parts'} have no usual size that passes")
             why = ", ".join(_name(x).replace("The footing", "the footing").replace("The extra", "the extra") if n else _name(x) for n, x in enumerate(group[:4])) + (" and more" if len(group) > 4 else "") + ". " + _reason(p)
             if touch and not (options and not options[0]["left"]):
-                why += " The soil is too weak for footings under single columns or rows. This building needs a raft, one slab under all of it, or piles. The app does not design those, so ask an engineer."
+                why += " The soil is too weak for footings under single columns or rows. A raft, one slab under all of it, does not pass here either. The building needs better soil, fewer floors or piles. The app does not design piles, so ask a soil engineer."
             issues.append({"title": title, "why": why, "part": {"kind": kind, "id": p["id"]}, "options": options})
         if options:
             plan = tries(options[0]["set"])

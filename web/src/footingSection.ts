@@ -11,12 +11,14 @@ export interface FootingCut {
   top: number; bottom: number; bed: number
   /** Middle of each column from the left end of the cut, and its size. */
   columns: { id: string; at: number; size: number }[]
+  raft?: boolean
 }
 
 /** The cut along the longer way a shared footing runs, or across the plan for one column. */
 export function cutOf(part: Part, loads: BuildingLoads, xs: number[], ys: number[]): FootingCut | null {
   if (!part.rect || !part.levels || !part.thick) return null
   const on = loads.columns.filter((c) => part.columns?.includes(c.id))
+  if (part.shape) return acrossRaft(part, on, xs, ys)
   const [across, down] = part.off ?? [0, 0]
   const axis = new Set(on.map((c) => c.at[1])).size > new Set(on.map((c) => c.at[0])).size || Math.abs(down) > Math.abs(across) ? 1 : 0
   const from = part.rect[axis]
@@ -24,6 +26,22 @@ export function cutOf(part: Part, loads: BuildingLoads, xs: number[], ys: number
   return {
     wide: Math.round((part.rect[axis + 2] - from) * 1000), thick: part.thick, top: top * 1000, bottom: bottom * 1000, bed: bed * 1000,
     columns: on.map((c) => ({ id: c.id, at: (gridAt(axis ? ys : xs, c.at[axis]) - from) * 1000, size: c.size })),
+  }
+}
+
+/** A raft is cut along the column line with the most columns, up to where the slab ends. */
+function acrossRaft(part: Part, on: BuildingLoads['columns'], xs: number[], ys: number[]): FootingCut {
+  const lines = [0, 1].flatMap((axis) => [...new Set(on.map((c) => c.at[1 - axis]))].map((line) => ({ axis, line, cols: on.filter((c) => c.at[1 - axis] === line).sort((a, b) => a.at[axis] - b.at[axis]) })))
+  const { axis, line, cols } = lines.reduce((a, b) => (b.cols.length > a.cols.length ? b : a))
+  const gaps = axis ? ys : xs, place = gridAt(axis ? xs : ys, line)
+  const met = part.shape!.filter((r) => r[1 - axis] <= place && r[3 - axis] >= place).sort((a, b) => a[axis] - b[axis])
+  const from = met[0][axis]
+  let to = met[0][axis + 2]
+  for (const r of met) if (r[axis] <= to + 1e-6) to = Math.max(to, r[axis + 2])
+  const { top, bottom, bed } = part.levels!
+  return {
+    wide: Math.round((to - from) * 1000), thick: part.thick!, top: top * 1000, bottom: bottom * 1000, bed: bed * 1000, raft: true,
+    columns: cols.map((c) => ({ id: c.id, at: (gridAt(gaps, c.at[axis]) - from) * 1000, size: c.size })).filter((c) => c.at <= (to - from) * 1000),
   }
 }
 
@@ -73,7 +91,7 @@ export function draw(cut: FootingCut, bars: { top: boolean }): Picture {
 
   // Heights on the left, moved apart where they would overlap.
   let last = -Infinity
-  for (const [name, mm] of [['Ground', 0], ['Top of footing', cut.top], ['Underside', cut.bottom], ['Levelling layer', cut.bed]] as const) {
+  for (const [name, mm] of [['Ground', 0], [cut.raft ? 'Top of raft' : 'Top of footing', cut.top], ['Underside', cut.bottom], ['Levelling layer', cut.bed]] as const) {
     const at = Y(mm), y = Math.max(at, last + 12)
     last = y
     text(2, y + 3.5, `${name} ${level(mm)}`)

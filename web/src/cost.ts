@@ -2,11 +2,14 @@
 // what one unit of each kind of work takes (prices.json, from the CPWD Analysis
 // of Rates), times prices that each say where and when they come from.
 //
-// Order of trust for a price: the user's own recent quotes for this place, a
-// price list for this place, the government's rates. Nothing is made up: what
-// has no price is listed as missing.
+// Order of trust for a price: the user's own recent quotes for this place, the
+// government's monthly price while it is newer than the price list, a price list
+// for this place, the government's book of rates. Nothing is made up: what has
+// no price is listed as missing. Prices that cannot be compared (another grade,
+// GST not stated, too old) are shown beside the one used, but never mixed in.
 
 import type { Quantities } from './api'
+import monthly from './monthly.json'
 import table from './prices.json'
 import type { Form } from './shared'
 
@@ -14,6 +17,11 @@ export type Range = [number, number, number] // middle, low, high
 export type Key = keyof typeof table.items
 interface Place { state: string; date: string; url: string; prices: Partial<Record<Key, number[]>>; before?: { date: string; prices: Partial<Record<Key, number>> } }
 const PLACES = table.market.places as unknown as Record<string, Place>
+interface Monthly { source: string; date: string; price: number; before?: { date: string; price: number }; url: string; note: string }
+const MONTHLY = monthly as Partial<Record<Key, Monthly>>
+/** Another source's price, shown next to the one that is used. */
+export interface Other { source: string; date: string; price: number; url: string; note?: string }
+const SEEN = table.seen as (Other & { key: Key; city: string })[]
 const GOVERNMENT = table.government.prices as Partial<Record<Key, number>>
 export const KEYS = Object.keys(table.items) as Key[]
 export const CITIES = Object.keys(PLACES)
@@ -26,9 +34,9 @@ export const QUOTE_DAYS = 90
 export const LIST_DAYS = 180
 
 export interface Quote { key: Key; price: number; date: string; place: string; supplier?: string }
-export type Status = 'yours' | 'indicative' | 'old' | 'government' | 'missing'
-export const STATUS: Record<Status, string> = { yours: 'Your price', indicative: 'Indicative', old: 'Out of date', government: 'Government rate, 2023', missing: 'No price' }
-export interface Price { key: Key; status: Status; range: Range; ranged: boolean; source: string; date: string; url?: string; quotes: number; before?: { price: number; date: string }; note?: string }
+export type Status = 'yours' | 'official' | 'indicative' | 'old' | 'government' | 'missing'
+export const STATUS: Record<Status, string> = { yours: 'Your price', official: 'Government, monthly', indicative: 'Indicative', old: 'Out of date', government: 'Government rate, 2023', missing: 'No price' }
+export interface Price { key: Key; status: Status; range: Range; ranged: boolean; source: string; date: string; url?: string; quotes: number; before?: { price: number; date: string }; note?: string; others: Other[] }
 
 const days = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 864e5
 const middle = (list: number[]) => { const s = [...list].sort((a, b) => a - b); const k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2 }
@@ -70,22 +78,32 @@ export function priceOf(key: Key, form: Form, today: string): Price {
   const near = form.city === ELSEWHERE
   const list = PLACES[city]
   const listed = list.prices[key]
+  const month = MONTHLY[key]
+  const official = month && days(month.date, today) <= LIST_DAYS && (!listed || month.date > list.date) ? month : undefined
+  const fromList: Other[] = listed ? [{ source: `${table.market.source}, ${city}`, date: list.date, price: listed[0], url: list.url }] : []
+  const seen = SEEN.filter((s) => s.key === key && s.city === city).map(({ source, date, price, url, note }) => ({ source, date, price, url, note }))
   const spread = (use: Quote[]): Range => [middle(use.map((q) => q.price)), Math.min(...use.map((q) => q.price)), Math.max(...use.map((q) => q.price))]
   const quoted = (use: Quote[], status: Status): Price => ({
     key, status, range: spread(use), ranged: use.length > 1, date: use[0].date, quotes: use.length,
     source: use.length > 1 ? `Middle of your ${use.length} prices` : use[0].supplier || 'Typed by you',
-    before: mine.length > use.length ? { price: mine[use.length].price, date: mine[use.length].date } : listed ? { price: listed[0], date: list.date } : undefined,
+    before: mine.length > use.length ? { price: mine[use.length].price, date: mine[use.length].date } : official ? { price: official.price, date: official.date } : listed ? { price: listed[0], date: list.date } : undefined,
+    others: [...(month ? [month] : []), ...fromList, ...seen],
   })
   if (fresh.length) return quoted(fresh, 'yours')
+  // The local list still sets how far the price may be from the average of the four cities.
+  if (official) {
+    return { key, status: 'official', range: [official.price, Math.min(official.price, listed?.[1] ?? official.price), Math.max(official.price, listed?.[2] ?? official.price)], ranged: !!listed,
+      source: official.source, date: official.date, url: official.url, quotes: mine.length, before: official.before, note: official.note, others: [...fromList, ...seen] }
+  }
   if (listed && (!mine.length || days(list.date, today) <= LIST_DAYS)) {
     const old = list.before?.prices[key]
     return { key, status: days(list.date, today) > LIST_DAYS ? 'old' : 'indicative', range: listed as Range, ranged: true, source: `${table.market.source}, ${city}`, date: list.date, url: list.url, quotes: mine.length,
-      before: old ? { price: old, date: list.before!.date } : undefined, note: near ? `The nearest list, not ${place}` : undefined }
+      before: old ? { price: old, date: list.before!.date } : undefined, note: near ? `The nearest list, not ${place}` : undefined, others: [...(month ? [month] : []), ...seen] }
   }
   if (mine.length) return quoted([mine[0]], 'old')
   const rate = GOVERNMENT[key]
-  if (rate) return { key, status: 'government', range: [rate, rate, rate], ranged: false, source: `${table.government.source}, before GST`, date: table.government.date, url: table.government.url, quotes: 0, note: `No price for ${place}` }
-  return { key, status: 'missing', range: [0, 0, 0], ranged: false, source: '', date: '', quotes: 0 }
+  if (rate) return { key, status: 'government', range: [rate, rate, rate], ranged: false, source: `${table.government.source}, before GST`, date: table.government.date, url: table.government.url, quotes: 0, note: `No price for ${place}`, others: seen }
+  return { key, status: 'missing', range: [0, 0, 0], ranged: false, source: '', date: '', quotes: 0, others: seen }
 }
 
 // ---- The bill of quantities ----

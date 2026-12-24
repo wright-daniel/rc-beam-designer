@@ -1,0 +1,13 @@
+{
+ "steel": {
+  "source": "Ministry of Steel, monthly report",
+  "date": "2026-11-30",
+  "price": 66.02,
+  "url": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2346003",
+  "note": "The average shop price of 10 mm bars in Delhi, Kolkata, Mumbai and Chennai, with GST",
+  "before": {
+   "date": "2026-10-31",
+   "price": 66.64
+  }
+ }
+}

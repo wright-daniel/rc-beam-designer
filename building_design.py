@@ -48,6 +48,7 @@ import footing_pad
 import foundations
 import frame
 import quantities
+import raft
 import lift
 import stairs
 import tie_beams
@@ -441,7 +442,7 @@ def _at_line(b, r, name, form, over, limits, at, single, clock) -> dict[str, Any
         k = "xy".index(d)
         inside = [n for n in next_to[d] if (at[n][k] - here[k]) * side < 0]
         if side == 2 or not inside:
-            return _stuck(name, single[name], here, "There is no column further inside to hold it with a strap beam. It needs a raft or piles, designed by an engineer.")
+            return _stuck(name, single[name], here, "There is no column further inside to hold it with a strap beam. It needs a raft, or piles designed by an engineer.")
         far = inside[0]
         span = abs(at[far][k] - here[k])
         # A column on the opposite line has its footing off its middle too.
@@ -471,7 +472,7 @@ def _at_line(b, r, name, form, over, limits, at, single, clock) -> dict[str, Any
     _done.move_to_end(key)
     d = _done[key]
     if d is None:
-        return _stuck(name, single[name], here, "No footing fits between the plot line and the next one, even with a strap beam. It needs a raft or piles, designed by an engineer.")
+        return _stuck(name, single[name], here, "No footing fits between the plot line and the next one, even with a strap beam. It needs a raft, or piles designed by an engineer.")
     rect = [0.0] * 4
     for k, w in enumerate("xy"):
         long = d["size"][w]
@@ -546,6 +547,45 @@ def _say_shared(r: dict[str, Any], sbc: float) -> dict[str, Any]:
             ("Bottom bars across, under the columns", f"{r['side']['notation']}, over {r['side']['strip']:.0f} mm at each column"), ("Bottom bars across, elsewhere", r["rest"]["notation"])]
     return {"verdict": r["verdict"], "reason": r["verdictReason"], "use": r["soil"]["high"] / sbc, "bars": [{"label": a, "text": t} for a, t in bars], "fails": _failing(r["checks"]),
             "base": (r["L"], r["B"]), "start": r["start"], "middle": r["middle"], "kg": {r["barDia"]: r["steel"]}, "thick": r["D"]}
+
+
+def _raft_design(b: dict[str, Any], r: dict[str, Any], forms: dict[str, dict[str, Any]], at: dict[str, tuple[float, float]], limits: list[float | None], clock: Clock) -> dict[str, Any] | None:
+    """One slab under all columns, as a base for foundations.py. None if the plan does not allow the method."""
+    cols, need = [], {}
+    for c in r["columns"]:
+        need = request("footing", forms[c["id"]])
+        low, eq = r["frame"]["columns"][c["id"]][0], need.get("earthquake") or {}
+        # A moment that leans the foot towards larger x presses there.
+        sign = {k: math.copysign(1.0, -low["lean" + k.upper()]) for k in "xy"}
+        cols.append({"id": c["id"], "at": list(c["at"]), **{k: need[k] for k in ("colB", "colD", "colBarDia", "colBars", "colFck", "pDead", "pLive")},
+                     **{f"{k}{load}": sign[k] * (need.get(f"m{k}{load}") or 0.0) for k in "xy" for load in ("Dead", "Live")},
+                     "eqAxial": eq.get("axial") or 0.0, "eqX": eq.get("mx") or 0.0, "eqY": eq.get("my") or 0.0})
+    lines = [[round(sum(gaps[:k]), 4) for k in range(len(gaps) + 1)] for gaps in (b["xs"], b["ys"])]
+    asked = {**{k: need[k] for k in ("fck", "fy", "cover", "sbc", "depth")}, "water": b.get("water"), "columns": cols, "xs": lines[0], "ys": lines[1],
+             "rooms": sorted(map(list, building._heights(b))), "limits": limits}
+    key = "raft" + json.dumps(asked, sort_keys=True)
+    if key not in _done:
+        clock.check()
+        d = raft.design(asked)
+        _done[key] = d and _say_raft(d, need["sbc"])
+    d = _done[key]
+    _done.move_to_end(key)
+    if d is None:
+        return None
+    shape = d["shape"]
+    return {"columns": [c["id"] for c in r["columns"]], "way": "raft", "design": d,
+            "rect": (min(s[0] for s in shape), min(s[1] for s in shape), max(s[2] for s in shape), max(s[3] for s in shape))}
+
+
+def _say_raft(r: dict[str, Any], sbc: float) -> dict[str, Any]:
+    bars = [("Size", f"{r['area']:.1f} m², {r['D']:g} mm thick, {r['reach']:g} m past the outer column lines where there is room")]
+    for k, name in (("x", "across the plan"), ("y", "down the plan")):
+        s = r["sets"][k]
+        same = s["columns"]["notation"] == s["between"]["notation"]
+        bars += [(f"Bottom bars {name}", s["columns"]["notation"])] if same else [(f"Bottom bars {name}, along the columns", s["columns"]["notation"]), (f"Bottom bars {name}, between them", s["between"]["notation"])]
+        bars.append((f"Top bars {name}", s["top"]["notation"]))
+    return {"verdict": r["verdict"], "reason": r["verdictReason"], "use": r["soil"]["high"] / sbc, "bars": [{"label": a, "text": t} for a, t in bars], "fails": _failing(r["checks"]),
+            "shape": r["shape"], "area": r["area"], "kg": {r["barDia"]: r["steel"]}, "thick": r["D"], "line": "raft"}
 
 
 def _beam_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -776,8 +816,18 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
             columns[name] = {"at": at[name], "base": {"columns": [name], "way": None, "rect": rect,
                              "design": d if d is p else {**p, **{k: d[k] for k in ("verdict", "reason", "use", "bars", "fails", "base", "thick", "kg")}, "line": "lean", "send": {**p["send"], **d["send"]}}}}
     forms = {name: p["send"] for name, p in single.items()}
-    bases = foundations.arrange(columns, lambda ids, way, widest: _shared_design(ids, way, widest, forms, at, clock), b.get("foot") or "auto") if columns else []
+    asked = b.get("foot") or "auto"
+    bases = foundations.arrange(columns, lambda ids, way, widest: _shared_design(ids, way, widest, forms, at, clock), "auto" if asked == "raft" else asked) if columns and asked != "raft" else [c["base"] for c in columns.values()]
     bases = [*bases, *edge]
+    r["raft"] = None
+    trouble = [x for x in bases if x["design"]["verdict"] != "SAFE"]
+    if asked == "raft" or (asked == "auto" and (trouble or foundations.clashes(bases))):
+        one = _raft_design(b, r, forms, at, limits, clock)
+        if one and (asked == "raft" or one["design"]["verdict"] == "SAFE"):
+            bases = [one]
+            r["raft"] = "asked" if asked == "raft" else "needed"
+        elif asked == "raft":
+            r["raft"] = "impossible"
     straps = {t["id"]: t for x in edge for t in x.get("straps", [])}
     names = [("-".join((x["columns"][0], x["columns"][-1])) if len(x["columns"]) > 1 else x["columns"][0]) for x in bases]
     out = [p for p in parts if p["kind"] != "footing"]
@@ -790,10 +840,12 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
             p["size"] = f"{p['base'][0]:g} × {p['base'][1]:g} mm" if p.get("base") else p["size"]
         else:
             d = {k: v for k, v in x["design"].items() if k not in ("start", "middle")}
+            if x["way"] == "raft":
+                d["shape"] = [[round(v, 3) for v in one] for one in d["shape"]]
             waits = [k for k in x["columns"] if single[k]["reason"].startswith("Column ")]
             if waits and d["verdict"] == "SAFE":
                 d = {**d, "verdict": "DETAILING REQUIRED", "reason": single[waits[0]]["reason"]}
-            p = {"id": f"{name}/f", "kind": "footing", "mine": False, "size": f"{x['design']['base'][0]:g} × {x['design']['base'][1]:g} mm",
+            p = {"id": f"{name}/f", "kind": "footing", "mine": False, "size": f"{x['design']['thick']:g} mm thick" if x["way"] == "raft" else f"{x['design']['base'][0]:g} × {x['design']['base'][1]:g} mm",
                  "send": {k: sum(forms[c][k] for c in x["columns"]) for k in ("pDead", "pLive")}, **d}
         if _over(x["rect"], limits) and p["verdict"] == "SAFE":
             p["fails"] = [*p["fails"], {"name": "Room up to the plot line", "status": "UNSAFE", "required": None, "provided": None, "unit": ""}]
@@ -838,7 +890,7 @@ def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
         r, parts, _ = _all({**b, "least": least}, Clock(None), ROUNDS, last=True)
     r["quantities"] = quantities.take_off(b, r, parts)
     r["cost"] = round(quantities.cost(r["quantities"]), -3)
-    r["footConcrete"] = sum(p["base"][0] * p["base"][1] * p["thick"] for p in parts if p.get("base")) / 1e9
+    r["footConcrete"] = sum((p["area"] * 1e6 if p.get("area") else p["base"][0] * p["base"][1]) * p["thick"] for p in parts if p.get("base") or p.get("area")) / 1e9
     area = lambda m, k: m[k][0] * m[k][1] if isinstance(m[k], (list, tuple)) else m[k] ** 2  # noqa: E731
     big = {m["id"] for m in r["beams"] if m["mine"] and m["b"] * m["D"] > 1.3 * area(m, "auto")} | {c["id"] for c in r["columns"] if c["mine"] and c["size"] ** 2 > 1.3 * c["auto"] ** 2}
     if r["slabMine"] and r["slab"] >= r["slabAuto"] + 30:
@@ -918,11 +970,18 @@ def _sway_todo(sway) -> dict[str, Any]:
 
 
 def _foot_todo(r, parts) -> dict[str, Any]:
+    if r.get("raft") in ("asked", "needed"):
+        slab = next(p for p in parts if p.get("shape"))
+        why = "One slab under the whole building, because separate or shared footings would touch or not pass on this soil. " if r["raft"] == "needed" else "One slab under the whole building. "
+        return {"name": "Raft foundation", "done": False, "text": why + ("It passes its own checks" if slab["state"] == "ok" else slab["reason"].rstrip(".")) +
+                ". It is worked out as a stiff slab, strip by strip (IS 2950). An engineer should confirm it with a plate analysis and the soil report, and check how much the building settles."}
     name = "Room between the footings"
+    if r.get("raft") == "impossible":
+        return {"name": name, "done": False, "text": "A raft cannot be worked out for this plan. It needs columns on at least two lines each way, and room around the outer columns. The footings are kept separate."}
     if r["clashes"]:
         c = r["clashes"][0]
         return {"name": name, "done": False, "text": f"{len(r['clashes'])} pair{'s' if len(r['clashes']) > 1 else ''} of footings would touch, such as {c['a']} and {c['b']}. "
-                "Join them, use other columns, or have an engineer design a raft: one slab under the whole building."}
+                "Join them, use a raft (one slab under the whole building), or use other columns."}
     joined = sum(len(p.get("columns") or []) > 1 for p in parts)
     return {"name": name, "done": True, "text": f"Every footing has at least {1000 * foundations.CLEAR:.0f} mm around it."
             + (f" {joined} footing{'s are' if joined > 1 else ' is'} shared by columns whose own footings would touch." if joined else "")}
