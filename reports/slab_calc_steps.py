@@ -134,7 +134,9 @@ def _moment_steps(i, r, w, c, strips) -> list[dict[str, Any]]:
     wu = _n(w["wu"], 2)
     kind = r["kind"]
     if kind == "cantilever":
-        return [_why(_step("Moment at the support", "Mu = wu lx^2 / 2", f"{wu} x {_n(lx, 2)}^2 / 2", strips["top"]["mu"], "kN.m/m",
+        pu = 1.5 * w["edge"]
+        return [_why(_step("Moment at the support", "Mu = wu lx^2 / 2" + (" + 1.5 P lx" if pu else ""),
+                           f"{wu} x {_n(lx, 2)}^2 / 2" + (f" + {_n(pu, 2)} x {_n(lx, 2)}" if pu else ""), strips["top"]["mu"], "kN.m/m",
                            key="mu"), "All the load hangs off the support, so the bending is largest there.")]
     steps = [_why(_step("Span ratio", "ly / lx", f"{_n(ly, 2)} / {_n(lx, 2)}", ly / lx, "", "Cl. 24.4",
                         "Over 2: one-way slab." if kind == "one-way" else "2 or less: two-way slab.", key="ratio"),

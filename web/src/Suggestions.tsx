@@ -1,5 +1,6 @@
 import type { Changes, EconomyData, Suggestions as Data } from './api'
-import { fmt } from './shared'
+import { Compare, NoAnswer, StillOpen } from './Compare'
+import { costChange, fmt } from './shared'
 
 /** "at least 45 kN·m": which way the limit goes shows from the side that failed. */
 function limit(failed: { required: number | null; provided: number | null }, required: number, unit = '') {
@@ -24,18 +25,20 @@ export function Suggestions({ data, onUse, busy }: { data?: Data | null; onUse: 
           </li>
         ))}
       </ul>
-      {data.none && <p>{data.none}</p>}
+      {data.outcome ? <NoAnswer outcome={data.outcome} /> : data.none && <p>{data.none}</p>}
       {data.options.length > 0 && <h3>{several && data.options[0].cost !== null ? 'What you can do, cheapest first' : 'What you can do'}</h3>}
       {data.options.map((o, i) => (
         <div key={o.title} className="option">
           <div className="option-head">
             <strong>{several && `${i + 1}. `}{o.title}</strong>
-            {o.cost !== null && <span className="row-note">about ₹{fmt(o.cost, 0)}{several && i === 0 && ', the cheapest'}</span>}
+            {o.cost !== null && <span className="row-note">about ₹{fmt(o.cost, 0)}{o.more !== null && `, ${costChange(o.more)}`}{several && i === 0 && ', the cheapest'}</span>}
           </div>
+          {o.checks !== null && <p className="passes">✓ Passes all {o.checks} checks</p>}
+          <Compare rows={o.rows} />
           <ul className="notes">
-            {o.why.filter((w) => w.text).map((w) => (
+            {o.why.filter((w) => w.text).map((w, n, all) => (
               <li key={w.topic}>
-                {w.text}
+                {all.findIndex((x) => x.text === w.text) === n && w.text}
                 {w.after && w.after.provided !== null && w.after.required !== null && w.before.provided !== null && (
                   <div className="row-note">
                     {w.name}: {fmt(w.before.provided, 2)} becomes {fmt(w.after.provided, 2)}, must be {limit(w.before, w.after.required, w.after.unit)}
@@ -45,6 +48,7 @@ export function Suggestions({ data, onUse, busy }: { data?: Data | null; onUse: 
             ))}
           </ul>
           {o.caution && <p className="row-note">{o.caution}</p>}
+          <StillOpen items={o.open} />
           {Object.keys(o.changes).length > 0 && (
             <button type="button" className="secondary" disabled={busy} onClick={() => onUse(o.changes)}>Use this and design again</button>
           )}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { partAdvice } from './api'
+import { NoAnswer } from './Compare'
 import type { BuildingBeam, BuildingLoads, Changes, EconomyData, GroundBeam, Lift, Member, Part, Stair, Suggestions, Tank, Wall } from './api'
 import { NEW_BALCONY, cutRange, floorName, piecesOf, roomAt, sizeOf } from './grid'
 import type { Grid, LiftWish, Pick, StairWish, TankWish } from './grid'
@@ -112,7 +113,7 @@ function Advice({ part, onUse }: { part: Part; onUse: (u: { id?: string; size?: 
     <div className="advice">
       <h3>{fix ? 'How to make it safe' : `Safe, but about ${fmt(100 * (economy?.saving ?? 0), 0)}% cheaper is possible`}</h3>
       {fix?.problems.slice(0, 2).map((p) => <p key={p.name}>{p.text}</p>)}
-      {fix?.none && <p>{fix.none}</p>}
+      {fix?.outcome ? <NoAnswer outcome={fix.outcome} /> : fix?.none && <p>{fix.none}</p>}
       {options.map((o) => {
         const use = asBuilding(part, o.changes)
         return (
@@ -401,7 +402,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
   onTank: (t: Tank, wish: TankWish, label: string) => Promise<boolean>
   onLift: (l: Lift, wish: LiftWish, label: string) => Promise<boolean>; onDeep: (m: number) => void
 }) {
-  const balcony = picked?.kind === 'balcony' ? loads.balconies.find((b) => b.id === picked.id && b.storey === level) : undefined
+  const balcony = picked?.kind === 'balcony' ? loads.balconies.find((b) => b.id === picked.id && b.storey === level) ?? loads.balconies.find((b) => b.id === picked.id && b.storey === level + 1 && b.bump) : undefined
   const slab = picked?.kind === 'slab' ? loads.slabs.find((s) => s.id === picked.id) : undefined
   const beam = picked?.kind === 'beam' ? loads.beams.find((b) => b.id === picked.id) : undefined
   const column = picked?.kind === 'column' ? loads.columns.find((c) => c.id === picked.id) : undefined
@@ -411,6 +412,20 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
     const [i, j] = balcony.from
     const key = `${j === balcony.to[1] ? 'x' : 'y'},${i},${j},${level}`
     const part = parts.get(partKey('balcony', balcony.id, balcony.storey))
+    if (balcony.bump) {
+      return (
+        <section className="card part">
+          <h2>Floor past beam {name}</h2>
+          <p className="row-note">The wall you drew steps out {fmt(balcony.out * 1000, 0)} mm here. Columns that close to each other cannot be built, so the beam runs straight on and the {balcony.D} mm slab sticks out past it{balcony.bump === 'wall' ? ' and carries the wall at its edge' : ' as the roof'}.</p>
+          <div className="size-boxes">
+            <NumberBox key={key} label="How far it sticks out" value={balcony.out} low={0.3} high={Math.min(1.2, balcony.limit)} onChange={(v) => { if (v) onGrid({ ...grid, bumps: { ...grid.bumps, [key]: v } }, `Floor past ${name}: ${v} m`, `bump-${key}`) }} />
+          </div>
+          <Result part={part} />
+          <div className="table-wrap"><table>{head}<tbody><Row name={balcony.bump === 'wall' ? 'With its wall' : 'With its edge'} dead={balcony.dead} live={balcony.live} unit="kN/m²" /></tbody></table></div>
+          <div className="export-buttons"><button type="button" onClick={() => open('slab', part?.send ?? balcony.send, `floor past ${name}`)}>Design this part</button></div>
+        </section>
+      )
+    }
     const out = grid.balconies[key] ?? balcony.out
     const setOut = (v: number) => onGrid({ ...grid, balconies: { ...grid.balconies, [key]: v } }, `Balcony ${name}: ${v} m out`, `balcony-${key}`)
     return (

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import type { BuildingBeam, BuildingLoads, Stair } from './api'
-import { HIGH, LOW, NEW_BALCONY, SMALLEST, addRooms, beside, canHang, cutRange, floorName, isRoom, joinAt, nodeName, removeRooms, roomName, roomAt, roomSpots, roomsOn, sizeOf, splitOne, splitRoom, liftIn, stairIn, storeys, tankIn, toggleBalcony, usualDir } from './grid'
+import { HIGH, LOW, NEW_BALCONY, SMALLEST, addRooms, beside, canHang, canStickOut, cutRange, floorName, isRoom, joinAt, nodeName, removeRooms, roomName, roomAt, roomSpots, roomsOn, sizeOf, splitOne, splitRoom, liftIn, stairIn, storeys, tankIn, toggleBalcony, usualDir } from './grid'
 import type { Dir, Grid, Pick, Room } from './grid'
 import { wellLines } from './liftDrawing'
 import { fits, planLines, placer } from './stairShape'
@@ -71,7 +71,7 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
   const at = (gaps: number[]) => gaps.reduce((out, g) => [...out, out[out.length - 1] + g], [0])
   const X = at(grid.xs), Y = at(grid.ys)
   const W = X[X.length - 1], H = Y[Y.length - 1]
-  const hung = Object.entries(grid.balconies).filter(([key]) => key.endsWith(`,${level}`)).map(([, out]) => out)
+  const hung = [...Object.entries(grid.balconies), ...Object.entries(grid.bumps)].filter(([key]) => key.endsWith(`,${level}`)).map(([, out]) => out)
   const ring = tool === 'rooms' || tool === 'balcony' ? RING : hung.length ? Math.max(...hung) + 0.2 : 0
   const k = Math.min(440 / (W + 2 * ring), 440 / (H + 2 * ring))
   // Only lines with a column on them get a circle and a size box. The others end a wall somewhere, and move with their neighbours.
@@ -261,7 +261,21 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
   // Outer edges where a balcony hangs or could hang.
   const edges = [
     ...grid.xs.flatMap((_, i) => Y.map((_, j) => ({ dir: 'x' as const, i, j }))), ...grid.ys.flatMap((_, j) => X.map((_, i) => ({ dir: 'y' as const, i, j }))),
-  ].filter((e) => canHang(grid, e.dir, e.i, e.j, level) && (tool === 'balcony' || grid.balconies[`${e.dir},${e.i},${e.j},${level}`]))
+  ].filter((e) => canHang(grid, e.dir, e.i, e.j, level) && !grid.bumps[`${e.dir},${e.i},${e.j},${level}`] && (tool === 'balcony' || grid.balconies[`${e.dir},${e.i},${e.j},${level}`]))
+
+  /** Parts of rooms that go on past their outer beam, inside the wall that was drawn. */
+  const bump = (key: string, out: number) => {
+    const [d, a, b] = key.split(',')
+    const [dir, i, j] = [d as Dir, Number(a), Number(b)]
+    if (!canStickOut(grid, dir, i, j, level)) return null
+    const [[p, q]] = beside(dir, i, j)
+    const start = (dir === 'x' ? Y[j] : X[i]) - (storeys(grid, p, q) >= level ? 0 : out)
+    const box = dir === 'x' ? { x: x(X[i]), y: y(start), width: grid.xs[i] * k, height: out * k } : { x: x(start), y: y(Y[j]), width: out * k, height: grid.ys[j] * k }
+    const id = `${nodeName(i, j)}-${dir === 'x' ? nodeName(i + 1, j) : nodeName(i, j + 1)}/b`
+    const part = parts.get(partKey('balcony', id, level)) ?? parts.get(partKey('balcony', id, level + 1))
+    const act = tool === 'loads' ? { ...press(() => onPick({ kind: 'balcony', id })), 'aria-label': `Floor past beam ${id.replace('/b', '')}` } : { className: 'still' }
+    return <g key={`b${key}`} {...act}><rect className={`bump ${lookOf(part)} ${is('balcony', id) ? 'picked' : ''}`} {...box} /></g>
+  }
 
   const balcony = ({ dir, i, j }: { dir: Dir; i: number; j: number }) => {
     const out = grid.balconies[`${dir},${i},${j},${level}`]
@@ -388,6 +402,7 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
         {shown.xs.map((i) => <line key={`x${i}`} className="grid-line" x1={x(X[i])} x2={x(X[i])} y1={24} y2={y(H)} />)}
         {shown.ys.map((j) => <line key={`y${j}`} className="grid-line" x1={24} x2={x(W)} y1={y(Y[j])} y2={y(Y[j])} />)}
         {!ground && cells}
+        {!ground && Object.entries(grid.bumps).filter(([key]) => key.endsWith(`,${level}`)).map(([key, out]) => bump(key, out))}
         {!ground && edges.map(balcony)}
         {!ground && stairs.map(stairMark)}
         {!ground && lifts}

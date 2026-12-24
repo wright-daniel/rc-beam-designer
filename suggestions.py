@@ -6,9 +6,11 @@ designing the member again with a change, so an option is only offered if the
 full design then comes out safe. Options are ranked by a rough cost of
 concrete, steel and shuttering.
 
-One change is looked for first. Two changes together are tried only if no
-single change works. If no size works at all, the layout is changed instead:
-a shorter span or projection, a beam or column underneath, or less load.
+The search goes in stages: single changes, then two together, then all the
+sizes and grades together. If no size works at all, the layout is changed
+instead: a shorter span or projection, a beam or column underneath, or less
+load. When nothing is found, `outcome` says what kind of end it is, because "no
+size in the range" and "the soil is not known" need different things next.
 
 economy_*: the other way round. When a design passes, smaller sizes and other
 bars are designed in full too, and offered if they pass and cost clearly less.
@@ -140,7 +142,15 @@ _WHY["wide"] = {
     "soil": "A wider base spreads the load over more ground.",
 }
 _WHY["key"] = {"sliding": "The key bites into the ground, which then pushes back."}
-_WHY["drain"] = {k: "Water pushes harder than earth. Once it drains away, only the earth pushes." for k in ("overturning", "sliding", "soil", "bending", "shear")}
+_WHY["toe"] = {
+    "overturning": "With more of the base in front, the wall and the earth stand further from the edge it would tip over.",
+    "sliding": "The base keeps enough weight on it to rub on the ground.",
+    "soil": "The load then comes down nearer the middle of the base, so the ground is pressed more evenly.",
+    **{k: "The part of the base that was overloaded gets shorter, so it bends less." for k in ("bending", "shear")},
+    "anchorage": "The bars get more length to grip.",
+}
+_WHY["lower"] = {k: "The push grows with the square of the height, so a lower wall is pushed far less." for k in ("overturning", "sliding", "soil", "bending", "shear", "anchorage")}
+_WHY["drain"] = {k: "Water pushes harder than earth. Drains let much of it out. The design still counts what stays behind." for k in ("overturning", "sliding", "soil", "bending", "shear")}
 _WHY["deeper"] = {k: "A deeper base has room to be thicker." for k in ("bending", "shear", "anchorage")}
 _WHY["auto"] = {**_WHY["stem"], **_WHY["wide"], "bending": "Each part gets the thickness and steel its load needs.", "anchorage": "The bars have more length to grip."}
 _CAUTION = {
@@ -197,10 +207,17 @@ def _numbers(c: dict[str, Any], like: dict[str, Any] | None = None) -> dict[str,
 def _suggest(raw, inputs, result, run, levers: dict[str, list[dict[str, Any]]], fixes: dict[str, Any], cost, label,
              site_note: str | None = None, layouts: Callable | None = None, caution: dict[str, str] = _CAUTION,
              hopeless: str = "Nothing within normal limits makes this pass. Reduce the load, or change the layout.",
-             cost_note: str = COST_NOTE, texts: dict[str, str] | None = None, patience: int = 1000) -> dict[str, Any] | None:
+             cost_note: str = COST_NOTE, texts: dict[str, str] | None = None, patience: int = 1000, stages: list[Callable] | None = None,
+             enough: int = 1, outcome: Callable | None = None, sizes: dict[str, str] | None = None, really: Callable | None = None,
+             always: Callable | None = None) -> dict[str, Any] | None:
     """layouts(passes) lists the options to offer when no size works; see
     _layout. passes(changes) gives the result if that design is safe.
-    patience: how many more passing choices to try after the best so far."""
+    patience: how many more passing choices to try after the best so far.
+    stages: more levers for each later stage, used until `enough` options are
+    found; always: levers that are used whatever the stages found, so the
+    cheapest answer is never missed. sizes: what to compare before and after, {result or input key: name}.
+    really(names, changes) keeps the names of what an option in fact changes.
+    outcome(failing) says what stands in the way when nothing is found."""
     if result["verdict"] == "SAFE":
         return None
     failing = [{**f, "text": (texts or {}).get(f["topic"], f["text"])} for f in _failing(result)]
@@ -230,7 +247,7 @@ def _suggest(raw, inputs, result, run, levers: dict[str, list[dict[str, Any]]], 
                 if best is None or price < best["cost"] - 1:
                     best = {"names": names, "changes": {**fixes, **changes}, "cost": price, "result": got[1]}
                     since = 0
-        if best:
+        if best and all(f["changes"] != best["changes"] for f in found):
             found.append(best)
 
     if fixes or (site_note and attempt({})):
@@ -238,16 +255,44 @@ def _suggest(raw, inputs, result, run, levers: dict[str, list[dict[str, Any]]], 
     if not found:
         for name, choices in levers.items():
             cheapest((name,), choices)
-    if not found:
+    if not found and not stages:
         for one, two in combinations([n for n in ("D", "b", "size", "fck", "bars", "supportWidth") if n in levers], 2):
             cheapest((one, two), _around_first_pass(levers[one], levers[two], attempt) if one == "D" else
                      [{**x, **y} for x, y in product(levers[one], levers[two])])
+    if not found and not stages and all(levers.get(n) for n in ("D", "b", "fck")):
+        # every second width and grade: the last of each is always among them
+        cheapest(("D", "b", "fck"), _around_first_pass(levers["D"], [{**x, **y} for x, y in product(levers["b"][::-2][::-1], levers["fck"][::-2][::-1])], attempt))
+    for stage in stages or ():
+        if len(found) >= enough:
+            break
+        for names, choices in stage():
+            cheapest(names, choices)
+    for names, choices in always() if always else ():
+        cheapest(names, choices)
 
     found.sort(key=lambda f: f["cost"])
     if not found and layouts:
         found = [{"cost": None, **f, "changes": {**fixes, **f["changes"]} if f["changes"] else {}} for f in layouts(attempt)]
+    try:
+        price = cost(inputs, result)
+    except Exception:  # the design that fails has no bars that could be priced
+        price = None
+
+    def rows(f):
+        r = f.get("result")
+        out = []
+        for k, name in (sizes or {}).items():
+            a, b = (x.get(k) if x.get(k) is not None else y.get(k) for x, y in ((result, inputs), (r or {}, {**inputs, **f["changes"]})))
+            if a is not None and b is not None and abs(a - b) > 1e-9:
+                unit = {"fck": "", "height": " m", "depth": " m", "water": " m", "lx": " m", "span": " m"}.get(k, " mm")
+                show = (lambda v: f"M{v:g}") if k == "fck" else (lambda v: f"{round(v, 2):g}{unit}" if v else "none")  # noqa: B023
+                out.append([name, show(a), show(b)])
+        return out
+
     options = []
     for f in found[:MAX_OPTIONS]:
+        if really:
+            f["names"] = really(f["names"], f["changes"])
         whys = []
         after = {(w, k): c for w, k, c in _all_checks(f["result"])} if f.get("result") else {}
         for p in failing:
@@ -267,16 +312,25 @@ def _suggest(raw, inputs, result, run, levers: dict[str, list[dict[str, Any]]], 
         if site_note and not f.get("title"):
             title = f"{title}, and {site_note[0].lower()}{site_note[1:]}" if title else site_note
         options.append({"title": title, "changes": f["changes"], "cost": None if f["cost"] is None else round(f["cost"], -1), "why": whys,
+                        "more": None if f["cost"] is None or price is None else round(f["cost"] - price, -1), "rows": rows(f), "open": [n["text"] for n in outcome(failing, f["changes"])["open"]] if outcome else [],
+                        "checks": len(_all_checks(f["result"])) if f.get("result") and f["result"]["verdict"] == "SAFE" else None,
                         "caution": (" ".join(x for x in (f["caution"], site_note and site_note + ".") if x) if f.get("title") else None) or " ".join(caution[n] for n in f["names"] if n in caution) or None})
     changed_layout = bool(found) and found[0]["cost"] is None
     return {
+        "outcome": None if options else _ending(failing, hopeless, outcome),
         "problems": [{"text": p["text"], "name": p["where"] + p["check"]["name"], **_numbers(p["check"])} for p in failing],
         "options": options,
         "costNote": "" if changed_layout else cost_note,
         "none": hopeless if not options else (
-            "No thickness, concrete or bar size within normal limits makes this pass at this length and load. The layout has to change."
+            "No thickness, concrete or bar size within normal limits makes this pass as it stands. The layout has to change."
             if changed_layout else None),
     }
+
+
+def _ending(failing, hopeless: str, outcome: Callable | None) -> dict[str, Any]:
+    """Why nothing was found: the checks that decide, the kind of end, and what is needed next."""
+    said = outcome(failing, {}) if outcome else {"kind": "limit", "open": []}
+    return {"kind": said["kind"], "text": hopeless, "governing": [p["where"] + p["check"]["name"] for p in failing[:3]], "needs": [n["text"] for n in said["open"]]}
 
 
 def _layout(names, changes, result, title, why=None, caution=None) -> dict[str, Any]:
@@ -409,7 +463,7 @@ def suggest_beam(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, 
             levers.pop("supportWidth")
     names = {"D": "depth", "b": "width", "cover": "cover", "supportWidth": "support width"}
     return _suggest(raw, inputs, result, run, levers, fixes, _beam_cost(inputs), lambda c, i: _describe(c, i, names), site_note,
-                    _beam_layouts(raw, inputs, deepest),
+                    _beam_layouts(raw, inputs, deepest), sizes={"span": "Span", "b": "Width", "D": "Depth", "fck": "Concrete", "cover": "Cover", "supportWidth": "Support width"},
                     hopeless="Nothing within normal limits makes this pass. Shorten the span with another beam or column, or reduce "
                              "the load. Bending grows with the square of the span, so a shorter span helps most.")
 
@@ -489,7 +543,7 @@ def suggest_slab(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, 
     }
     names = {"D": "thickness", "cover": "cover", "supportWidth": "support width", "barDia": "main bars", "distBarDia": "other bars"}
     return _suggest(raw, inputs, result, run, levers, fixes, _slab_cost, lambda c, i: _describe(c, i, names),
-                    layouts=_slab_layouts(inputs, run, fixes),
+                    layouts=_slab_layouts(inputs, run, fixes), sizes={"lx": "Short span", "D": "Thickness", "barDia": "Main bars", "distBarDia": "Other bars", "fck": "Concrete", "cover": "Cover"},
                     hopeless="Nothing within normal limits makes this pass. Shorten the span with another beam, or reduce the load. "
                              "Bending grows with the square of the span, so a shorter span helps most.")
 
@@ -732,6 +786,7 @@ def suggest_column(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str
         levers["both"] = sorted(both, key=lambda c: c["b"] * c["D"])
     names = {"D": "diameter" if circ else "depth", "b": "width", "cover": "cover"}
     return _suggest(raw, inputs, result, run, levers, fixes, _column_cost, lambda c, i: _describe(c, i, names), patience=2,
+                    sizes={**({"D": "Diameter"} if circ else {"b": "Width", "D": "Depth"}), "fck": "Concrete", "cover": "Cover"},
                     caution={"D": "Check that it fits the wall and room layout.", "both": "Check that it fits the wall and room layout.", "b": "Check that it fits the wall and room layout.",
                              "fck": "Only worth it if the columns of the whole floor use this grade."},
                     hopeless="No column up to 900 mm or M40 carries this. Add more columns so each one carries less, or use a wall instead.")
@@ -756,7 +811,14 @@ def suggest_footing(raw: dict[str, Any], inputs: dict[str, Any], result: dict[st
             return f"Go down to {c['depth']:g} m, so there is room for a thicker footing"
         return _describe(c, now, names)
 
-    return _suggest(raw, inputs, result, run, levers, fixes, _footing_cost, label, patience=3,
+    def outcome(failing, changes):
+        ground = any(f["topic"] == "soil" for f in failing) and not changes
+        return {"kind": "judgement" if ground else "limit", "open": [
+            *([{"text": "A soil engineer can say whether firmer ground lies deeper, or whether to use piles."}] if ground else []),
+            *([{"text": "The soil report must confirm the strength of the ground at the new depth."}] if "depth" in changes else [])]}
+
+    return _suggest(raw, inputs, result, run, levers, fixes, _footing_cost, label, patience=3, outcome=outcome,
+                    sizes={"L": "Length", "B": "Width", "D": "Thickness", "depth": "Depth in the ground", "fck": "Concrete", "cover": "Cover"},
                     texts={"shear": "Close to the column, the push of the soil would crack it diagonally.",
                            "anchorage": "The bars are too short past the column to grip the concrete."},
                     caution={"size": "Check that it stays inside the plot and clear of the next footing.", "D": "Check the depth of digging.",
@@ -779,54 +841,129 @@ def _wall_label(result):
     now = {k: result[k] for k in _WALL_SIZES}
 
     def label(c, i):
-        if "water" in c:
-            return "Drain the ground behind: gravel against the wall and weep holes through it"
-        if "depth" in c:
-            return f"Go down to {c['depth']:g} m, so there is room for a thicker base"
         parts = [t for t in (_describe(c, {**i, **now}, _WALL_NAMES) if any(k in c and c[k] != now.get(k) for k in (*_WALL_NAMES, "fck")) else "",) if t]
         if "key" in c and c["key"] != now["key"]:
             parts.append(f"a key {c['key']:g} mm deep under the wall" if c["key"] else "no key")
-        text = ", ".join(parts)
+        if "depth" in c:
+            parts.insert(0, f"go down to {c['depth']:g} m")
+        if "drain" in c:
+            parts.insert(0, "build drains behind the wall")
+        text = ", ".join(t[:1].lower() + t[1:] for t in parts)
         return text[:1].upper() + text[1:]
     return label
 
 
-def _wall_auto(raw, run) -> dict[str, Any] | None:
+def _wall_auto(raw, run, sizes=_WALL_SIZES) -> dict[str, Any] | None:
+    """The cheapest wall that passes when these sizes are left to the app."""
     try:
-        _, best = run({**raw, **{k: None for k in _WALL_SIZES}})
+        _, best = run({**raw, **{k: None for k in sizes}})
     except Exception:
         return None
     return {k: best[k] for k in _WALL_SIZES} if best["verdict"] == "SAFE" else None
 
 
+_WALL_LEVER = {"B": "wide", "toe": "toe", "key": "key", "stem": "stem", "base": "wallBase"}
+_WALL_ROWS = {"height": "Height held", "depth": "Depth of the base", "stem": "Wall thickness", "base": "Base thickness", "B": "Base width", "toe": "In front of the wall",
+              "heel": "Behind the wall", "key": "Key", "fck": "Concrete", "water": "Water designed for"}
+_DEPTHS = (1.0, 1.25, 1.5, 2.0, 3.0)
+
+
 def suggest_wall(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:
+    """The soil, the load, the water that comes and the earthquake are never
+    changed. Setting some sizes free and keeping the others lets the design
+    itself find the cheapest value of the free ones (retaining_wall._choose)."""
     if result["verdict"] == "SAFE":
         return None
     fixes = _durability_fixes(result, inputs)
-    now = {k: result[k] for k in _WALL_SIZES}
+    now = {k: int(result[k]) for k in _WALL_SIZES}
     given = any(inputs.get(k) is not None for k in _WALL_SIZES)
-    levers: dict[str, list[dict[str, Any]]] = {}
-    if given:  # one size at a time, the others as they are, then all of them together
-        deepest = int(inputs["depth"] * 1000)
-        levers = {"wide": [{**now, "B": x} for x in _steps(now["B"], 100, min(9000, now["B"] + 4000))], "key": [{**now, "key": x} for x in (300, 400, 500, 600) if x > now["key"]],
-                  "stem": [{**now, "stem": x, "B": now["B"] + x - now["stem"]} for x in _steps(now["stem"], 50, 900)],
-                  "wallBase": [{**now, "base": x} for x in _steps(now["base"], 50, min(1200, deepest))]}
-        best = _wall_auto({**raw, **fixes}, run)
-        if best:
-            levers["auto"] = [best]
-    if inputs.get("water"):
-        levers["drain"] = [{"water": 0}]
-    if not given:
-        levers["deeper"] = [{"depth": x} for x in (1.0, 1.25, 1.5, 1.75, 2.0) if x > inputs["depth"]]
-        levers["fck"] = _grades(inputs, fixes)
-    return _suggest(raw, inputs, result, run, levers, fixes, _wall_cost, _wall_label(result), patience=2,
+
+    def free(sizes, **more):
+        """The cheapest passing wall with only these sizes changed."""
+        best = _wall_auto({**raw, **fixes, **more, **now}, run, sizes)
+        # sizes the app chose stay its own to choose, so the boxes stay empty
+        return [{**more, **(best if given else {})}] if best else []
+
+    drain = [{"drain": "yes"}] if inputs.get("water") and inputs.get("drain") != "yes" else []
+    deeper = [{"depth": x} for x in _DEPTHS if x > inputs["depth"]]
+    grades = _grades(inputs, fixes)
+    every, every_lever = tuple(_WALL_SIZES), tuple(_WALL_LEVER.values())
+
+    def first(names, changes):
+        """The first two of these that work with all sizes free, for the cheaper one."""
+        out = []
+        for c in changes:
+            out += free(every, **c)
+            if len(out) == 2:
+                break
+        return names, out
+
+    def singles():
+        out = [((_WALL_LEVER[k],), free((k,))) for k in _WALL_SIZES] if given else []
+        out += [(("drain",), [{**(now if given else {}), **d}]) for d in drain]
+        return out + ([] if given else [first(("deeper",), deeper), first(("fck",), grades)])
+
+    def pairs():
+        if not given:
+            return [first(("drain", "deeper"), [{**x, **y} for x in drain for y in deeper]), first(("drain", "fck"), [{**x, **y} for x in drain for y in grades]),
+                    first(("deeper", "fck"), [{**x, **y} for x in deeper for y in grades[-1:]])]
+        out = [((_WALL_LEVER[a], _WALL_LEVER[b]), free((a, b))) for a, b in combinations(_WALL_SIZES, 2)]
+        return out + [(("drain", _WALL_LEVER[k]), free((k,), **d)) for d in drain for k in _WALL_SIZES]
+
+    def threes():
+        return [(tuple(_WALL_LEVER[k] for k in c), free(c)) for c in combinations(_WALL_SIZES, 3)] if given else []
+
+    def whole():
+        if not given:
+            return []
+        return [(every_lever, free(every)), (every_lever, free(tuple(k for k in every if k != "key"))), (("drain", *every_lever), [c for d in drain for c in free(every, **d)])]
+
+    def ground():
+        out = [first(("deeper", *every_lever), deeper), first(("fck", *every_lever), grades)] if given else []
+        return out + [first(("drain", "deeper", "fck", *every_lever), [{**x, **y, **z} for x in drain or [{}] for y in deeper for z in grades[-1:]])]
+
+    def outcome(failing, changes):
+        out = []
+        kind = "limit"
+        if raw.get("earth") not in (None, "own"):
+            out.append({"text": "The values of the earth are usual ones, not from a soil report. A report can show stronger or weaker ground, and then the sizes change."})
+        if any(f["topic"] == "soil" for f in failing) and not changes:
+            kind = "judgement"
+            out.append({"text": "The ground cannot carry this wall. A soil engineer can say whether to improve it, go deeper or use piles."})
+        if raw.get("earth") not in (None, "own") and not changes:
+            kind = "missing"
+        if inputs.get("zone") and inputs.get("water"):
+            out.append({"text": "The extra push of water shaken by an earthquake is not included. An engineer must judge it."})
+            kind = "unsupported" if not changes and kind == "limit" else kind
+        if changes.get("drain") or (inputs.get("drain") == "yes" and changes):
+            out.append({"text": "The drains need filter cloth, an outlet that stays open, and cleaning before every monsoon."})
+        if "depth" in changes:
+            out.append({"text": "The soil report must confirm the strength of the ground at the new depth."})
+        if changes.get("key"):
+            out.append({"text": "The key only works against undisturbed ground that is never dug away."})
+        return {"kind": kind, "open": out}
+
+    def layouts(attempt):
+        best = _largest(_below(inputs["height"], 0.25, max(0.5, inputs["height"] / 3)), [{}], lambda v: {"height": v, **({k: None for k in _WALL_SIZES} if given else {})}, attempt)
+        if not best:
+            return []
+        v, changes, r = best
+        changes = {"height": v, **({k: r[k] for k in _WALL_SIZES} if given else {})}
+        return [_layout(("lower",), changes, r, f"Hold {v:g} m of earth with this wall instead of {inputs['height']:g} m", None,
+                        "Slope the rest of the ground back safely, or hold it with a second wall further back. A second wall close behind would load this one, so an engineer must place it.")]
+
+    def really(names, changes):
+        kept = [n for n in names if n not in _WALL_LEVER.values() or any(_WALL_LEVER.get(k) == n and v != now.get(k) for k, v in changes.items())]
+        return tuple(sorted(kept, key=lambda n: ("drain", "key", "wide").index(n) if n in ("drain", "key", "wide") else 9))  # the reason that says most first
+
+    return _suggest(raw, inputs, result, run, {}, fixes, _wall_cost, _wall_label(result), patience=2, stages=[singles, pairs, threes, ground], enough=2, always=whole, really=really, layouts=layouts, outcome=outcome,
+                    sizes=_WALL_ROWS, cost_note="Costs are rough, for one metre of wall: concrete, steel, shuttering, digging, and gravel with pipes where drains are added.",
                     texts={"soil": "It presses on the ground harder than the ground can safely take, or the heel lifts.", "shear": "Where the wall meets the base, the load would crack it diagonally.",
                            "anchorage": "The bars are too short past the wall to grip the concrete."},
-                    caution={"wide": "Check that there is room to dig behind the wall.", "auto": "Check that there is room to dig behind the wall.",
-                             "key": "Cast it against undisturbed ground, and never dig in front of the wall.", "drain": "The drains must stay open for the life of the wall. Their cost is not included.",
-                             "deeper": "Deeper digging costs more. Check the soil report for that depth."},
-                    hopeless="No ordinary wall of this kind holds this. Build two lower walls in steps with a level strip between them, drain the ground behind, or ask an engineer about "
-                             "a wall with ribs or anchors. The push grows with the square of the height, so a lower wall helps most.")
+                    caution={"wide": "Check that there is room to dig behind the wall.", "toe": "Check that the base stays inside your plot.",
+                             "deeper": "Deeper digging needs its sides held up."},
+                    hopeless="No wall of this kind up to 900 mm thick, on a base up to 1200 mm thick and 9 m wide, holds this. A wall with ribs, anchors or piles is a different design, "
+                             "which this page cannot do.")
 
 
 def economy_wall(raw: dict[str, Any], inputs: dict[str, Any], result: dict[str, Any], run: Callable) -> dict[str, Any] | None:

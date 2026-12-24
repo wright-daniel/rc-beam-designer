@@ -10,9 +10,11 @@ windows are drawn through. Drawings are read the way a person would read them:
 
 1. Walls that nearly meet are joined, and gaps such as doors are closed.
 2. Rooms: every area the walls close off from the outside.
-3. Outlines are straightened: a step of less than 1 m is taken out, as columns
-   that close cannot be built, and the shorter piece of wall moves. Upper
-   floors that miss the wall below by less than 1 m stand on it.
+3. Columns that stand less than 1 m apart cannot be built, so beams and
+   columns do not follow a step in the outside wall that is smaller than that.
+   No floor is lost: where the wall stands outside the beam, the slab sticks
+   out to it ("bumps" in building.py), and only a narrow notch is closed.
+   Upper floors that miss the wall below by less than 1 m stand on it.
 4. layout.py places beams and columns room by room, so columns stand on the
    walls that were drawn.
 5. Inner walls that carry no beam still count: their length is taken, as metres per m2 of floor, and building.py spreads their weight.
@@ -30,7 +32,8 @@ import layout
 
 SNAPPED = layout.SNAP + 0.01
 NEAR = 0.3   # m, walls closer than this are taken as one line
-LEAST = 1.0  # m, smallest step in an outside wall
+LEAST = 1.0  # m, smallest step in an outside wall that beams and columns follow
+FILL = 3.0   # how much worse it is to close a notch than to let the slab stick out, per m2
 MAX_WALLS = 200
 SIZE = 40.0  # m
 JOIN = (0.0, 0.6, 1.1, 1.6)  # m, how far a loose end may be from the wall it was meant to meet
@@ -201,10 +204,12 @@ def _straighten(xs, ys, cells: set[Cell]) -> tuple[set[Cell], list[tuple[float, 
                                     continue
                                 strip = {(k, q) if d == "x" else (q, k) for k in piece for q in range(min(n, m), max(n, m))}
                                 width = along[piece[-1] + 1] - along[piece[0]]
-                                new = cells - strip if strip <= cells else cells | strip
-                                if len(layout._areas(new, set())) == 1 and (best is None or (width, long) < best[0]):
+                                cut = strip <= cells
+                                new = cells - strip if cut else cells | strip
+                                worth = round(width * long * (1.0 if cut else FILL), 6)
+                                if len(layout._areas(new, set())) == 1 and (best is None or (worth, long) < best[0]):
                                     middle = (along[piece[0]] + width / 2, at[n])
-                                    best = (width, long), new, middle if d == "x" else middle[::-1]
+                                    best = (worth, long), new, middle if d == "x" else middle[::-1]
         if best is None or not best[1]:
             break
         (_, long), cells, mark = best
@@ -229,6 +234,32 @@ def _stand_on(xs, ys, cells: set[Cell], below: set[Cell]) -> tuple[set[Cell], bo
                         out, moved = out - set(run) | (set(run) & below), True
                     run = []
     return out, moved
+
+
+def _bumps(xs, ys, drawn: set[Cell], kept: set[Cell]) -> list[tuple[str, int, int, int, int]]:
+    """The strips that were drawn but lie outside the beams: (direction, line they hang from, first cell, end, line of the wall)."""
+    out = []
+    lost = drawn - kept
+    for d, at, along in (("x", ys, xs), ("y", xs, ys)):
+        cell = (lambda k, n: (k, n)) if d == "x" else (lambda k, n: (n, k))
+        for n in range(len(at)):
+            for way in (1, -1):
+                far: dict[int, int] = {}
+                for k in range(len(along) - 1):
+                    q = n if way > 0 else n - 1
+                    if cell(k, n - 1 if way > 0 else n) not in kept:
+                        continue
+                    while cell(k, q) in lost:
+                        q += way
+                    end = q if way > 0 else q + 1
+                    if end != n and building.BUMP[0] - 1e-9 <= abs(at[end] - at[n]) < LEAST - 1e-9:
+                        far[k] = end
+                for k in sorted(far):
+                    if out and out[-1][:2] == (d, n) and out[-1][3] == k and out[-1][4] == far[k]:
+                        out[-1] = (*out[-1][:3], k + 1, far[k])
+                    else:
+                        out.append((d, n, k, k + 1, far[k]))
+    return out
 
 
 def _name(storey: int) -> str:
@@ -270,7 +301,7 @@ def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual")
 
     marks: list[dict[str, Any]] = []
     first = [s for s in range(1, len(plans) + 1) if many or s == 1]
-    rooms, step = [], 0.0
+    rooms, step, bumps = [], 0.0, []
     for s, plan in enumerate(read, 1):
         cells, moved, most = _straighten(xs, ys, plan.cells)
         if rooms and many:
@@ -282,6 +313,7 @@ def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual")
             raise SketchError(f"The rooms on the {_name(s)} are too small to put columns round them. Draw them larger: one small square is 1 m.",
                               [plan.middle(e) for e in plan.outline()], s)
         rooms.append(cells)
+        bumps.append(_bumps(xs, ys, plan.cells, cells))
         step = max(step, most)
         if s in first:
             marks += [{"storey": s, "at": list(m)} for m in moved]
@@ -289,10 +321,19 @@ def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual")
     tall = {c: max(s for s in range(1, floors + 1) if c in rooms[s - 1]) for c in set().union(*rooms)}
     under = {(*c, s) for c, h in tall.items() for s in range(1, h) if c not in rooms[s - 1]}
     walls = {e for plan in read for e in plan.inner()} | {e for plan in read for e in plan.outline()}
-    got = layout.arrange(xs, ys, tall, under, {e for e in walls if any(c in tall for c in read[0]._sides(e))}, spacing)
+    got = layout.arrange(xs, ys, tall, under, {e for e in walls if any(c in tall for c in read[0]._sides(e))}, spacing,
+                         ends=[{(xs if d == "x" else ys)[k] for rows in bumps for d2, _, a, z, _ in rows if d2 == d for k in (a, z)} for d in "xy"])
     gx, gy = got.pop("lines")
     if max(len(gx), len(gy)) - 1 > building.MAX_BAYS:
         raise SketchError("This plan has too many different wall lines for now. Line up walls that nearly face each other, or draw a smaller part.")
+    hung = []
+    for s, rows in enumerate(bumps, 1):
+        for d, n, a, z, end in rows:
+            at, along, g_at, g_along = (ys, xs, gy, gx) if d == "x" else (xs, ys, gx, gy)
+            line, out = g_at.index(at[n]), round(abs(at[end] - at[n]), 3)
+            for k in range(g_along.index(along[a]), g_along.index(along[z])):
+                hung.append([d, k, line, s, out] if d == "x" else [d, line, k, s, out])
+    spare = [sum(plan.area(c) for c in kept - plan.cells) for plan, kept in zip(read, rooms)]
     # Inner walls only count as weight. One figure covers all floors, so the heaviest is used.
     lengths = [sum(plan.length(e) for e in plan.inner()) for plan in read]
     inner = max(length / sum(map(plan.area, plan.cells)) for length, plan in zip(lengths, read))
@@ -323,14 +364,16 @@ def structure(plans: list[list[list[float]]], spacing: layout.Spacing = "usual")
     if shut:
         why.append(f"{_some(shut, 'gap')} in the outside walls {'was' if shut == 1 else 'were'} closed. Check the amber circles.")
     if step:
-        why.append(f"The outside wall steps in or out by less than {LEAST:g} m in places. Columns that close cannot be built, so there the wall is taken as straight. Check the amber circles.")
+        why.append(f"The outside wall steps in or out by less than {LEAST:g} m in places. Columns that close cannot be built, so the beams run straight there. "
+                   + ("The floor still goes out to the wall you drew: the slab sticks out past the beam and carries it. " if hung else "")
+                   + (f"Narrow notches are closed, which adds {max(spare):.1f} m² of floor. " if max(spare) > 0.05 else "") + "Check the amber circles.")
     if any(plan.apart() for plan in read):
         why.append("Some walls do not close off a room, so they were left out. Check the amber circles.")
-    return {"changes": {**got, "splits": [], "partitions": [], "inner": round(inner, 3), "balconies": [], "sizes": {}},
+    return {"changes": {**got, "splits": [], "partitions": [], "inner": round(inner, 3), "balconies": [], "bumps": hung, "sizes": {}},
             "origin": [gx[0], gy[0]], "why": why, "marks": marks,
             "frame": {"xs": gx, "ys": gy, "tall": [[i, j, next((h for a, b, h in got["off"] if (a, b) == (i, j)), floors)]
                                                    for i in range(len(gx) - 1) for j in range(len(gy) - 1) if [i, j, 0] not in got["off"]],
-                      "open": got["open"], "columns": columns, "beams": pieces}}
+                      "open": got["open"], "bumps": hung, "columns": columns, "beams": pieces}}
 
 
 def _spans(columns, beams) -> list[float]:

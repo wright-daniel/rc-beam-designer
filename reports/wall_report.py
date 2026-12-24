@@ -17,9 +17,9 @@ from reports.slab_calc_steps import _section, _why
 
 def build_wall_calc_steps(i: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
     g, first = r["geometry"], r["rows"][0]
-    H, q, hw = g["H"], i.get("surcharge") or 0.0, i.get("water") or 0.0
+    H, q, hw = g["H"], i.get("surcharge") or 0.0, r["water"]
     parts = [f"0.5 x {_n(r['ka'], 3)} x {_n(i['gamma'], 1)} x {_n(H, 2)}^2"] + ([f"{_n(r['ka'], 3)} x {_n(q, 1)} x {_n(H, 2)} for the load behind"] if q else []) + \
-        ([f"water {_n(hw, 2)} m high, with the earth in it at its floating weight"] if hw else [])
+        ([f"water {_n(hw, 2)} m high" + (" (what the drains leave)" if i.get("drain") == "yes" else "") + ", with the earth in it at its floating weight"] if hw else [])
     steps = [
         _why(_step("Share of the earth's weight that pushes sideways", "Ka = (1 - sin phi) / (1 + sin phi)", f"phi = {_n(i['phi'], 0)} deg", r["ka"], "", "Rankine"),
              "Loose earth leans on the wall. The better its grains hold together, the less it pushes."),

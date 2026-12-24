@@ -59,8 +59,8 @@ def test_no_load_gets_lost_on_odd_plans():
         assert building.validate(b) == []
         r = building.loads(b)
         assert r["back"] == []
-        area = r["total"]["area"] / 2
-        assert sum(c["footing"]["live"] for c in r["columns"]) == pytest.approx(area * (2 + 1.5), rel=1e-3)
+        area = sum(x * y for i, x in enumerate(b["xs"]) for j, y in enumerate(b["ys"]) if [i, j, 0] not in b["off"])
+        assert sum(c["footing"]["live"] for c in r["columns"]) == pytest.approx(area * (2 + 1.5) + sum(3 * x["out"] * x["length"] for x in r["balconies"]), rel=1e-3)
         rooms = [s for s in r["slabs"] for a in s["areas"] if a["level"] == 1]
         assert sum(s["lx"] * s["ly"] for s in rooms) == pytest.approx(area, rel=1e-3)
         assert max(s["lx"] for s in rooms) <= building.WIDEST + 1e-9

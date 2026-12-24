@@ -7,7 +7,8 @@ Inputs: lx, ly (short and long effective span, m), D, cover, barDia (short
 span), distBarDia (long span and distribution), fck, fy, floorFinish and
 liveLoad (kN/m2, unfactored; the slab's own weight is added), exposure, and
 the edges:
-- cantilever: True for a slab fixed along one edge and projecting lx.
+- cantilever: True for a slab fixed along one edge and projecting lx. edgeLoad
+  (kN/m): a wall or railing along its free edge.
 - longEdges, shortEdges: how many of the two long / two short edges carry on
   into a neighbouring slab (0, 1 or 2).
 - cornersFree: True if nothing holds the corners down.
@@ -109,6 +110,8 @@ def validate(i: dict[str, Any]) -> list[dict[str, str]]:
             err(k, "Choose 0, 1 or 2 edges")
     if i.get("exposure") and i["exposure"] not in EXPOSURE:
         err("exposure", "Unknown exposure")
+    if (i.get("edgeLoad") or 0) < 0:
+        err("edgeLoad", "The load along the edge must be 0 or more")
     if not e and i["D"] - i["cover"] - i["barDia"] - i["distBarDia"] / 2 < 40:
         err("D", "The slab is too thin for this cover and these bars")
     return e
@@ -165,6 +168,7 @@ def _loads(i: dict[str, Any]) -> dict[str, float]:
     sw = 25.0 * i["D"] / 1000
     dead = sw + i["floorFinish"]
     return {"selfWeight": sw, "floorFinish": i["floorFinish"], "dead": dead, "live": i["liveLoad"],
+            "edge": (i.get("edgeLoad") or 0.0) if i.get("cantilever") else 0.0,
             "wd": 1.5 * dead, "wl": 1.5 * i["liveLoad"], "wu": 1.5 * (dead + i["liveLoad"])}
 
 
@@ -192,8 +196,9 @@ def design_slab_panel(inputs: dict[str, Any]) -> dict[str, Any]:
 
     if i.get("cantilever"):
         kind, basic = "cantilever", 7
-        vu = w["wu"] * lx
-        strips.append(_strip("top", "Top, over the support", "top", "short", w["wu"] * lx * lx / 2, d, phi, i, ast_min,
+        pu = 1.5 * w["edge"]
+        vu = w["wu"] * lx + pu
+        strips.append(_strip("top", "Top, over the support", "top", "short", w["wu"] * lx * lx / 2 + pu * lx, d, phi, i, ast_min,
                              lim_main(d)))
         strips.append(_strip("dist", "Distribution bars", "top", "long", 0.0, d2, phi2, i, ast_min, lim_dist,
                              "distribution"))

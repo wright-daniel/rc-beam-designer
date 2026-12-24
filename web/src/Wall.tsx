@@ -8,7 +8,7 @@ import type { Form, PageProps } from './shared'
 import { NumberField, SelectField } from './ui'
 
 const DEFAULTS: Form = {
-  height: '3', depth: '1', earth: 'sand', gamma: '18', phi: '30', mu: '0.5', sbc: '200', surcharge: '5', water: '', zone: '', length: '',
+  height: '3', depth: '1', earth: 'sand', gamma: '18', phi: '30', mu: '0.5', sbc: '200', surcharge: '5', water: '', drain: '', zone: '', length: '',
   stem: '', base: '', B: '', toe: '', key: '', fck: '25', fy: '500', cover: '50', exposure: 'moderate',
 }
 
@@ -24,7 +24,7 @@ function toInput(f: Form): WallInput {
   const num = (k: string) => (f[k] === '' ? undefined : Number(f[k]))
   return {
     height: Number(f.height), depth: Number(f.depth), gamma: Number(f.gamma), phi: Number(f.phi), mu: Number(f.mu), sbc: Number(f.sbc),
-    surcharge: num('surcharge'), water: num('water'), zone: f.zone || undefined, length: num('length'),
+    surcharge: num('surcharge'), water: num('water'), drain: f.water && f.drain === 'yes' ? 'yes' : undefined, earth: f.earth, zone: f.zone || undefined, length: num('length'),
     stem: num('stem'), base: num('base'), B: num('B'), toe: num('toe'), key: num('key'),
     fck: Number(f.fck), fy: Number(f.fy), cover: Number(f.cover), exposure: (f.exposure || undefined) as WallInput['exposure'],
   }
@@ -60,7 +60,10 @@ function Fields({ form, set, errors }: FieldsProps) {
       <fieldset>
         <legend>What pushes on it</legend>
         <NumberField name="surcharge" label="Load on the ground behind" unit="kN/m²" optional hint="5 for people, 10 or more for vehicles" error={errors.surcharge} {...p} />
-        <NumberField name="water" label="Water behind the wall" unit="m" optional hint="Height above the underside. Empty if it drains away" error={errors.water} {...p} />
+        <NumberField name="water" label="Water behind the wall" unit="m" optional hint="Height above the underside. Empty if none can collect" error={errors.water} {...p} />
+        {form.water && (
+          <SelectField name="drain" label="Drains behind the wall" options={['yes']} render={() => 'Gravel, cloth and weep holes'} allowBlank="None" error={errors.drain} {...p} />
+        )}
         <div className="wide">
           <SelectField name="zone" label="Earthquake zone" options={['II', 'III', 'IV', 'V']} render={(o) => `Zone ${o}`} allowBlank="Leave earthquakes out" error={errors.zone} {...p} />
         </div>
@@ -104,6 +107,7 @@ function Summary({ data }: { data: WallResponse }) {
         <div><dt>Safety against tipping</dt><dd>{fmt(tip.provided, 2)} times (at least {fmt(tip.required, 2)})</dd></div>
         <div><dt>Safety against sliding</dt><dd>{fmt(slide.provided, 2)} times (at least {fmt(slide.required, 2)})</dd></div>
         <div><dt>Highest soil pressure</dt><dd>{fmt(r.pressure.high, 0)} of {fmt(data.input.sbc, 0)} kN/m²</dd></div>
+        {data.input.drain === 'yes' && <div><dt>Water left by the drains</dt><dd>{fmt(r.water, 2)} m of {fmt(data.input.water ?? 0, 2)} m, and the wall holds it</dd></div>}
         <div><dt>For every metre of wall</dt><dd>{fmt(r.concrete, 2)} m³ concrete, about {fmt(r.steel, 0)} kg steel</dd></div>
       </dl>
     </section>

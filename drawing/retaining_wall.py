@@ -30,7 +30,7 @@ def render_wall(i: dict[str, Any], r: dict[str, Any]) -> str:
     # gravel behind the wall
     out.append(f'<rect x="{X(back):.1f}" y="{Y(H) + 0.3 * k:.1f}" width="{max(0.3 * k, 5):.1f}" height="{(g["hs"] - 0.3) * k:.1f}" fill="#cfd3d8"/>')
     out += [_line(X(back), Y(H), right, Y(H), 1.2, "#7a5a2e"), _line(x0 - 40, Y(i["depth"]), X(g["toe"]), Y(i["depth"]), 1.2, "#7a5a2e")]
-    hw = i.get("water") or 0.0
+    hw = r["water"]
     if hw:
         out += [f'<line x1="{X(back):.1f}" y1="{Y(hw):.1f}" x2="{right:.1f}" y2="{Y(hw):.1f}" stroke="{BLUE}" stroke-width="1.4" stroke-dasharray="6 3"/>', _text(right - 6, Y(hw) - 5, "water", 11, "end")]
     shape = [(0, 0), (g["toe"], 0)] + ([(g["toe"], -key), (back, -key)] if key else []) + [(back, 0), (B, 0), (B, base), (back, base), (back, H), (front_top, H), (g["toe"], base), (0, base)]

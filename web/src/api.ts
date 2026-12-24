@@ -42,6 +42,10 @@ export interface EarthquakeInput {
 
 interface Numbers { required: number | null; provided: number | null; unit?: string }
 
+/** Why a search ended without an answer. search: stopped early. limit: nothing within the sizes allowed.
+ *  missing: something is not known yet. judgement: an engineer must decide. unsupported: the app cannot design it. */
+export interface Outcome { kind: 'search' | 'limit' | 'missing' | 'judgement' | 'unsupported'; text: string; governing?: string[]; needs?: string[] }
+
 /** Form fields to change, by name. */
 export type Changes = Record<string, number | string>
 
@@ -50,9 +54,18 @@ export interface Suggestions {
   options: {
     title: string; changes: Changes; cost: number | null; caution: string | null
     why: { topic: string; name: string; text: string | null; before: Numbers; after: Numbers | null }[]
+    /** Cost against the design as it is now, in rupees. */
+    more: number | null
+    /** [what, now, then] for each size that changes. */
+    rows: [string, string, string][]
+    /** What still has to be settled by someone else. */
+    open: string[]
+    /** How many checks it passes; null if something is left to settle on site. */
+    checks: number | null
   }[]
   costNote: string
   none: string | null
+  outcome: Outcome | null
 }
 
 export interface Check {
@@ -246,6 +259,8 @@ export interface WallInput {
   sbc: number
   surcharge?: number
   water?: number
+  drain?: 'yes'
+  earth?: string
   zone?: string
   length?: number
   fck: number
@@ -280,6 +295,8 @@ export interface WallResult {
   along: WallBars
   baseAlong: WallBars
   pressure: { high: number; low: number }
+  /** Water it is designed for, m above the underside. */
+  water: number
   concrete: number
   steel: number
   cost: number
@@ -298,6 +315,8 @@ export interface SlabInput {
   floorFinish: number
   liveLoad: number
   cantilever?: boolean
+  /** Wall or railing along the free edge of a cantilever, kN/m. */
+  edgeLoad?: number
   longEdges?: number
   shortEdges?: number
   cornersFree?: boolean
@@ -391,7 +410,7 @@ export interface BeamResponse extends DesignResponse {
 /** A regular building on a column grid (building.py). Gaps in m; `off` lists rooms with fewer storeys ([i, j, storeys]), `sizes` the members sized by hand (mm). */
 export interface BuildingInput {
   xs: number[]; ys: number[]; off: number[][]; footDepth: number
-  open: number[][]; splits: (number | string)[][]; partitions: number[][]; balconies: (number | string)[][]
+  open: number[][]; splits: (number | string)[][]; partitions: number[][]; balconies: (number | string)[][]; bumps: (number | string)[][]
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
   heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
@@ -419,7 +438,7 @@ export type BuildingBeam = FrameBeam | RoomBeam
 export interface Idea { title: string; why: string; set: Partial<BuildingInput> }
 
 /** Grid lines in m on the paper. tall: [i, j, storeys] for each bay with a frame. beams: pieces between grid lines, columns: [x, y] in m. */
-export interface Frame { xs: number[]; ys: number[]; tall: [number, number, number][]; open: [number, number, number][]; columns: Spot[]; beams: ['x' | 'y', number, number][] }
+export interface Frame { xs: number[]; ys: number[]; tall: [number, number, number][]; open: [number, number, number][]; columns: Spot[]; beams: ['x' | 'y', number, number][]; bumps: ['x' | 'y', number, number, number, number][] }
 export interface Sketched { changes: Partial<BuildingInput>; origin: [number, number]; why: string[]; marks: { storey: number; at: number[] }[]; frame: Frame }
 export interface ColumnChoice { columns: number; spacing: number[] }
 export type Spacing = 'usual' | 'fewer' | 'closer'
@@ -484,13 +503,18 @@ export interface GroundBeam {
   wall: number; dead: number
 }
 
-/** A change that was tried on the whole building. left: parts that would still need attention. */
-export interface FixOption { title: string; why: string; set: Partial<BuildingInput>; left: number; change: string }
+/** A change that was tried on the whole building. left: parts that would still need attention.
+ *  more: cost against now, in rupees. rows: [what, now, then]. open: what the change does not settle. */
+interface Tried { set: Partial<BuildingInput>; left: number; change: string; cost: number; more: number; rows: [string, string, string][]; open: string[] }
+export interface FixOption extends Tried { title: string; why: string }
+/** Changes that together leave the fewest problems. */
+export interface FixPlan extends Tried { steps: string[]; whys: string[]; still: string[] }
 export interface Fixes {
   before: number
-  issues: { title: string; why: string; part: { kind: Part['kind']; id: string }; options: FixOption[] }[]
-  /** The changes that together leave the fewest problems. */
-  plan: { set: Partial<BuildingInput>; steps: string[]; left: number; change: string; still: string[] } | null
+  issues: { title: string; why: string; part: { kind: Part['kind']; id: string }; options: FixOption[]; outcome?: Outcome }[]
+  /** The best plan, and all the plans to choose from, best first. */
+  plan: FixPlan | null
+  plans: FixPlan[]
 }
 
 export interface BuildingDesign { loads: BuildingLoads; parts: Part[]; todo: { name: string; done: boolean; text: string }[] }
@@ -510,7 +534,7 @@ export interface BuildingLoads {
   back: string[]
   slabs: { id: string; bay: Spot; areas: { level: number; room: [Spot, Spot] }[]; cut: boolean; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes; strip?: [number, number]; levels?: number[] }[]
   beams: BuildingBeam[]
-  balconies: (Load & { id: string; from: Spot; to: Spot; storey: number; out: number; length: number; D: number; limit: number; send: Changes })[]
+  balconies: (Load & { id: string; from: Spot; to: Spot; storey: number; out: number; length: number; D: number; limit: number; bump: 'wall' | 'roof' | null; send: Changes })[]
   columns: { id: string; at: Spot; size: number; auto: number; mine: boolean; small: boolean; storeys: (Load & { level: number })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]
   earthquake: { weight: number; zone: string; x: { force: number; share: number }; y: { force: number; share: number } }
   total: Load & { area: number; perArea: number; concrete: number }

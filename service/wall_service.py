@@ -27,7 +27,9 @@ def wall_response(request: dict[str, Any]) -> dict[str, Any]:
     i, r = run_wall(request)
     notes = [("Soil", "The strength, weight and slope angle of the soil must come from a soil report."),
              ("Drainage", "Put a layer of gravel behind the wall and 75 to 100 mm weep holes 1.5 m apart, just above the ground in front. "
-                          + ("The wall is designed for the water you entered." if i.get("water") else "This design counts on it: water trapped behind the wall can more than double the push.")),
+                          + (f"The wall is designed for the {r['water']:.2f} m of water the drains leave, not for a dry wall. Put filter cloth around the gravel, slope the pipes "
+                             "down to the front, close the ground above with 300 mm of clay, and clean the holes before every monsoon." if i.get("water") and i.get("drain") == "yes" else
+                             "The wall is designed for the water you entered." if i.get("water") else "This design counts on it: water trapped behind the wall can more than double the push.")),
              ("Building it", "Fill behind the wall only when the concrete is strong, in thin layers, and keep heavy machines away from it. Leave a joint through the wall every 20 to 30 m.")]
     if r["key"]:
         notes.append(("Building it", "Cast the key straight against undisturbed ground, and never dig away the earth in front of the wall."))

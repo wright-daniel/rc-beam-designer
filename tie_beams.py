@@ -32,6 +32,7 @@ from code_limits import _check
 from database import get_development_length, get_tau_c_max, get_xu_max_ratio, interpolate_tau_c
 
 COVER = 50  # mm, in contact with soil, IS 456 Cl. 26.4.2.2
+ROOM = 50  # mm, stirrups at the ends: a quarter of the depth is asked there, and 20 mm stones still pass between them
 LEAST = 0.05  # of the larger column load, whatever the earthquake
 SOFT = ("softClay", "blackCotton", "fill", "looseSand")
 BARS = [(n, dia) for dia in (12, 16, 20, 25) for n in range(2, 8)]
@@ -149,7 +150,7 @@ def _try(i: dict[str, Any], n: int, dia: int, legs: int, link: int) -> dict[str,
     close = _step(min(raw, d / 4, 6 * dia, 100)) if i["ductile"] else wide
     if i["ductile"]:
         wide = _step(min(raw, d / 2))
-    c["links"] = _check("Room between stirrups to place the concrete", "Stirrup spacing", 75, close, close >= 75, "mm", "\u2265", None, "Use a larger beam or thicker stirrups.", fail="DETAILING REQUIRED")
+    c["links"] = _check("Room between stirrups to place the concrete", "Stirrup spacing", ROOM, close, close >= ROOM, "mm", "\u2265", None, "Use a larger beam or thicker stirrups.", fail="DETAILING REQUIRED")
 
     # Sagging, continuous over the columns.
     pt = 100 * each / (b * d)

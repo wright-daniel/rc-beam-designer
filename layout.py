@@ -193,10 +193,11 @@ def _snapped(boxes: list[Box], fixed: tuple[list[float], list[float]]) -> list[B
 
 
 def arrange(xs: list[float], ys: list[float], tall: dict[Cell, int], opened: set[tuple[int, int, int]], inner: set[Edge], spacing: Spacing = "usual",
-            zone: str = "V") -> dict[str, Any]:
+            zone: str = "V", ends=((), ())) -> dict[str, Any]:
     """xs, ys: positions of lines through every turn of the outlines and every
     inner wall, m. tall: storeys over each cell. opened: (i, j, storey) without
-    walls. Returns the fields of building.py, with the beams and columns to show."""
+    walls. ends: positions in xs and ys that need a line but no beam, where a
+    balcony ends. Returns the fields of building.py, with the beams and columns to show."""
     cells = {c for c, h in tall.items() if h}
     top = max(tall.values())
     walls: set[Edge] = set()
@@ -224,7 +225,7 @@ def arrange(xs: list[float], ys: list[float], tall: dict[Cell, int], opened: set
         new = _divide(box, spacing, lines, known)
         known |= {(x, y) for a, b, c, d in new for x, y in ((a, b), (c, b), (a, d), (c, d))}
         slabs += new
-    needed = tuple(sorted({at[n[k]] for n in turns}) for k, at in enumerate((xs, ys)))
+    needed = tuple(sorted({at[n[k]] for n in turns} | set(ends[k])) for k, at in enumerate((xs, ys)))
     slabs = _snapped(slabs, needed)
     return _grid(xs, ys, needed, slabs, tall, opened, spacing, zone)
 
