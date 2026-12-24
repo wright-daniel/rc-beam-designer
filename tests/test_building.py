@@ -35,7 +35,8 @@ def test_every_load_reaches_the_ground(change):
             dead += m["span"] * (tall_of(s) - m["D"] / 1000) * (inner if s <= ks[0] else outer)
         if ks[0] < ks[1]:
             dead += m["span"] * inner * B.PARAPET  # round the upper roof
-        dead += m["span"] * (ks[1] * 25 * m["b"] / 1000 * (m["D"] / 1000 - t) + B.TIE_BEAM)
+        dead += m["span"] * ks[1] * 25 * m["b"] / 1000 * (m["D"] / 1000 - t)
+    dead += sum(t["own"] * t["span"] for t in r["ties"])
     dead += sum(25 * (c["size"] / 1000) ** 2 * c["run"] + 25 * (c["size"] / 1000) ** 2 * 1.5 for c in r["columns"])  # and 1.5 m below ground
     assert r["total"]["live"] == pytest.approx(live)
     assert r["total"]["dead"] == pytest.approx(dead)
@@ -211,7 +212,8 @@ def test_ideas_work_when_applied():
 def frame_weight(r, b):
     """What the sizes themselves weigh, so that buildings with other beams can be compared."""
     beams = sum(x["own"] * m["span"] for m in r["beams"] for x in m["levels"])
-    return beams + sum(25 * (c["size"] / 1000) ** 2 * (c["run"] + b["footDepth"]) for c in r["columns"])
+    ties = sum(t["own"] * t["span"] for t in r["ties"])
+    return beams + ties + sum(25 * (c["size"] / 1000) ** 2 * (c["run"] + b["footDepth"]) for c in r["columns"])
 
 
 @pytest.mark.parametrize("change", [
@@ -224,8 +226,7 @@ def test_nothing_gets_lost_when_a_part_is_taken_out(change):
     c, plain = make(**{**grid, "zone": "III", **change, "goneColumns": [], "goneBeams": []})
     assert r["back"] == [] and r["total"]["live"] == pytest.approx(plain["total"]["live"])
     slabs = lambda q: 25 * q["slab"] / 1000 * q["total"]["area"]  # noqa: E731
-    ties = sum(B.TIE_BEAM * 3.5 for d, i, j, s in change.get("goneBeams", []) if s == 1)  # where no beam runs over it, there is no tie beam either
-    assert r["total"]["dead"] - frame_weight(r, b) - slabs(r) == pytest.approx(plain["total"]["dead"] - frame_weight(plain, c) - slabs(plain) - ties)
+    assert r["total"]["dead"] - frame_weight(r, b) - slabs(r) == pytest.approx(plain["total"]["dead"] - frame_weight(plain, c) - slabs(plain))
 
 
 def test_long_beam_by_hand():

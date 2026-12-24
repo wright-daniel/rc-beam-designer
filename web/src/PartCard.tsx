@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { partAdvice } from './api'
-import type { BuildingBeam, BuildingLoads, Changes, EconomyData, Member, Part, Suggestions } from './api'
+import type { BuildingBeam, BuildingLoads, Changes, EconomyData, GroundBeam, Member, Part, Stair, Suggestions, Wall } from './api'
 import { NEW_BALCONY, cutRange, floorName, piecesOf, roomAt, sizeOf } from './grid'
-import type { Grid, Pick } from './grid'
+import type { Grid, Pick, StairWish } from './grid'
 import { FootingSection } from './FootingSection'
+import { StairSection } from './StairSection'
 import type { Edit } from './Plan'
 import { fmt } from './shared'
 import type { Form } from './shared'
@@ -202,11 +203,89 @@ function Remove({ options, onTry, onDo }: { options: { text: string; grid: Grid;
   )
 }
 
+const WALLS: Record<Wall, string> = { top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right' }
+
+/** A number that is used once it is typed in full: at Enter, or on leaving the box. */
+function LateBox({ value, onDone, ...box }: { label: string; value: number; low: number; high: number; placeholder: string; onDone: (v: number) => void }) {
+  const [typed, setTyped] = useState(value)
+  const done = () => { if (typed !== value) onDone(typed) }
+  return <div onBlur={done} onKeyDown={(e) => { if (e.key === 'Enter') done() }}><NumberBox {...box} value={value || null} onChange={(v) => setTyped(v ?? 0)} /></div>
+}
+
+function StairCard({ stair, loads, grid, level, part, onStair, onDelete }: {
+  stair: Stair; loads: BuildingLoads; grid: Grid; level: number; part?: Part; onDelete: () => void
+  onStair: (st: Stair, on: number[], wish: StairWish, label: string) => Promise<boolean>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [tries, setTries] = useState(0)
+  const levels = stair.levels.map((l) => l.level)
+  const g = (stair.levels.find((l) => l.level === level) ?? stair.levels[0]).geometry
+  const wish = grid.stairs[`${stair.bay.join(',')},${levels[0]}`]
+  if (!wish) return null
+  const name = stair.id.replace('/u', '')
+  const dog = stair.kind === 'dog'
+  const high = grid.floors
+  const roof = levels.includes(high)
+  async function change(to: Partial<StairWish>, label: string, on = levels) {
+    setBusy(true)
+    try { await onStair(stair, on, { ...wish, ...to }, `Stair in ${name}: ${label}`) } finally { setBusy(false); setTries((n) => n + 1) }
+  }
+  const flat = stair.end === 'top' || stair.end === 'bottom'
+  return (
+    <section className="card part">
+      <h2>{part?.title ?? 'Stair'} in room {name}</h2>
+      <p className="row-note">{g.risers} steps of {fmt(g.rise * 1000, 0)} mm up and {fmt(g.tread * 1000, 0)} mm deep, {fmt(g.width, 2)} m wide, {levels.length > 1 ? `from the ${floorName(levels[0]).toLowerCase()} floor up ${levels.length} floors` : `up from the ${floorName(levels[0]).toLowerCase()} floor`}. The floor above has an opening of {fmt(stair.zone, 2)} × {fmt(stair.run, 2)} m.</p>
+      <Result part={part} />
+      <StairSection stair={stair} shape={g} />
+      <div className="size-boxes" key={tries}>
+        <label>Kind
+          <select disabled={busy} value={stair.kind} onChange={(e) => change({ kind: e.target.value as StairWish['kind'], landing: 0 }, e.target.value === 'dog' ? 'dog-legged' : 'straight')}>
+            <option value="dog">Dog-legged, turns half-way</option>
+            <option value="straight">Straight</option>
+          </select>
+        </label>
+        <label>{dog ? 'Half-way landing at' : 'Foot at'}
+          <select disabled={busy} value={stair.end} onChange={(e) => change({ end: e.target.value as Wall }, `${WALLS[e.target.value as Wall].toLowerCase()} wall`)}>
+            {(Object.keys(WALLS) as Wall[]).map((w) => <option key={w} value={w}>{WALLS[w]} wall</option>)}
+          </select>
+        </label>
+        <label>{dog ? 'First flight on the' : 'Along the'}
+          <select disabled={busy} value={stair.side} onChange={(e) => change({ side: Number(e.target.value) as 0 | 1 }, 'other side')}>
+            <option value={0}>{flat ? 'Left' : 'Top'}</option>
+            <option value={1}>{flat ? 'Right' : 'Bottom'}</option>
+          </select>
+        </label>
+        <LateBox label="Width" value={wish.width} low={0.8} high={4} placeholder={`Auto, ${fmt(g.width, 2)}`} onDone={(v) => change({ width: v }, v ? `${v} m wide` : 'automatic width')} />
+        {g.landing > 0 && <LateBox label="Landing" value={wish.landing} low={0.8} high={4} placeholder={`Auto, ${fmt(g.landing, 2)}`} onDone={(v) => change({ landing: v }, v ? `landing ${v} m deep` : 'automatic landing')} />}
+        {!roof && levels.includes(high - 1) && <button type="button" className="secondary" disabled={busy} onClick={() => change({}, 'goes on to the roof', [...levels, high])}>Go on to the roof</button>}
+        <button type="button" className="secondary danger" disabled={busy} onClick={onDelete}>Remove the stair</button>
+      </div>
+      <p className="row-note">Empty boxes are automatic. {stair.whole ? 'It takes the whole room.' : 'The rest of the room keeps its floor, with a beam along the open side.'} Its weight goes to that beam{dog ? ', to a beam under the half-way landing and on to the two columns there' : ' and to the beam or strip of concrete at its foot'}.
+        {loads.stairs.length > 0 && ' In an earthquake a stair also acts as a brace, which an engineer must check.'}</p>
+    </section>
+  )
+}
+
+function TieCard({ tie, part, onSize, onDelete }: { tie: GroundBeam; part?: Part; onSize: (id: string, size: number[] | null) => void; onDelete: () => void }) {
+  const forces = part?.forces
+  return (
+    <section className="card part">
+      <h2>{tie.name} {tie.id.replace('/t', '')}</h2>
+      <p className="row-note">{tie.why} {fmt(tie.span, 2)} m long. {tie.kind === 'plinth' ? 'Its top is level with the ground.' : `It lies just above the footings${part?.levels ? `, with its top ${fmt(-part.levels.top, 2)} m below the ground` : ''}.`}</p>
+      <Result part={part} />
+      {forces && <p className="row-note">With load factors: bending {fmt(forces.sag, 0)} kN·m in the span and {fmt(forces.hog, 0)} kN·m at the columns, shear {fmt(forces.shear, 0)} kN{forces.axial ? `, and a pull or push of ${fmt(forces.axial, 0)} kN in an earthquake` : ''}.</p>}
+      <SizeRow id={tie.id} lists={[WIDTHS, DEPTHS]} names={['Width', 'Depth']} size={[tie.b, tie.D]} auto={tie.auto} mine={tie.mine} onSize={onSize} />
+      <div className="size-boxes"><button type="button" className="secondary danger" onClick={onDelete}>Take this beam out</button></div>
+    </section>
+  )
+}
+
 /** The chosen part: its load, size, checks and advice, and the way to its design page. */
-export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize, onSizes, onUse, onGrid, onTry }: {
+export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize, onSizes, onUse, onGrid, onTry, onStair, onDelete }: {
   loads: BuildingLoads; grid: Grid; picked: Pick | null; level: number; parts: Parts; pro: boolean; open: (to: Member, send: Changes, name: string) => void
   onSize: (id: string, size: number[] | null) => void; onSizes: (ids: string[], size: number[]) => void
   onUse: (u: { id?: string; size?: number[]; form?: Form }, label: string) => void; onGrid: Edit; onTry: (grid: Grid, label: string) => Promise<Trial>
+  onStair: (st: Stair, on: number[], wish: StairWish, label: string) => Promise<boolean>; onDelete: () => void
 }) {
   const balcony = picked?.kind === 'balcony' ? loads.balconies.find((b) => b.id === picked.id && b.storey === level) : undefined
   const slab = picked?.kind === 'slab' ? loads.slabs.find((s) => s.id === picked.id) : undefined
@@ -239,15 +318,20 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
       </section>
     )
   }
+  const stair = picked?.kind === 'stair' ? loads.stairs.find((s) => s.id === picked.id) : undefined
+  if (stair) return <StairCard key={stair.id} stair={stair} loads={loads} grid={grid} level={level} part={parts.get(partKey('stair', stair.id))} onStair={onStair} onDelete={onDelete} />
+  const tie = picked?.kind === 'tie' ? loads.ties.find((t) => t.id === picked.id) : undefined
+  if (tie) return <TieCard tie={tie} part={parts.get(partKey('tie', tie.id))} onSize={onSize} onDelete={onDelete} />
   if (!slab && !beam && !column) {
     return (
       <section className="card empty part">
         <h2>Tap any part</h2>
-        <p>Tap a slab, beam or column on the plan or in 3D to see its load and its checks, change its size, or take it out.</p>
+        <p>Tap a slab, beam, column or stair on the plan or in 3D to see its load and its checks, change its size, or take it out.</p>
       </section>
     )
   }
   const inner = beam && 'bay' in beam ? beam : undefined
+  const byStair = inner && loads.stairs.some((s) => String(s.bay) === String(inner.bay))
   const frame = beam && 'from' in beam ? beam : undefined
   const room = inner?.id.replace('/s', '')
   const cutKey = inner ? `${inner.bay.join(',')},${level}` : ''
@@ -269,7 +353,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
   }] : []
   return (
     <section className="card part">
-      <h2>{slab ? `Slab ${slab.id}` : inner ? `Extra beam in room ${room}` : beam ? `Beam ${beam.id}` : `Column ${column!.id}`}</h2>
+      <h2>{slab ? `Slab ${slab.id}` : inner ? `${byStair ? 'Beam at the stair' : 'Extra beam'} in room ${room}` : beam ? `Beam ${beam.id}` : `Column ${column!.id}`}</h2>
       <p className="row-note">
         {slab && `${slab.cut ? 'Larger half ' : ''}${fmt(slab.lx, 2)} × ${fmt(slab.ly, 2)} m, ${loads.slab} mm thick`}
         {beam && `${fmt(beam.span, 2)} m long${inner ? '. It rests on the beams at its ends, not on columns.' : frame?.long ? '. Other beams rest on it.' : ''}`}

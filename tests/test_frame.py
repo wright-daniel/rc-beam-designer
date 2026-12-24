@@ -164,7 +164,10 @@ def test_the_top_storey_is_looked_at_too():
     corner = next(c for c in r["columns"] if c["id"] == "A1")
     forms = building_design._column_forms(b, r, corner)
     assert [f["storey"] for f in forms] == [1, 2]
-    assert forms[0]["height"] > forms[1]["height"]
+    assert forms[0]["height"] == forms[1]["height"]  # plinth beams hold the lowest one at the ground both ways
+    bare = building_design._building_loads({**b, "ties": "own"})
+    free = building_design._column_forms(b, bare, next(c for c in bare["columns"] if c["id"] == "A1"))
+    assert free[0]["height"] == pytest.approx(forms[0]["height"] + bare["footDepth"])
     assert all(f["eqOrdinary"] == "yes" for f in forms)
 
 

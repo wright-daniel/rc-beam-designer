@@ -25,10 +25,13 @@ Earthquake (IS 1893 Part 1:2016)
   with 30% of the other direction at the same time (Cl. 6.3.2.2).
 - Sideways movement of a storey at most 0.004 of its height (Cl. 7.11.1).
 - Columns are fixed at the footing, so the lowest ones are as long as the
-  ground storey and the footing depth together. Help from the soil and the tie
-  beams at ground level is not counted, which is on the safe side.
+  ground storey and the footing depth together. Help from the soil is not
+  counted, which is on the safe side.
+- Plinth beams between two columns are part of the frame at ground level: they
+  bend with the columns, and share in the earthquake. Foundation tie beams lie
+  where the columns are fixed, so they do not change it.
 
-Not covered: stairs, lift walls, wind, the stiffness of brick walls, floors
+Not covered: stairs as braces (only their weight), lift walls, wind, the stiffness of brick walls, floors
 that are not one stiff plate, shaking in more than one mode, sinking supports.
 
 Units: kN, m. Moments in a beam are positive when it sags.
@@ -159,6 +162,7 @@ def floor_line(joints: list[float], spans: list[dict[str, Any]], cases: list[tup
 
 class Line:
     """A plane frame. columns: {(column, storey): (EI, EA, h)}, storey k ends at level k and starts at k - 1.
+    A column with a storey 0 has a joint at the ground, level 0, and that storey stands below it.
     beams: [(name, level, left column, right column, L, EI)]."""
 
     def __init__(self, columns: dict[tuple[Any, int], tuple[float, float, float]], beams: list[tuple]):
@@ -167,7 +171,7 @@ class Line:
         order = sorted({c for c, _ in columns})
         self.at: dict[Any, int] = {}
         n = 0
-        for level in range(1, self.top + 1):
+        for level in range(min(k for _, k in columns), self.top + 1):
             self.at[level] = n
             n += 1
             for c in order:
@@ -197,7 +201,7 @@ class Line:
         full = [[a, 0, -b, -a, 0, -b], [0, ea / h, 0, 0, -ea / h, 0], [-b, 0, d, b, 0, e], [-a, 0, b, a, 0, b], [0, -ea / h, 0, 0, ea / h, 0], [-b, 0, e, b, 0, d]]
         up = self.at[(c, k)]
         dofs = [self.at[k], up, up + 1]
-        if k > 1:
+        if (c, k - 1) in self.columns:
             low = self.at[(c, k - 1)]
             dofs += [self.at[k - 1], low, low + 1]
         return dofs, [row[:len(dofs)] for row in full[:len(dofs)]]
@@ -259,7 +263,12 @@ def analyse(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
     for_level = {(m["id"], load["level"]): load for m in beams for load in m["levels"]}
     held = lambda at, level: top.get(tuple(at), 0) >= level  # noqa: E731
 
-    result: dict[str, Any] = {"beams": {}, "columns": {}}
+    # Plinth beams from column to column, with their loads in the same form as a floor's.
+    plinths = [t for t in r.get("ties", []) if t["kind"] == "plinth" and held(t["from"], 1) and held(t["to"], 1)]
+    on_ground = {(tuple(t[end]), "x" if t["from"][1] == t["to"][1] else "y") for t in plinths for end in ("from", "to")}
+    lowest = lambda at, d: r["tall"][0] if (at, d) in on_ground else tall[0]  # noqa: E731  the lowest column ends at a plinth beam
+
+    result: dict[str, Any] = {"beams": {}, "columns": {}, "ties": {}}
     # Each storey of a column: moments at its two ends and the load that the beams' continuity moves to it.
     gravity = {at: [{k: [0.0, 0.0] for k in ("xDead", "xLive", "yDead", "yLive")} | {"dead": 0.0, "live": 0.0} for _ in range(n)] for at, n in top.items()}
     spans: dict[tuple[str, int], dict[str, Any]] = {}
@@ -271,9 +280,17 @@ def analyse(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
         n = 0 if d == "x" else 1
         for level in sorted({load["level"] for m in members for load in m["levels"]}):
             here = sorted((m for m in members if (m["id"], level) in for_level), key=lambda m: m["from"][n])
-            _floor(here, level, d, for_level, held, side, ei_col, e, tall, top, gravity, spans)
+            _floor(here, level, d, for_level, held, ei_col, e, tall, lowest, top, gravity, spans)
+    for d in "xy":
+        n = 0 if d == "x" else 1
+        mine = [t for t in plinths if (t["from"][1] == t["to"][1]) == (d == "x")]
+        for line in sorted({t["from"][1 - n] for t in mine}):
+            _ground(sorted((t for t in mine if t["from"][1 - n] == line), key=lambda t: t["from"][n]), d, ei_col, e, r, gravity, spans)
 
-    lateral = _sideways(b, r, beams, cols, side, top, held, e, tall, x_at, y_at)
+    lateral = _sideways(b, r, beams, plinths, on_ground, cols, side, top, held, e, tall, x_at, y_at)
+    for t in plinths:
+        got = _envelope(t, spans[(t["id"], 0)], lateral["beams"].get((t["id"], 0), (0.0, 0.0)), side)
+        result["ties"][t["id"]] = {k: _up(v) for k, v in got.items() if k != "reach"}
     for m in beams:
         rows = [_envelope(m, spans[(m["id"], load["level"])], lateral["beams"].get((m["id"], load["level"]), (0.0, 0.0)), side) for load in m["levels"]]
         worst = {k: max(row[k] for row in rows) for k in rows[0]}
@@ -291,9 +308,10 @@ def analyse(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
     return {**result, "sway": lateral["sway"]}
 
 
-def _floor(here, level, d, loads, held, side, ei_col, e, tall, top, gravity, spans) -> None:
+def _floor(here, level, d, loads, held, ei_col, e, tall, lowest, top, gravity, spans) -> None:
     """One floor of one column line, dead and live load."""
     n = 0 if d == "x" else 1
+    long = lambda at, k: tall[k - 1] if k > 1 else lowest(at, d)  # noqa: E731
     names = sorted({tuple(end) for m in here for end in (m["from"], m["to"])}, key=lambda at: at[n])
     # A joint without a column is two loose ends, one for each beam that stops there.
     number: dict[Any, int] = {}
@@ -303,7 +321,7 @@ def _floor(here, level, d, loads, held, side, ei_col, e, tall, top, gravity, spa
             key = at if held(at, level) else (at, m["id"], end)
             if key not in number:
                 number[key] = len(joints)
-                joints.append(None if not held(at, level) else sum(4 * ei_col[at] / tall[k - 1] for k in (level, level + 1) if k <= top[at]))
+                joints.append(None if not held(at, level) else sum(4 * ei_col[at] / long(at, k) for k in (level, level + 1) if k <= top[at]))
     rows = [{"L": m["span"], "ei": e * _inertia(m["b"], m["D"]),
              "from": number.get(tuple(m["from"]), number.get((tuple(m["from"]), m["id"], 0))),
              "to": number.get(tuple(m["to"]), number.get((tuple(m["to"]), m["id"], 1)))} for m in here]
@@ -340,9 +358,26 @@ def _floor(here, level, d, loads, held, side, ei_col, e, tall, top, gravity, spa
         live = max(sum(t for t in turns if t > 0), -sum(t for t in turns if t < 0))
         for storey, end in ((level, 0), (level + 1, 1)):  # the column below ends here at its top, the one above at its foot
             if storey <= top[at]:
-                k = 4 * ei_col[at] / tall[storey - 1]
+                k = 4 * ei_col[at] / long(at, storey)
                 gravity[at][storey - 1][d + "Dead"][end] = k * dead
                 gravity[at][storey - 1][d + "Live"][end] = k * live
+
+
+def _ground(here, d, ei_col, e, r, gravity, spans) -> None:
+    """One line of plinth beams under its walls. They sit on columns that go on above and below."""
+    names = sorted({tuple(end) for t in here for end in (t["from"], t["to"])})
+    number = {at: k for k, at in enumerate(names)}
+    parts = r["footDepth"], r["tall"][0]
+    rows = [{"L": t["span"], "ei": e * _inertia(t["b"], t["D"]), "from": number[tuple(t["from"])], "to": number[tuple(t["to"])]} for t in here]
+    cases = [(k, t["even"], [(p["at"], p["dead"])[::-1] for p in t["points"]]) for k, t in enumerate(here)]
+    got = floor_line([sum(4 * ei_col[at] / h for h in parts) for at in names], rows, cases)
+    for k, t in enumerate(here):
+        ends = tuple(sum(rows_[k][s] for _, rows_ in got) for s in (0, 1))
+        spans[(t["id"], 0)] = {"dead": ends, "live": [(0.0, 0.0)], "own": 0, "wd": cases[k][1], "pd": cases[k][2], "wl": 0.0, "pl": []}
+    for at in names:
+        turn = abs(sum(turns[number[at]] for turns, _ in got))
+        foot = gravity[at][0][d + "Dead"]
+        foot[1] = max(foot[1], *(4 * ei_col[at] / h * turn for h in parts))
 
 
 def _envelope(m, s, sway, side) -> dict[str, float]:
@@ -393,7 +428,7 @@ def _envelope(m, s, sway, side) -> dict[str, float]:
     return {**out, "sagging": sag, "hogging": hog, "shear": shear, "reach": min(reach + (L - sum(faces)) / STATIONS, L / 2)}
 
 
-def _sideways(b, r, beams, cols, side, top, held, e, tall, x_at, y_at) -> dict[str, Any]:
+def _sideways(b, r, beams, plinths, on_ground, cols, side, top, held, e, tall, x_at, y_at) -> dict[str, Any]:
     """The earthquake both ways on the whole building."""
     floors = max(top.values())
     weight = [0.0] * floors
@@ -420,9 +455,15 @@ def _sideways(b, r, beams, cols, side, top, held, e, tall, x_at, y_at) -> dict[s
             if not mine:
                 continue
             columns = {(at, k): (COLUMN_CRACKED * e * side[at] ** 4 / 12, e * side[at] ** 2, tall[k - 1]) for at in mine for k in range(1, top[at] + 1)}
+            for at in mine:
+                if (at, d) in on_ground:  # cut at the ground, where the plinth beam holds it
+                    ei, ea, _ = columns[(at, 1)]
+                    columns[(at, 1)], columns[(at, 0)] = (ei, ea, r["tall"][0]), (ei, ea, r["footDepth"])
             on = [(m["id"], load["level"], tuple(m["from"]), tuple(m["to"]), m["span"], BEAM_CRACKED * e * _inertia(m["b"], m["D"])) for m in beams
                   if (m["from"][1] == m["to"][1]) == (d == "x") and m["from"][1 if d == "x" else 0] == n
                   for load in m["levels"] if held(m["from"], load["level"]) and held(m["to"], load["level"])]
+            on += [(t["id"], 0, tuple(t["from"]), tuple(t["to"]), t["span"], BEAM_CRACKED * e * _inertia(t["b"], t["D"])) for t in plinths
+                   if (t["from"][1] == t["to"][1]) == (d == "x") and t["from"][1 if d == "x" else 0] == n]
             lines.append((d, y_at[n] if d == "x" else x_at[n], Line(columns, on)))
 
     # Each floor: moves along x, along y and turns. A line at y moves by ux - turn y, one at x by uy + turn x.
@@ -480,16 +521,18 @@ def _sideways(b, r, beams, cols, side, top, held, e, tall, x_at, y_at) -> dict[s
         for own, at, line in lines:
             way, arm = (0, -at) if own == "x" else (1, at)
             got = line.forces([m[3 * k + way] + arm * m[3 * k + 2] for k in range(line.top)])
-            for key, f in got["columns"].items():
-                axial[key] = axial.get(key, 0.0) + f["axial"]
-                c = columns[key]
+            for (at_col, k), f in got["columns"].items():
+                axial[(at_col, k)] = axial.get((at_col, k), 0.0) + f["axial"]
+                c = columns[(at_col, max(k, 1))]
                 c[own] = max(c[own], abs(f["top"]), abs(f["bottom"]))
-                c["base" + own.upper()] = max(c["base" + own.upper()], abs(f["bottom"]))
+                if k == 0 or (at_col, 0) not in got["columns"]:
+                    c["base" + own.upper()] = max(c["base" + own.upper()], abs(f["bottom"]))
             for key, (left, right) in got["beams"].items():
                 old = each[d].setdefault(key, [0.0, 0.0])
                 each[d][key] = [max(old[0], abs(left)), max(old[1], abs(right))]
-        for key, n in axial.items():
-            columns[key]["axial"] = max(columns[key]["axial"], abs(n))
+        for (at_col, k), n in axial.items():
+            c = columns[(at_col, max(k, 1))]
+            c["axial"] = max(c["axial"], abs(n))
     for key in set(each["x"]) | set(each["y"]):
         one, two = each["x"].get(key, [0.0, 0.0]), each["y"].get(key, [0.0, 0.0])
         out_beams[key] = tuple(max(p + quake.OTHER_WAY * q, q + quake.OTHER_WAY * p) for p, q in zip(one, two))

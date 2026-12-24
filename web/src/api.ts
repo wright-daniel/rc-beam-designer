@@ -336,6 +336,7 @@ export interface BuildingInput {
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
   heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
+  stairs: (number | string)[][]; ties: string; tieSet: (number | string)[][]
   wallOut: number | null; wallIn: number | null; inner: string; fck: number; fy: number; foot: string
 }
 
@@ -361,7 +362,7 @@ export type Spacing = 'usual' | 'fewer' | 'closer'
 
 /** One part of the building after its full design. A footing has the id of its column and "/f". */
 export interface Part {
-  id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing'; storey?: number
+  id: string; kind: 'slab' | 'balcony' | 'beam' | 'column' | 'footing' | 'tie' | 'stair'; storey?: number
   /** Sized by the user. */
   mine: boolean
   state: 'ok' | 'check' | 'fail'; big: boolean; verdict: Status; reason: string; size: string; use: number | null
@@ -374,6 +375,27 @@ export interface Part {
   columns?: string[]; rect?: [number, number, number, number]
   /** Footings: designed thickness in mm, and heights in m from the ground, which is 0. bed: underside of the levelling concrete. */
   thick?: number; levels?: { top: number; bottom: number; bed: number }
+  /** Beams in the ground and stairs: what they are, and why a beam is there. */
+  title?: string; why?: string
+  /** Beams in the ground, with load factors: kN·m and kN. */
+  forces?: { sag: number; hog: number; shear: number; axial: number }
+}
+
+/** Sizes of a stair on one storey, in m (stairs.py). going: length of each flight on the plan. top: flat piece at the head of a straight stair. */
+export interface StairShape {
+  kind: 'dog' | 'straight'; height: number; risers: number; flights: number[]; rise: number; tread: number; going: number[]
+  landing: number; width: number; well: number; zone: number; run: number; whole: boolean; top: number
+}
+export type Wall = 'top' | 'bottom' | 'left' | 'right'
+/** A stair in a room. end: the wall with the half-way landing, or at the foot of a straight stair. start and zone: where it lies across the room. */
+export interface Stair {
+  id: string; bay: Spot; room: [Spot, Spot]; kind: 'dog' | 'straight'; end: Wall; side: 0 | 1; waist: number; beam: [number, number]; start: number; zone: number; run: number; whole: boolean
+  levels: { level: number; geometry: StairShape }[]
+}
+/** A beam between columns in the ground. at: direction and first grid point. */
+export interface GroundBeam {
+  id: string; kind: 'plinth' | 'tie'; name: string; why: string; at: ['x' | 'y', number, number]; from: Spot; to: Spot; span: number; b: number; D: number; auto: [number, number]; mine: boolean
+  wall: number; dead: number
 }
 
 /** A change that was tried on the whole building. left: parts that would still need attention. */
@@ -400,12 +422,16 @@ export interface BuildingLoads {
   ground: Ground
   /** Parts that were taken out but have to stay, with the reason. */
   back: string[]
-  slabs: { id: string; bay: Spot; areas: { level: number; room: [Spot, Spot] }[]; cut: boolean; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes }[]
+  slabs: { id: string; bay: Spot; areas: { level: number; room: [Spot, Spot] }[]; cut: boolean; lx: number; ly: number; floor: Load | null; roof: Load; send: Changes; strip?: [number, number]; levels?: number[] }[]
   beams: BuildingBeam[]
   balconies: (Load & { id: string; from: Spot; to: Spot; storey: number; out: number; length: number; D: number; limit: number; send: Changes })[]
   columns: { id: string; at: Spot; size: number; auto: number; mine: boolean; small: boolean; storeys: (Load & { level: number })[]; footing: Load & { side: number; send: Changes }; send: Changes }[]
   earthquake: { weight: number; zone: string; x: { force: number; share: number }; y: { force: number; share: number } }
   total: Load & { area: number; perArea: number; concrete: number }
+  stairs: Stair[]
+  ties: GroundBeam[]
+  /** Columns side by side with no beam between them in the ground. possible: one can be placed. */
+  untied: { from: Spot; to: Spot; at: ['x' | 'y', number, number]; want: string | null; why: string; possible: boolean }[]
   warnings: string[]
   assumptions: string[]
   tall: number[]; footDepth: number
@@ -418,7 +444,7 @@ export interface BuildingLoads {
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */
 export interface Quantities {
-  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
+  kinds: { kind: 'slab' | 'beam' | 'column' | 'footing' | 'bed' | 'tie' | 'stair'; concrete: number; form: number; steel: { dia: number; kg: number }[] }[]
   /** Parts whose design gave no bars to count. */
   missing: number
   /** Usual rates in rupees, and what is added for waste (spill) and for laps and waste of steel, in %. */

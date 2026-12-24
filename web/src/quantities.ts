@@ -6,7 +6,7 @@ import { LIBS, g, loadScript, memberName, today } from './browserExports'
 import type { AnyLib } from './browserExports'
 import type { Form } from './shared'
 
-export const KIND_NAMES: Record<Quantities['kinds'][number]['kind'], string> = { slab: 'Slabs', beam: 'Beams', column: 'Columns', footing: 'Footings', bed: 'Levelling concrete' }
+export const KIND_NAMES: Record<Quantities['kinds'][number]['kind'], string> = { slab: 'Slabs', beam: 'Beams', column: 'Columns', footing: 'Footings', bed: 'Levelling concrete', tie: 'Beams in the ground', stair: 'Stairs' }
 
 export type Rate = keyof Quantities['rates']
 export type Rates = Quantities['rates'] & { own: boolean }

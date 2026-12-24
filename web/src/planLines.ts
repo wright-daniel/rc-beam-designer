@@ -10,10 +10,11 @@ export const gridAt = (gaps: number[], k: number) => gaps.slice(0, k).reduce((a,
 
 /** Storeys whose slab has the same beams and columns under it share one drawing. */
 export function layouts(design: BuildingDesign) {
-  const { beams, columns, tall } = design.loads
+  const { beams, columns, stairs, tall } = design.loads
   const seen = new Map<string, number[]>()
   for (let k = 1; k <= tall.length; k++) {
-    const key = JSON.stringify([beams.filter((b) => b.levels.some((l) => l.level === k)).map((b) => b.id), columns.filter((c) => c.storeys.length >= k).map((c) => c.id)])
+    const key = JSON.stringify([beams.filter((b) => b.levels.some((l) => l.level === k)).map((b) => b.id), columns.filter((c) => c.storeys.length >= k).map((c) => c.id),
+      stairs.filter((s) => s.levels.some((l) => l.level === k)).map((s) => s.id)])
     seen.set(key, [...(seen.get(key) ?? []), k])
   }
   return [...seen.values()]
@@ -23,6 +24,9 @@ export function storeyNames(storeys: number[]): string {
   const list = storeys.map((k) => floorName(k).toLowerCase())
   return `${list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]} floor${list.length > 1 ? 's' : ''}`
 }
+
+/** Every grid line in m from the first. */
+export const gridLines = (gaps: number[]) => Array.from({ length: gaps.length + 1 }, (_, k) => gridAt(gaps, k))
 
 /** x and y of both ends in m, or null where the beam is not on this storey. */
 export function beamEnds(b: BuildingBeam, input: BuildingInput, storey: number): [number, number, number, number] | null {
