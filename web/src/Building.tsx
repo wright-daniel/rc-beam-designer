@@ -34,7 +34,7 @@ const Scene = lazy(() => import('./Scene'))
 
 const DEFAULTS: Form = {
   text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', bumps: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
-  heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', tieSet: '', foot: 'auto', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
+  heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', tieSet: '', foot: 'auto', pileDia: '', pileLength: '', pileSafe: '', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   edgeLeft: '', edgeTop: '', edgeRight: '', edgeBottom: '',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
   rateConcrete: '', rateSteel: '', rateForm: '', rateSpill: '', rateLaps: '',
@@ -48,7 +48,7 @@ const INNER: Record<string, string> = { usual: 'Not decided yet (usual amount)',
 const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own figure' }
 /** Free ground up to the plot line, in the order the engine wants. */
 const EDGES = [['edgeLeft', 'Left side'], ['edgeTop', 'Top side'], ['edgeRight', 'Right side'], ['edgeBottom', 'Bottom side']] as const
-const FEET: Record<string, string> = { auto: 'Automatic: join them, or a raft if needed', raft: 'Raft: one slab under everything', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
+const FEET: Record<string, string> = { auto: 'Automatic: join them, or a raft if needed', raft: 'Raft: one slab under everything', pile: 'Piles: deep posts, for very weak soil', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
 const TIES: Record<string, string> = { auto: 'Where they are needed', all: 'Between all columns', own: 'Only the ones I place' }
 const WINDS = [33, 39, 44, 47, 50, 55].map(String)
 const MODES: Record<string, string> = { guided: 'Guided', pro: 'Professional' }
@@ -67,7 +67,7 @@ function toInput(f: Form): BuildingInput {
     xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'), bumps: listOf(t, 'bumps'),
     footDepth: n('footDepth'), floors: n('floors'), storeyHeight: n('storeyHeight'), use: f.use, walls: f.walls, zone: f.zone, soil: f.soil,
     sbc: maybe('sbc'), sbcSource: f.sbcSource || null, soilKind: f.soilKind || null, water: maybe('water'), settlement: maybe('settlement'), salts: f.salts || null, slope: f.slope || null,
-    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), lifts: listOf(t, 'lifts'), tanks: listOf(t, 'tanks'), wind: maybe('wind'), site: f.site || null, cyclone: f.cyclone || null, ties: f.ties || 'auto', tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', edges: EDGES.map(([k]) => maybe(k)),
+    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), lifts: listOf(t, 'lifts'), tanks: listOf(t, 'tanks'), wind: maybe('wind'), site: f.site || null, cyclone: f.cyclone || null, ties: f.ties || 'auto', tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', pileDia: maybe('pileDia'), pileLength: maybe('pileLength'), pileSafe: maybe('pileSafe'), edges: EDGES.map(([k]) => maybe(k)),
   }
 }
 
@@ -103,7 +103,7 @@ const REACH: Record<Exclude<Tool, 'loads'>, string> = { rooms: 'With floors belo
 const FIELD: Record<string, string> = {
   storeyHeight: 'Usual floor height', footDepth: 'Footing depth', sbc: 'Safe bearing capacity', use: 'Used as', walls: 'Walls', zone: 'Earthquake zone', wind: 'Wind speed', site: 'Around the building', cyclone: 'Cyclone coast', soil: 'Soil for earthquakes',
   wallOut: 'Outer walls', wallIn: 'Inner walls', inner: 'Inner walls', fck: 'Concrete', fy: 'Steel', mode: 'Way of working', soilKind: 'Kind of soil', sbcSource: 'Soil strength from', water: 'Ground water',
-  settlement: 'Settlement', foot: 'Kind of footings', ties: 'Beams in the ground', ...Object.fromEntries(EDGES.map(([k, name]) => [k, `Room outside, ${name.toLowerCase()}`])), salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
+  settlement: 'Settlement', foot: 'Kind of footings', pileDia: 'Pile width', pileLength: 'Pile length', pileSafe: 'Safe load of a pile', ties: 'Beams in the ground', ...Object.fromEntries(EDGES.map(([k, name]) => [k, `Room outside, ${name.toLowerCase()}`])), salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
   ...Object.fromEntries([...Object.values(ALL_IN), ...Object.values(PERCENTS)].map((r) => [r.field, r.label])),
   quotes: 'My prices', city: 'Where you build', town: 'Your town', nearCity: 'Nearest price list', mix: 'How concrete is made', delivery: 'Delivery',
 }
@@ -331,7 +331,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const priced = (d: BuildingDesign) => estimate(d.loads.quantities!, form, todayText()).total
   const drawnPlans = () => Array.from({ length: grid.floors }, (_, k) => wallsOf(planFor(k + 1)))
   // Everything but the layout that decides how the choices compare.
-  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.wind, form.site, form.cyclone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.foot, ...EDGES.map(([k]) => form[k])])
+  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.wind, form.site, form.cyclone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.foot, form.pileDia, form.pileLength, form.pileSafe, ...EDGES.map(([k]) => form[k])])
   async function make(spacing: Spacing) {
     setSpacing(spacing)
     try {
@@ -742,7 +742,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               )}
             </div>
             <Legend looks={['ok', 'mine', 'check', 'fail', 'wait']} />
-            {(level === 1 || ground) && <p className="row-note">{loads?.raft === 'needed' || loads?.raft === 'asked' || loads?.raft === 'walls' ? 'The dotted outline is the raft, one slab under the whole building.' : 'The dotted squares are the footings.'}{EDGES.some(([k]) => form[k]) && ' The long dashes are your plot line.'} Tap a column to see why its footing stands where it does.</p>}
+            {(level === 1 || ground) && <p className="row-note">{loads?.raft === 'needed' || loads?.raft === 'asked' || loads?.raft === 'walls' ? 'The dotted outline is the raft, one slab under the whole building.' : loads?.piles ? 'The dotted squares are the caps, and the circles in them are the piles.' : 'The dotted squares are the footings.'}{EDGES.some(([k]) => form[k]) && ' The long dashes are your plot line.'} Tap a column to see why its footing stands where it does.</p>}
           </section>
           <div className="card form">
             <SaveRow meta={meta} setMeta={setMeta} onSave={onSave} note={note} />
@@ -771,6 +771,11 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <SelectField name="soilKind" label="Kind of soil" options={Object.keys(SOIL_KINDS)} render={(o) => SOIL_KINDS[o]} {...p} {...(form.soilKind ? {} : { allowBlank: 'Not given' })} />
               <NumberField name="sbc" label="Safe bearing capacity" unit="kN/m²" optional hint="Empty: a careful value is assumed" error={errors.sbc} {...p} />
               <SelectField name="foot" label="Footings" options={Object.keys(FEET)} render={(o) => FEET[o]} {...p} />
+              {form.foot === 'pile' && <>
+                <NumberField name="pileDia" label="Pile width" unit="mm" optional hint="Empty: chosen for you" error={errors.pileDia} {...p} />
+                <NumberField name="pileLength" label="Pile length" unit="m" optional hint="Below the cap. Empty: chosen" error={errors.pileLength} {...p} />
+                <NumberField name="pileSafe" label="Safe load of one pile" unit="kN" optional hint="From the soil report, for this size" error={errors.pileSafe} {...p} />
+              </>}
               <SelectField name="sbcSource" label="That figure is from" options={Object.keys(SOURCES)} render={(o) => SOURCES[o]} {...p} />
               {loads && loads.ground.source !== 'report' && (
                 <p className="wide assumed" role="status">

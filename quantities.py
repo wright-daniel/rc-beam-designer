@@ -25,6 +25,7 @@ from typing import Any
 
 import building
 import lift
+import piles
 import raft
 import stairs
 from foundations import BED, BED_LIP
@@ -99,7 +100,7 @@ def _edge(b: dict[str, Any], cells: set[tuple[int, int]]) -> float:
 def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, Any]:
     """Concrete in m3, shuttering in m2 and steel in kg by diameter, for each kind of part."""
     of = {(p["kind"], p["id"]): p for p in parts}
-    kinds = {k: {"concrete": 0.0, "form": 0.0, "steel": {}} for k in ("slab", "beam", "column", "footing", "bed", "tie", "stair", "lift", "core", "tank")}
+    kinds = {k: {"concrete": 0.0, "form": 0.0, "steel": {}} for k in ("slab", "beam", "column", "footing", "pile", "bed", "tie", "stair", "lift", "core", "tank")}
 
     def count(kind: str, concrete: float, form: float, steel: Steel, times: float = 1.0) -> None:
         kinds[kind]["concrete"] += concrete
@@ -189,6 +190,8 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
             count("footing", long * wide * p["thick"] / 1e9, 2 * (long + wide) * p["thick"] / 1e6, p.get("kg") or {})
             long, wide = long / 1000 + 2 * BED_LIP, wide / 1000 + 2 * BED_LIP
             count("bed", long * wide * BED, 2 * (long + wide) * BED, {})
+            if one := p.get("pile"):
+                count("pile", piles.volume(one["dia"], one["length"]) * len(p["piles"]), 0.0, one["kg"])
 
     for t in r["ties"]:
         ends = sum(size.get(tuple(t[k]), 0.0) for k in ("from", "to")) / 2
@@ -197,7 +200,8 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
 
     out = [{"kind": k, "concrete": v["concrete"], "form": max(v["form"], 0.0), "steel": [{"dia": d, "kg": kg} for d, kg in sorted(v["steel"].items())]}
            for k, v in kinds.items()]
-    return {"kinds": out, "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or 500, "missing": sum(not p.get("kg") for p in parts),
+    bored = r.get("piles")
+    return {"kinds": out, "bored": {"dia": bored["dia"], "length": bored["count"] * bored["length"], "rate": piles.BORING.get(bored["dia"], piles.BORING[750])} if bored else None, "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or 500, "missing": sum(not p.get("kg") for p in parts),
             "rates": {"concrete": _concrete(b.get("fck") or building.FCK), "steel": STEEL_RATE, "form": FORM_RATE, "spill": SPILL, "laps": LAPS}}
 
 
@@ -251,11 +255,13 @@ def earth(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) -> 
         row = [p for p in pits if p[0] <= left and p[2] >= right]
         for top, bottom in zip(ys, ys[1:]):
             dug += (right - left) * (bottom - top) * max((p[4] for p in row if p[1] <= top and p[3] >= bottom), default=0.0)
-    return {"dug": dug, "back": max(dug - built, 0.0), "left": min(built, dug)}
+    out = sum(piles.volume(p["pile"]["dia"], p["pile"]["length"]) * len(p["piles"]) for p in parts if p.get("pile"))  # comes up with the auger
+    return {"dug": dug, "back": max(dug - built, 0.0), "left": min(built, dug) + out}
 
 
 def cost(q: dict[str, Any], rates: dict[str, float] | None = None) -> float:
     """Rupees for all of it. The page does the same sum with the user's own rates."""
     p = rates or q["rates"]
     return sum(k["concrete"] * (1 + p["spill"] / 100) * p["concrete"] + k["form"] * p["form"]
-               + sum(s["kg"] for s in k["steel"]) * (1 + p["laps"] / 100) * p["steel"] for k in q["kinds"])
+               + sum(s["kg"] for s in k["steel"]) * (1 + p["laps"] / 100) * p["steel"] for k in q["kinds"]) \
+        + (q["bored"]["length"] * q["bored"]["rate"] if q.get("bored") else 0.0)

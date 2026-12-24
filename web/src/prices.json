@@ -248,6 +248,7 @@
     "helper": 0.1727
    }
   },
+  "bore": {"450": {"item": "20.2.1", "money": 45.5, "machine": 396.3, "mason": 0.006, "helper": 0.125}, "500": {"item": "20.2.2", "money": 51.8, "machine": 439.9, "mason": 0.006, "helper": 0.125}, "600": {"item": "20.2A.1", "money": 62.8, "machine": 1720.1, "mason": 0.006, "helper": 0.15}, "750": {"item": "20.2A.2", "money": 80.7, "machine": 2244.4, "mason": 0.0093, "helper": 0.2333}},
   "dig": {
    "item": "2.8.1",
    "machine": 174.6,

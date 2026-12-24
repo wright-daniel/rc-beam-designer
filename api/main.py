@@ -400,7 +400,10 @@ class BuildingInput(BaseModel):
     walls: str = "brick"
     zone: str = "III"
     edges: Optional[list[Optional[float]]] = Field(None, description="[left, top, right, bottom]: free ground outside the columns' faces up to the plot line (m), None where there is plenty")
-    foot: Optional[str] = Field(None, description="Footings that would touch: auto (join), single, or join along x or y only")
+    foot: Optional[str] = Field(None, description="Footings that would touch: auto (join, or a raft), single, x or y (join along these only), raft, or pile")
+    pileDia: Optional[float] = Field(None, description="Width of the piles, mm. Left out: chosen")
+    pileLength: Optional[float] = Field(None, description="Length of the piles below their caps, m. Left out: chosen")
+    pileSafe: Optional[float] = Field(None, description="Safe load of one such pile from the soil report, kN")
     soil: str = "medium"
     sbc: Optional[float] = Field(None, description="kN/m². Left out: a careful value for soilKind is assumed")
     sbcSource: Optional[str] = Field(None, description="report or own")

@@ -8,7 +8,7 @@ and it is only offered if fewer parts need attention afterwards.
 1. The plain answer to each problem: the automatic size for a part sized by
    hand, one shared footing where footings touch, deeper footings under a pit.
 2. For what is left, one change to the whole building: stronger concrete,
-   walls of light blocks, or a raft.
+   walls of light blocks, a raft, or piles.
 3. Two of those together.
 4. Another layout: an extra beam across the widest rooms, or the columns set
    out again from the outline (layout.py), also with a change of step 2.
@@ -36,6 +36,7 @@ from typing import Any
 import building
 import building_design
 import layout
+import piles
 
 SPACING = {"usual": ("Set the columns out again, balanced", "following the rooms, about 4 m apart"),
            "fewer": ("Set out fewer columns, with larger beams", "about 5.5 m apart"),
@@ -102,7 +103,7 @@ def rearranged(b: dict[str, Any], spacing: layout.Spacing) -> dict[str, Any] | N
         usual = building._number(b.get("inner"))
         spread = building.INNER.get(b.get("inner"), 0.0) if usual is None else usual
         out["inner"] = round(spread + max(m / room[s] for s, m in metres.items()), 3)
-    if b.get("foot") not in (None, "auto"):
+    if b.get("foot") not in (None, "auto", "pile"):
         out["foot"] = "auto"
     moved, lost = _rehouse(b, shape, lines, out, new)
     return None if lost else {**out, **moved}
@@ -226,7 +227,7 @@ class _Tries:
         d = _remember("design", b, lambda: self._design(b))
         self.seen.add(json.dumps(change, sort_keys=True))
         bad = [p for p in d["parts"] if p["state"] != "ok"]
-        return {"set": change, "b": b, "design": d, "bad": bad, "score": (sum(_worth(p, d) for p in bad), "walls" in change, d["loads"]["cost"])}
+        return {"set": change, "b": b, "design": d, "bad": bad, "score": (sum(_worth(p, d) for p in bad), b.get("foot") == "pile", "walls" in change, d["loads"]["cost"])}
 
 
 def _worth(p: dict[str, Any], d: dict[str, Any]) -> int:
@@ -296,13 +297,15 @@ def _open(then) -> list[str]:
     b, r = then["b"], then["design"]["loads"]
     out = []
     if r["ground"]["source"] == "assumed":
-        out.append(f"The soil strength of {r['ground']['sbc']:g} kN/m² is only assumed.")
+        out.append(f"The soil strength of {r['ground']['sbc']:g} kN/m² is only assumed." + (" A soil test costs little beside the piles, and may show that they are not needed." if r.get("piles") else ""))
     if "walls" in then["set"]:
         out.append("The walls must really be built of light blocks. The price of the blocks is not counted here.")
     if "fck" in then["set"]:
         out.append(f"All concrete must then be M{b['fck']:g}, mixed and tested as such.")
     if r["raft"] in ("asked", "needed", "walls"):
         out.append("An engineer must check the raft before it is built.")
+    if one := r.get("piles"):
+        out.append("The soil has to be bored to well below the piles, and one pile test-loaded, before the rest are made." + ("" if one["given"] else " Until then the load on a pile is an estimate from the soil near the surface."))
     return out
 
 
@@ -331,6 +334,10 @@ def _whole(b, now, base: dict[str, Any], stuck: list[dict[str, Any]]) -> list[tu
         out.append((walls("concrete"), "Build concrete walls round the lift", "They are very stiff, so they take a large part of the earthquake and the wind off the columns and beams. They need one slab under the whole building (raft)."))
     if ground and now["design"]["loads"]["raft"] not in ("asked", "needed", "walls") and {**b, **base}.get("foot") != "raft":
         out.append(({"foot": "raft"}, "Put one slab under the whole building (raft)", "It spreads the weight over all the ground there is, and evens out weak spots."))
+    if ground and {**b, **base}.get("foot") != "pile" and b.get("soilKind") != "rock" and not hard:
+        change = {"foot": "pile"} if grade >= piles.LEAST else {"foot": "pile", "fck": piles.LEAST}
+        out.append((change, "Stand the building on piles" + ("" if grade >= piles.LEAST else f", with M{piles.LEAST} concrete"),
+                    "Long concrete posts are bored deep into the ground under every column. They hold by the grip of the soil along their whole length, so weak soil near the surface matters much less."))
     return out
 
 
@@ -381,7 +388,7 @@ def _outcome(b, group: list[dict[str, Any]], then) -> dict[str, str]:
     if kind == "footing":
         if r["ground"]["source"] == "assumed":
             return {"kind": "missing", "text": f"The strength of the soil is only assumed ({r['ground']['sbc']:g} kN/m²). Have it tested and type the value from the soil report: firmer soil may be all it takes."}
-        return {"kind": "unsupported", "text": "What is left is firmer soil, a smaller or lighter building, or piles. Piles are not designed here, so ask a soil engineer."}
+        return {"kind": "unsupported", "text": "Separate footings, one slab under everything and piles were all tried. What is left is a smaller or lighter building, columns further apart, or a soil engineer who tests the ground deeper down: piles that reach firm soil carry much more."}
     if kind == "lift":
         return {"kind": "judgement", "text": "Move the lift to a room with lighter columns around it, or let an engineer work out the pit and the footings together."}
     if kind == "core":
@@ -431,7 +438,7 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
             issues.append({"title": f"{'All slabs' if k == 'slab' else _name(p)}: the size you chose does not pass", "why": _reason(p), "part": {"kind": p["kind"], "id": p["id"]}, "options": options})
     # 2. Footings that touch
     clashes = now["design"]["loads"]["clashes"]
-    if clashes and (b.get("foot") or "auto") != "auto":
+    if clashes and (b.get("foot") or "auto") not in ("auto", "pile"):
         options = []
         for foot, title in (("auto", "Join the ones that touch"), ("raft", "One slab under the whole building (raft)")):
             then = tries({"foot": foot})
@@ -486,7 +493,8 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
         good: list[tuple[dict[str, Any], str, str]] = []
         singles = [s for s in _whole(b, then, change, stuck) if attempt(*s)]
         both = lambda one, two: ({**one[0], **two[0]}, f"{one[1]}, and {two[1][0].lower()}{two[1][1:]}", f"{one[2]} {two[2]}")  # noqa: E731
-        if not any(not g[0]["bad"] for g in good):
+        # Piles alone may do it, but two smaller changes are often cheaper.
+        if not any(not g[0]["bad"] and g[0]["set"].get("foot") != "pile" for g in good):
             for n, one in enumerate(singles):
                 for two in singles[n + 1:]:
                     if not set(one[0]) & set(two[0]) and not tries.enough():

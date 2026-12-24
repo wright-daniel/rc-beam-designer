@@ -12,6 +12,8 @@ export interface FootingCut {
   /** Middle of each column from the left end of the cut, and its size. */
   columns: { id: string; at: number; size: number }[]
   raft?: boolean
+  /** The rows of piles seen in the cut, from its left end, their width in mm and their length in m. */
+  piles?: { at: number[]; dia: number; length: number }
 }
 
 /** The cut along the longer way a shared footing runs, or across the plan for one column. */
@@ -23,9 +25,11 @@ export function cutOf(part: Part, loads: BuildingLoads, xs: number[], ys: number
   const axis = new Set(on.map((c) => c.at[1])).size > new Set(on.map((c) => c.at[0])).size || Math.abs(down) > Math.abs(across) ? 1 : 0
   const from = part.rect[axis]
   const { top, bottom, bed } = part.levels
+  const rows = [...new Set((part.piles ?? []).map((p) => Math.round((p[axis] - from) * 1000)))].sort((a, b) => a - b)
   return {
     wide: Math.round((part.rect[axis + 2] - from) * 1000), thick: part.thick, top: top * 1000, bottom: bottom * 1000, bed: bed * 1000,
     columns: on.map((c) => ({ id: c.id, at: (gridAt(axis ? ys : xs, c.at[axis]) - from) * 1000, size: c.size })),
+    ...(part.pile ? { piles: { at: rows, dia: part.pile.dia, length: part.pile.length } } : {}),
   }
 }
 
@@ -69,13 +73,19 @@ export function draw(cut: FootingCut, bars: { top: boolean }): Picture {
   const mid = (left + right) / 2
   const X = (mm: number) => mid + (mm - cut.wide / 2) * across
   const Y = (mm: number) => ground - mm * down
-  const p: Picture = { w: 360, h: Y(cut.bed) + 44, boxes: [], lines: [], texts: [], stretched: Math.abs(down / across - 1) > 0.05 }
+  const STUB = cut.piles ? 46 : 0 // the piles go on far below the picture
+  const p: Picture = { w: 360, h: Y(cut.bed) + 44 + STUB, boxes: [], lines: [], texts: [], stretched: Math.abs(down / across - 1) > 0.05 }
   const box = (ink: Ink, x1: number, y1: number, x2: number, y2: number) => p.boxes.push({ ink, x: x1, y: y1, w: x2 - x1, h: y2 - y1 })
   const line = (ink: Ink, ...at: [number, number, number, number]) => p.lines.push({ ink, at })
   const text = (x: number, y: number, t: string, align: 'left' | 'center' | 'right' = 'left') => p.texts.push({ x, y, text: t, align })
 
-  box('earth', left - 6, ground, right + 6, Y(cut.bed))
+  box('earth', left - 6, ground, right + 6, Y(cut.bed) + STUB)
   box('bed', X(-LIP), Y(cut.bottom), X(cut.wide + LIP), Y(cut.bed))
+  for (const at of cut.piles?.at ?? []) {
+    const [a, b, end] = [X(at - cut.piles!.dia / 2), X(at + cut.piles!.dia / 2), Y(cut.bed) + STUB]
+    box('concrete', a, Y(cut.bottom), b, end)
+    for (const x of [a + 3, b - 3]) line('bar', x, Y(cut.top) + 6, x, end)
+  }
   box('concrete', X(0), Y(cut.top), X(cut.wide), Y(cut.bottom))
   const cover = Math.min(50 * down, (Y(cut.bottom) - Y(cut.top)) / 3)
   for (const c of cut.columns) {
@@ -91,7 +101,7 @@ export function draw(cut: FootingCut, bars: { top: boolean }): Picture {
 
   // Heights on the left, moved apart where they would overlap.
   let last = -Infinity
-  for (const [name, mm] of [['Ground', 0], [cut.raft ? 'Top of raft' : 'Top of footing', cut.top], ['Underside', cut.bottom], ['Levelling layer', cut.bed]] as const) {
+  for (const [name, mm] of [['Ground', 0], [cut.raft ? 'Top of raft' : cut.piles ? 'Top of cap' : 'Top of footing', cut.top], ['Underside', cut.bottom], ['Levelling layer', cut.bed]] as const) {
     const at = Y(mm), y = Math.max(at, last + 12)
     last = y
     text(2, y + 3.5, `${name} ${level(mm)}`)
@@ -104,9 +114,10 @@ export function draw(cut: FootingCut, bars: { top: boolean }): Picture {
     t.forEach((s, k) => text(x + 5, at + 3.5 + 11 * (k - (t.length - 1) / 2), s))
   }
   size(right + 12, ground, Y(cut.bottom), ['Depth', `${num(-cut.bottom)} mm`], (ground + Y(cut.top)) / 2)
+  if (cut.piles) ['Piles', `${num(cut.piles.dia)} wide`, `${cut.piles.length} m long`].forEach((t, k) => text(right + 12, Y(cut.bed) + 14 + 11 * k, t))
   size(right + 6, Y(cut.top), Y(cut.bottom), [])
   text(right + 17, (Y(cut.top) + Y(cut.bottom)) / 2 + 8, `${num(cut.thick)} thick`)
-  const under = Y(cut.bed) + 14
+  const under = Y(cut.bed) + 14 + STUB
   line('size', X(0), under, X(cut.wide), under)
   for (const x of [X(0), X(cut.wide)]) line('size', x, under - 3, x, under + 3)
   text(mid, under + 13, `${num(cut.wide)} mm`, 'center')

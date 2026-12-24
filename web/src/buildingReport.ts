@@ -48,6 +48,7 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
       doc.setDrawColor(...(p.state === 'ok' ? [150, 160, 172] as Rgb : STATE[p.state][1]))
       if (p.shape) for (const e of edgeOf(p.shape)) doc.line(X(e[0]), Y(e[1]), X(e[2]), Y(e[3]))
       else doc.rect(X(p.rect[0]), Y(p.rect[1]), (p.rect[2] - p.rect[0]) * scale, (p.rect[3] - p.rect[1]) * scale)
+      for (const [u, v] of p.piles ?? []) doc.circle(X(u), Y(v), (p.pile!.dia / 2000) * scale)
     }
     doc.setLineDashPattern([], 0)
   }
@@ -285,8 +286,8 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`, `${num(n(p, 'eqMx'), 0)}, ${num(n(p, 'eqMy'), 0)}`, barsOf(p, 'Bars'), barsOf(p, 'Ties'), used(p), STATE[p.state][0]]), [3, 7], columns)
 
   const footings = kind('footing')
-  heading('8. Footings', `Heights are from the ground, which is 0. The underside is at ${level(-1000 * loads.footDepth)}, on 100 mm of plain levelling concrete. A footing under two names, such as A1-C1, is shared by all columns between them on that line.${footings.some((p) => p.shape) ? ' Here one slab, a raft, lies under the whole building. It is worked out as a stiff slab, strip by strip (IS 2950), and an engineer should confirm it with a plate analysis.' : ''}${footings.some((p) => p.line === 'strap') ? ' Footings at the plot line are held level by a strap beam, listed with the beams in the ground.' : ''}`)
-  table(['Under', 'Size', 'Top at', 'Dead / live (kN)', 'Bars', 'Soil used', 'Result'], footings.map((p) => [p.shape ? 'All columns' : p.id.split('/')[0], barsOf(p, 'Size'), p.levels ? level(1000 * p.levels.top) : '-', `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`,
+  heading('8. Footings', `Heights are from the ground, which is 0. The underside is at ${level(-1000 * loads.footDepth)}, on 100 mm of plain levelling concrete. A footing under two names, such as A1-C1, is shared by all columns between them on that line.${footings.some((p) => p.shape) ? ' Here one slab, a raft, lies under the whole building. It is worked out as a stiff slab, strip by strip (IS 2950), and an engineer should confirm it with a plate analysis.' : ''}${loads.piles ? ` Every column stands on bored piles, ${loads.piles.dia} mm wide and ${loads.piles.length} m long below their cap, ${loads.piles.count} in all. One may carry ${loads.piles.safe} kN, ${loads.piles.given ? 'from the soil report' : 'worked out from the soil near the surface (IS 2911-1-2 Annex B, divided by 2.5)'}. Bore the soil to well below the piles and test-load one before building. Settlement is not worked out.` : ''}${footings.some((p) => p.line === 'strap') ? ' Footings at the plot line are held level by a strap beam, listed with the beams in the ground.' : ''}`)
+  table(['Under', 'Size', 'Top at', 'Dead / live (kN)', 'Bars', loads.piles ? 'Pile load used' : 'Soil used', 'Result'], footings.map((p) => [p.shape ? 'All columns' : p.id.split('/')[0], barsOf(p, 'Size'), p.levels ? level(1000 * p.levels.top) : '-', `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`,
     p.bars.filter((x) => x.label !== 'Size').map((x) => `${x.label}: ${x.text}`).join('\n'), used(p), STATE[p.state][0]]), [3, 5], footings)
   const typical = footings.filter((p) => p.thick).sort((p, q) => q.thick! - p.thick!)[0]
   const cut = typical && cutOf(typical, loads, input.xs, input.ys)
@@ -294,7 +295,7 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     const p = draw(cut, { top: cut.columns.length > 1 })
     const s = 0.36 // mm for each point of the picture
     space(p.h * s + 12)
-    doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(pdfText(`${typical.shape ? 'Cut through the raft' : `Cut through the thickest footing, under ${typical.id.split('/')[0]}`}${p.stretched ? '. Heights are drawn larger than widths' : ''}`), M, y + 3)
+    doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(60).text(pdfText(`${typical.shape ? 'Cut through the raft' : `Cut through the thickest footing, under ${typical.id.split('/')[0]}`}${typical.piles ? ', with its piles' : ''}${p.stretched ? '. Heights are drawn larger than widths' : ''}`), M, y + 3)
     picture(p, M, y + 5, s)
     y += p.h * s + 9
   }

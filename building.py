@@ -29,7 +29,7 @@ are lists of what differs from a plain building, with s the storey from 1:
   beam, inside walls: a step in the outside wall too small for columns of its
   own. The slabs under and over it stick out like balconies, and the lower one
   carries the wall at its edge.
-- footDepth (m): ground to the underside of the footings.
+- footDepth (m): ground to the underside of the footings or pile caps.
 - edges [left, top, right, bottom]: m of free ground outside the faces of the
   outermost columns, None where nothing is in the way. Footings stay inside.
 - heights [s, m]: storeys that are not storeyHeight tall.
@@ -151,9 +151,13 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     if b.get("floors") is not None and b["floors"] != int(b["floors"]):
         err("floors", "Use a whole number")
     for k, known in (("use", USES), ("walls", WALLS), ("zone", quake.ZONE_FACTOR), ("soil", (*quake.SOIL, "auto")), ("soilKind", (*GROUND, None)),
-                     ("foot", ("auto", "single", "x", "y", "raft", None)), ("ties", ("auto", "all", "own", None)), ("sbcSource", ("report", "own", None)), ("wind", (*wind.SPEEDS, None)), ("site", (*wind.SITES, None)), ("cyclone", ("yes", "no", None)), ("inner", ("beams", "none", *INNER, None))):
+                     ("foot", ("auto", "single", "x", "y", "raft", "pile", None)), ("ties", ("auto", "all", "own", None)), ("sbcSource", ("report", "own", None)), ("wind", (*wind.SPEEDS, None)), ("site", (*wind.SITES, None)), ("cyclone", ("yes", "no", None)), ("inner", ("beams", "none", *INNER, None))):
         if b.get(k) not in known and not (k == "inner" and _number(b[k]) is not None):
             err(k, "Choose one from the list")
+    if b.get("foot") == "pile" and b.get("soilKind") == "rock":
+        err("foot", "Rock carries footings well, so piles are not worked out for it. Choose another kind of footing")
+    if b.get("pileSafe") is not None and (b.get("pileDia") is None or b.get("pileLength") is None):
+        err("pileSafe", "Type the width and length of the pile this load belongs to")
     for o in b.get("stairs") or []:
         if o[3] not in stairs.KINDS or o[4] not in _ENDS or not (o[6] == 0 or 0.6 <= o[6] <= 4) or not (o[7] == 0 or 0.6 <= o[7] <= 4):
             err("stairs", "A stair can be 0.6 to 4 m wide, with a landing of 0.6 to 4 m")
@@ -835,7 +839,7 @@ def _ground_beams(b, shape, depth, mine, sizes) -> tuple[list[dict[str, Any]], d
             walls.append((at, at + long, wall * (b["tall"][0] - depth(piece) / 1000)))
             at += long
         loaded = any(w for *_, w in walls)
-        want, why = tie_beams.suggest(b["zone"], b.get("soilKind"), loaded)
+        want, why = tie_beams.suggest(b["zone"], b.get("soilKind"), loaded, b.get("foot") == "pile")
         hand = next((by_hand[p] for p, _ in pieces if p in by_hand), None)
         kind = "plinth" if loaded else "tie"
         on = hand if hand is not None else mode == "all" or (mode == "auto" and want is not None)
@@ -887,7 +891,7 @@ def _ground_beams(b, shape, depth, mine, sizes) -> tuple[list[dict[str, Any]], d
         auto = sizes[name] = next((s for s in choices[first:] if fits(s)), choices[-1])
         out.append({"id": name, "kind": t["kind"], "name": tie_beams.NAMES[t["kind"]], "why": t["why"], "hand": t["hand"], "at": key[:3], "from": _ends(key)[0], "to": _ends(key)[1],
                     "span": span, "b": size[0], "D": size[1], "auto": auto, "mine": name in mine, "own": own, "wall": sum(w * (z - a) for a, z, w in t["walls"]) / span,
-                    "even": even, "full": total, "dead": dead, "ends": ends, "points": [{"at": at, "dead": p["dead"]} for at, p in points], "axial": bool(t["kind"] == "tie" or tie_beams.ties_needed(b["zone"], b.get("soilKind")))})
+                    "even": even, "full": total, "dead": dead, "ends": ends, "points": [{"at": at, "dead": p["dead"]} for at, p in points], "axial": bool(t["kind"] == "tie" or b.get("foot") == "pile" or tie_beams.ties_needed(b["zone"], b.get("soilKind")))})
     return sorted(out, key=lambda t: t["id"]), on_column, left
 
 

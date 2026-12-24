@@ -10,9 +10,9 @@ export function FootingSection({ part, loads, grid }: { part: Part; loads: Build
   const p = draw(cut, { top: cut.columns.length > 1 })
   return (
     <details className="footing-cut" open>
-      <summary>{cut.raft ? 'Raft' : 'Footing'} cut through</summary>
-      <PictureView picture={p} label={`Section of the ${cut.raft ? 'raft' : 'footing'}. Top ${level(cut.top)}, underside ${level(cut.bottom)}, ${cut.thick} mm thick, ${cut.wide} mm wide.`} />
-      <p className="row-note">Heights are from the ground, which is 0. The footing depth you type is down to the underside{cut.raft ? ' of the raft' : ' of the footing'}. The thickness comes from its design. Under it lies {Math.round(cut.bottom - cut.bed)} mm of plain levelling concrete.{p.stretched && ' Heights are drawn larger than widths.'}</p>
+      <summary>{cut.raft ? 'Raft' : cut.piles ? 'Pile cap' : 'Footing'} cut through</summary>
+      <PictureView picture={p} label={`Section of the ${cut.raft ? 'raft' : cut.piles ? 'pile cap' : 'footing'}. Top ${level(cut.top)}, underside ${level(cut.bottom)}, ${cut.thick} mm thick, ${cut.wide} mm wide.`} />
+      <p className="row-note">Heights are from the ground, which is 0. The footing depth you type is down to the underside{cut.raft ? ' of the raft' : cut.piles ? ' of the cap' : ' of the footing'}. The thickness comes from its design. Under it lies {Math.round(cut.bottom - cut.bed)} mm of plain levelling concrete.{cut.piles && ` The piles go on for ${cut.piles.length} m below the cap.`}{p.stretched && ' Heights are drawn larger than widths.'}</p>
     </details>
   )
 }

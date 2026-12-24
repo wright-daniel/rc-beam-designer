@@ -166,6 +166,10 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       const { top, bottom, bed } = f.part?.levels ?? { top: rough - footDepth, bottom: -footDepth, bed: -footDepth }
       if (f.part && bed < bottom) add([f.w + 0.2, bottom - bed, f.h + 0.2], [f.x + f.w / 2, (bottom + bed) / 2, f.y + f.h / 2], COLOURS.bed, 1, undefined, 1, true)
       add([f.w, top - bottom, f.h], [f.x + f.w / 2, (top + bottom) / 2, f.y + f.h / 2], tint(COLOURS.footing, 'footing', `${f.id}/f`), 1, { kind: 'column', id: f.id }, 1, true)
+      for (const [u, v] of f.part?.piles ?? []) {
+        const { dia, length } = f.part!.pile!
+        put(new THREE.CylinderGeometry(dia / 2000, dia / 2000, length, 14), [u, bottom - length / 2, v], tint(COLOURS.footing, 'footing', `${f.id}/f`), 1, { kind: 'column', id: f.id }, 1, true)
+      }
     }
     for (const b of loads.beams) { // extra beams inside rooms, each under the wall it carries or caps
       if (!('bay' in b) || b.bay[0] >= grid.xs.length || b.bay[1] >= grid.ys.length) continue
