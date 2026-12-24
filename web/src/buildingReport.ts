@@ -42,6 +42,11 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
   const states = new Map(design.parts.map((p) => [`${p.kind} ${p.id}`, p.state]))
   const colour = (key: string): Rgb => (states.get(key) === 'ok' ? [60, 72, 88] : STATE[states.get(key) ?? 'check'][1])
   const label = (text: string, x: number, y: number, more = {}) => doc.text(text, x, y, { align: 'center', baseline: 'middle', ...more })
+  /** Above the middle of a slanted beam, clear of its line. */
+  const beside = (text: string, x1: number, y1: number, x2: number, y2: number) => {
+    const long = Math.hypot(x2 - x1, y2 - y1), off = x2 > x1 ? 4.5 : -4.5
+    label(text, (x1 + x2) / 2 + (off * (y2 - y1)) / long, (y1 + y2) / 2 - (off * (x2 - x1)) / long)
+  }
   doc.setFont('helvetica', 'normal')
   if (storey === 0) {
     doc.setLineWidth(0.2).setLineDashPattern([1, 1], 0)
@@ -62,7 +67,7 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
     const flat = ends[1] === ends[3]
     const size = `${b.b}x${b.D}`
     doc.setFontSize(Math.min(6, Math.max(4, scale * 0.6))).setTextColor(90)
-    if (!flat && ends[0] !== ends[2]) label(size, X((ends[0] + ends[2]) / 2), Y((ends[1] + ends[3]) / 2) - 1.2)
+    if (!flat && ends[0] !== ends[2]) beside(size, X(ends[0]), Y(ends[1]), X(ends[2]), Y(ends[3]))
     else if (flat) label(size, X((ends[0] + ends[2]) / 2), Y(ends[1]) - 1.6)
     else doc.text(size, X(ends[0]) - 0.8, Y((ends[1] + ends[3]) / 2) + 3.5, { angle: 90 })
   }
@@ -72,7 +77,8 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
       const [x1, y1, x2, y2] = [X(at(input.xs, t.from[0])), Y(at(input.ys, t.from[1])), X(at(input.xs, t.to[0])), Y(at(input.ys, t.to[1]))]
       doc.line(x1, y1, x2, y2)
       doc.setFontSize(Math.min(6, Math.max(4, scale * 0.6))).setTextColor(90)
-      if (y1 === y2 || x1 !== x2) label(`${t.b}x${t.D}`, (x1 + x2) / 2, (y1 + y2) / 2 - 1.6)
+      if (y1 !== y2 && x1 !== x2) beside(`${t.b}x${t.D}`, x1, y1, x2, y2)
+      else if (y1 === y2) label(`${t.b}x${t.D}`, (x1 + x2) / 2, y1 - 1.6)
       else doc.text(`${t.b}x${t.D}`, x1 - 0.8, (y1 + y2) / 2 + 3.5, { angle: 90 })
     }
     doc.setLineDashPattern([], 0)
