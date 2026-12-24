@@ -442,6 +442,12 @@ export function Sketch({ value, below, marks, frame, storey, active, onChange }:
         {Array.from({ length: H + 1 }, (_, n) => <line key={`h${n}`} className={n % 5 ? 'square' : 'square five'} y1={n} y2={n} x1={0} x2={W} />)}
         {wallsOf(below).map(([x1, y1, x2, y2], n) => <line key={`b${n}`} className="below" x1={x1} y1={y1} x2={x2} y2={y2} />)}
         {frame && bays.map(([i, j]) => <rect key={`${i},${j}`} className="new-floor" x={frame.xs[i]} y={frame.ys[j]} width={frame.xs[i + 1] - frame.xs[i]} height={frame.ys[j + 1] - frame.ys[j]} />)}
+        {frame && frame.bumps.filter((b) => b[3] === storey).map(([d, i, j, , out]) => {
+          const past = d === 'x' ? !bays.some(([a, b]) => a === i && b === j - 1) : !bays.some(([a, b]) => a === i - 1 && b === j)
+          const at = d === 'x' ? { x: frame.xs[i], y: frame.ys[j] - (past ? out : 0), width: frame.xs[i + 1] - frame.xs[i], height: out }
+            : { x: frame.xs[i] - (past ? out : 0), y: frame.ys[j], width: out, height: frame.ys[j + 1] - frame.ys[j] }
+          return <rect key={`b${d}${i},${j}`} className="new-floor" {...at} />
+        })}
         {frame && beams.map(([d, i, j]) => <line key={`${d}${i},${j}`} className="new-beam" x1={frame.xs[i]} y1={frame.ys[j]} x2={frame.xs[d === 'x' ? i + 1 : i]} y2={frame.ys[d === 'y' ? j + 1 : j]} />)}
         {shown.map(([x1, y1, x2, y2], n) => <line key={n} className={`wall ${picked.includes(n) ? 'picked' : ''} ${frame ? 'faint' : ''}`} x1={x1} y1={y1} x2={x2} y2={y2} />)}
         {columns.map(([x, y]) => <rect key={`${x},${y}`} className="new-column" x={x - 0.22} y={y - 0.22} width={0.44} height={0.44} />)}

@@ -11,6 +11,7 @@ export type Dir = 'x' | 'y'
  *    way it runs, at the share of the room before it
  *  - partitions: metres of other walls, resting on the slab
  *  - balconies: "dir,i,j,s" of the outer edge they hang from, metres out
+ *  - bumps: "dir,i,j,s" of the outer beam that the room of storey s goes past, metres out, inside walls
  *  - sizes: members sized by hand (mm), and "slab"
  *  - heights: storeys with a height of their own (m)
  *  - goneColumns: "i,j", the storey from which the column is left out (1: all of it)
@@ -21,7 +22,7 @@ export type Dir = 'x' | 'y'
  *  - tieSet: beams in the ground put in (1) or taken out (0) by hand, by "dir,i,j" */
 export interface Grid {
   xs: number[]; ys: number[]; floors: number; tall: Record<string, number>; open: Record<string, true>
-  splits: Record<string, { dir: Dir; at: number }>; partitions: Record<string, number>; balconies: Record<string, number>; sizes: Record<string, number[]>
+  splits: Record<string, { dir: Dir; at: number }>; partitions: Record<string, number>; balconies: Record<string, number>; bumps: Record<string, number>; sizes: Record<string, number[]>
   heights: Record<string, number>; goneColumns: Record<string, number>; goneBeams: Record<string, true>
   stairs: Record<string, StairWish>; lifts: Record<string, LiftWish>; tanks: Record<string, TankWish>; tieSet: Record<string, 0 | 1>
 }
@@ -106,6 +107,9 @@ export function canHang(g: Grid, dir: Dir, i: number, j: number, s: number): boo
   return s >= 2 && held.length === 1 && isRoom(g, held[0][0], held[0][1], s)
 }
 
+/** Can the room of this floor go on past this beam: a room on one side, and none on the other? */
+export const canStickOut = (g: Grid, dir: Dir, i: number, j: number, s: number) => beside(dir, i, j).filter(([a, b]) => storeys(g, a, b) >= s).length === 1
+
 const rows = (f: Form, k: string) => (f[k] ?? '').split(';').filter(Boolean).map((p) => p.split(','))
 const text = (r: Record<string, unknown>, show: (v: never) => string) => Object.entries(r).map(([k, v]) => `${k}${show(v as never)}`).join(';')
 
@@ -119,6 +123,7 @@ export function gridOf(f: Form): Grid {
     splits: Object.fromEntries(rows(f, 'splits').map(([i, j, s, dir, at]) => [`${i},${j},${s}`, { dir: dir as Dir, at: Number(at) }])),
     partitions: Object.fromEntries(rows(f, 'partitions').map(([i, j, s, m]) => [`${i},${j},${s}`, Number(m)])),
     balconies: Object.fromEntries(rows(f, 'balconies').map(([d, i, j, s, out]) => [`${d},${i},${j},${s}`, Number(out)])),
+    bumps: Object.fromEntries(rows(f, 'bumps').map(([d, i, j, s, out]) => [`${d},${i},${j},${s}`, Number(out)])),
     sizes: Object.fromEntries((f.sizes ?? '').split(';').filter(Boolean).map((p) => p.split(':')).map(([id, v]) => [id, v.split('x').map(Number)])),
     heights: Object.fromEntries(rows(f, 'heights').map(([s, m]) => [s, Number(m)])),
     goneColumns: Object.fromEntries(rows(f, 'goneColumns').map(([i, j, s]) => [`${i},${j}`, Number(s)])),
@@ -142,6 +147,7 @@ function clean(g: Grid): Grid {
     splits: keep(g.splits, ([i, j, s]) => storeys(g, i, j) >= s),
     partitions: keep(g.partitions, ([i, j, s]) => isRoom(g, i, j, s)),
     balconies: keep(g.balconies, (_, k) => { const [d, i, j, s] = k.split(','); return canHang(g, d as Dir, Number(i), Number(j), Number(s)) }),
+    bumps: keep(g.bumps, (_, k) => { const [d, i, j, s] = k.split(','); return canStickOut(g, d as Dir, Number(i), Number(j), Number(s)) }),
     heights: keep(g.heights, ([s]) => s <= g.floors),
     goneColumns: Object.fromEntries(Object.entries(g.goneColumns).filter(([, s]) => s <= g.floors)),
     goneBeams: keep(g.goneBeams, (n) => n[3] <= g.floors),
@@ -158,7 +164,7 @@ export function gridText(raw: Grid): Form {
     xs: g.xs.join(','), ys: g.ys.join(','), floors: String(g.floors),
     off: spots(g).filter(([i, j]) => storeys(g, i, j) < g.floors).map(([i, j]) => `${i},${j},${storeys(g, i, j)}`).join(';'),
     open: Object.keys(g.open).join(';'), splits: text(g.splits, (v: { dir: Dir; at: number }) => `,${v.dir},${v.at}`),
-    partitions: text(g.partitions, (v: number) => `,${v}`), balconies: text(g.balconies, (v: number) => `,${v}`),
+    partitions: text(g.partitions, (v: number) => `,${v}`), balconies: text(g.balconies, (v: number) => `,${v}`), bumps: text(g.bumps, (v: number) => `,${v}`),
     sizes: Object.entries(g.sizes).map(([id, v]) => `${id}:${v.join('x')}`).join(';'),
     heights: text(g.heights, (v: number) => `,${v}`), goneColumns: text(g.goneColumns, (v: number) => `,${v}`), goneBeams: Object.keys(g.goneBeams).join(';'),
     stairs: text(g.stairs, (v: StairWish) => `,${v.kind},${v.end},${v.side},${v.width},${v.landing}`), lifts: text(g.lifts, (v: LiftWish) => `,${v.end},${v.side},${v.people}`), tanks: text(g.tanks, (v: TankWish) => `,${v.litres},${v.kind}`), tieSet: text(g.tieSet, (v: number) => `,${v}`),
@@ -193,7 +199,7 @@ function rename(sizes: Grid['sizes'], axis: 'xs' | 'ys', to: (line: number) => n
 
 /** Rebuild one direction: `from[k]` is the old gap that new gap k copies its rooms from, or null for no rooms. */
 function rebuild(g: Grid, axis: 'xs' | 'ys', gaps: number[], from: (number | null)[], line: (old: number) => number | null): Grid {
-  const next: Grid = { ...g, [axis]: gaps, tall: {}, open: {}, splits: {}, partitions: {}, balconies: {}, goneColumns: {}, goneBeams: {}, stairs: {}, lifts: {}, tanks: {}, tieSet: {}, sizes: rename(g.sizes, axis, line) }
+  const next: Grid = { ...g, [axis]: gaps, tall: {}, open: {}, splits: {}, partitions: {}, balconies: {}, bumps: {}, goneColumns: {}, goneBeams: {}, stairs: {}, lifts: {}, tanks: {}, tieSet: {}, sizes: rename(g.sizes, axis, line) }
   for (const [i, j] of spots(next)) {
     const old = from[axis === 'xs' ? i : j]
     const [oi, oj] = axis === 'xs' ? [old, j] : [i, old]
@@ -225,6 +231,7 @@ function rebuild(g: Grid, axis: 'xs' | 'ys', gaps: number[], from: (number | nul
     return places.map((n) => (axis === 'xs' ? `${d},${n},${j},${s}` : `${d},${i},${n},${s}`))
   }
   for (const [k, out] of Object.entries(g.balconies)) for (const to of edge(k)) next.balconies[to] = out
+  for (const [k, out] of Object.entries(g.bumps)) for (const to of edge(k)) next.bumps[to] = out
   for (const k of Object.keys(g.goneBeams)) { // a beam that was cut in two comes back
     for (const to of edge(k)) next.goneBeams[to] = true
   }
@@ -507,7 +514,7 @@ function copyStorey(g: Grid, from: number, to: number): Grid {
     for (const [k, v] of Object.entries(r)) if (k.endsWith(`,${from}`)) out[k.replace(/\d+$/, String(to))] = v
     return out
   }
-  return { ...g, splits: copy(g.splits), partitions: copy(g.partitions), balconies: from >= 2 ? copy(g.balconies) : g.balconies, goneBeams: copy(g.goneBeams), stairs: copy(g.stairs) }
+  return { ...g, splits: copy(g.splits), partitions: copy(g.partitions), balconies: from >= 2 ? copy(g.balconies) : g.balconies, bumps: copy(g.bumps), goneBeams: copy(g.goneBeams), stairs: copy(g.stairs) }
 }
 
 const stairsOn = (g: Grid, s: number) => Object.keys(g.stairs).some((k) => k.endsWith(`,${s}`))

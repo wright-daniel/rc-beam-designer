@@ -31,7 +31,7 @@ import { ALL_IN, COST_FIELDS, PERCENTS, estimate, todayText } from './cost'
 const Scene = lazy(() => import('./Scene'))
 
 const DEFAULTS: Form = {
-  text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
+  text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', bumps: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
   heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', tieSet: '', foot: 'auto', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   edgeLeft: '', edgeTop: '', edgeRight: '', edgeBottom: '',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
@@ -62,7 +62,7 @@ function toInput(f: Form): BuildingInput {
   const g = gridOf(f), t = gridText(g)
   const list = (k: string) => listOf(t, k) as number[][]
   return {
-    xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'),
+    xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'), bumps: listOf(t, 'bumps'),
     footDepth: n('footDepth'), floors: n('floors'), storeyHeight: n('storeyHeight'), use: f.use, walls: f.walls, zone: f.zone, soil: f.soil,
     sbc: maybe('sbc'), sbcSource: f.sbcSource || null, soilKind: f.soilKind || null, water: maybe('water'), settlement: maybe('settlement'), salts: f.salts || null, slope: f.slope || null,
     heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), lifts: listOf(t, 'lifts'), tanks: listOf(t, 'tanks'), wind: maybe('wind'), site: f.site || null, cyclone: f.cyclone || null, ties: f.ties || 'auto', tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', edges: EDGES.map(([k]) => maybe(k)),
@@ -473,6 +473,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
       const next = removeRooms(grid, roomAt(grid, i, j, level), level, false)
       return next ? done(next, `Removed room ${id}, ${floor}`, `Room ${id} removed on the ${floor}.`) : toast('A building needs at least one room.')
     }
+    const past = `${ends[1]?.[1] === j ? 'x' : 'y'},${i},${j},${level}`
+    if (kind === 'balcony' && grid.bumps[past]) return done({ ...grid, bumps: without(grid.bumps, past) }, `Took the floor back to the beam, ${floor}`, 'The floor now ends at the beam here.')
     if (kind === 'balcony') return done({ ...grid, balconies: without(grid.balconies, `${ends[1][1] === j ? 'x' : 'y'},${i},${j},${level}`) }, `Removed a balcony, ${floor}`, 'Balcony removed.')
     if (kind === 'beam' && id.endsWith('/s')) return done({ ...grid, splits: without(grid.splits, `${i},${j},${level}`) }, `Removed the extra beam in ${id.replace('/s', '')}, ${floor}`, 'Extra beam removed. The room is one slab again.')
     const beam = loads?.beams.find((b) => b.id === id)
@@ -553,7 +555,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const everyWall = Array.from({ length: grid.floors }, (_, k) => onSheet(planFor(k + 1))).flat()
   const drawn = everyWall.length && fits(grid.xs, everyWall.flatMap((w) => [w[0], w[2]])) && fits(grid.ys, everyWall.flatMap((w) => [w[1], w[3]])) ? onSheet(planFor(level)) : []
   const likeness = (s: number) => JSON.stringify([grid.xs.map((_, i) => grid.ys.map((_, j) => isRoom(grid, i, j, s))),
-    [grid.splits, grid.partitions, grid.balconies, grid.goneBeams].map((r) => Object.entries(r).filter(([k]) => k.endsWith(`,${s}`)).map(([k, v]) => [k.slice(0, k.lastIndexOf(',')), v]).sort())])
+    [grid.splits, grid.partitions, grid.balconies, grid.bumps, grid.goneBeams].map((r) => Object.entries(r).filter(([k]) => k.endsWith(`,${s}`)).map(([k, v]) => [k.slice(0, k.lastIndexOf(',')), v]).sort())])
   const differs = Array.from({ length: grid.floors - level }, (_, k) => level + 1 + k).some((s) => likeness(s) !== likeness(level))
   const floorTabs = (
     <div className="floors" role="group" aria-label="Floor">

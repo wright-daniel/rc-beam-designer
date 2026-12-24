@@ -16,7 +16,7 @@ const SLAB_BARS = [8, 10, 12, 16]
 
 const DEFAULTS: Form = {
   type: 'panel', lx: '4', ly: '5', D: '150', cover: '20', exposure: 'mild', barDia: '8', distBarDia: '8', fck: '25', fy: '500',
-  floorFinish: '1.5', liveLoad: '3', longEdges: '1', shortEdges: '1', cornersFree: '', supportWidth: '230',
+  floorFinish: '1.5', edgeLoad: '', liveLoad: '3', longEdges: '1', shortEdges: '1', cornersFree: '', supportWidth: '230',
 }
 
 const META_DEFAULTS: ReportMeta = { project: '', member: 'S1', preparedBy: '' }
@@ -33,7 +33,7 @@ function toInput(f: Form): SlabInput {
     distBarDia: Number(f.distBarDia), fck: Number(f.fck), fy: Number(f.fy), floorFinish: Number(f.floorFinish),
     liveLoad: Number(f.liveLoad), supportWidth: optional('supportWidth'),
     exposure: (f.exposure || undefined) as SlabInput['exposure'],
-    ...(cantilever ? { cantilever } : {
+    ...(cantilever ? { cantilever, edgeLoad: optional('edgeLoad') } : {
       longEdges: Number(f.longEdges), shortEdges: Number(f.shortEdges),
       cornersFree: f.cornersFree === 'yes' && f.longEdges === '0' && f.shortEdges === '0',
     }),
@@ -201,6 +201,7 @@ export function SlabPage({ saved, onChange, loadingEngine, active, note, onSave,
           <legend>Loads (unfactored)</legend>
           <LoadDiagram d={diagram(form)} />
           <NumberField name="floorFinish" label="Finishes and partitions" unit="kN/m²" hint="Own weight is added for you" error={errors.floorFinish} {...fieldProps} />
+          {cantilever && <NumberField name="edgeLoad" label="Wall or railing at the free edge" unit="kN/m" optional hint="A railing is about 1, a brick wall 3 m high about 15" error={errors.edgeLoad} {...fieldProps} />}
           <NumberField name="liveLoad" label="Live load" unit="kN/m²" hint="Homes 2, balconies and offices 3 or more" error={errors.liveLoad} {...fieldProps} />
         </fieldset>
 

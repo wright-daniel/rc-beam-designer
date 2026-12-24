@@ -272,6 +272,8 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .reach-row select { margin-left: 6px; padding: 7px; font: inherit; font-size: 16px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
 .plan .room.open { fill: transparent; stroke: var(--muted); stroke-dasharray: 2 5; }
 .plan .balcony { fill: color-mix(in srgb, var(--st, var(--muted)) 28%, transparent); stroke: var(--st, var(--muted)); }
+.plan .bump { fill: color-mix(in srgb, var(--st, var(--muted)) 24%, transparent); stroke: var(--st, var(--muted)); stroke-width: 1; }
+.plan .bump.picked { fill: color-mix(in srgb, var(--accent) 45%, transparent); stroke: var(--accent); }
 .plan .balcony.add { fill: transparent; stroke: var(--accent); stroke-dasharray: 4 4; }
 .plan .balcony.picked { fill: color-mix(in srgb, var(--accent) 45%, transparent); stroke: var(--accent); }
 .plan .drawn { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
@@ -495,3 +497,20 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
   .quantities-card .prices tr:not(.quote-row) td:last-child { text-align: right; }
   .quantities-card .prices .quote-row { display: block; padding: 10px; background: var(--muted-bg); }
 }
+.compare { width: 100%; margin: 8px 0; border-collapse: collapse; font-size: 0.88rem; }
+.compare th, .compare td { padding: 4px 8px 4px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.compare tbody th { font-weight: 400; color: var(--muted); }
+.compare td:last-child { font-weight: 600; }
+.compare thead th { font-size: 0.78rem; color: var(--muted); }
+.fixes summary { cursor: pointer; font-size: 0.88rem; color: var(--accent); }
+.notes.small { margin: 2px 0 8px; font-size: 0.85rem; color: var(--muted); }
+.no-answer { margin: 10px 0; padding: 10px 12px; background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; }
+.no-answer p { margin: 4px 0; }
+.plans { display: grid; gap: 12px; margin: 12px 0; }
+@media (min-width: 760px) { .plans { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); } }
+.plan { display: flex; flex-direction: column; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.plan.best { border-color: var(--ok-line); }
+.plan p { margin: 6px 0; font-size: 0.92rem; }
+.plan > button { width: auto; margin-top: auto; padding: 8px 18px; align-self: flex-start; }
+.passes { margin: 6px 0; font-size: 0.9rem; font-weight: 600; color: var(--ok); }
+.fixes .result-line { font-weight: 600; }

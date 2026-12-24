@@ -25,6 +25,10 @@ are lists of what differs from a plain building, with s the storey from 1:
 - partitions [i, j, s, length]: other walls (m), spread over the slab below.
 - balconies [dir, i, j, s, out]: a slab that sticks `out` m beyond the outer
   beam under storey s.
+- bumps [dir, i, j, s, out]: the room of storey s goes on `out` m past its outer
+  beam, inside walls: a step in the outside wall too small for columns of its
+  own. The slabs under and over it stick out like balconies, and the lower one
+  carries the wall at its edge.
 - footDepth (m): ground to the underside of the footings.
 - edges [left, top, right, bottom]: m of free ground outside the faces of the
   outermost columns, None where nothing is in the way. Footings stay inside.
@@ -107,6 +111,7 @@ FINISH, ROOF_FINISH, ROOF_LIVE = 1.5, 2.0, 1.5  # kN/m2; the roof has waterproof
 PARAPET = 1.0  # m
 BALCONY_LIVE, RAILING = 3.0, 1.0  # kN/m2 (IS 875-2) and kN/m along the edge
 BALCONY = (0.5, 2.5)  # m; each one may have a lower limit, see _balcony_limit
+BUMP = (0.3, 1.2)  # m, as above, for a slab that carries a wall at its edge
 SPLIT = (0.08, 0.92)
 LONGEST, WIDEST = 9.0, 6.0  # m: beam past a grid point without a column, short side of a slab over several cells
 EARTH = 20.0  # kN/m3, footing and backfill together
@@ -168,6 +173,9 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     for o in b.get("balconies") or []:
         if not BALCONY[0] <= o[4] <= BALCONY[1]:
             err("balconies", f"A balcony can be {BALCONY[0]:g} to {BALCONY[1]:g} m deep")
+    for o in b.get("bumps") or []:
+        if not BUMP[0] - 1e-9 <= o[4] <= BUMP[1] + 1e-9:
+            err("bumps", f"A room can stick out {BUMP[0]:g} to {BUMP[1]:g} m past its beam without columns")
     if not e and not _heights(b):
         err("off", "Leave at least one room")
     return e
@@ -248,7 +256,21 @@ def _shape(b) -> dict[str, Any]:
         inside = [bay for bay in sides if has(*bay, s - 1)]
         if s >= 2 and len(inside) == 1 and closed(inside[0], s):
             balconies[((d, i, j), s - 1)] = out
-    shape = {"stairs": {}, "trim": set(), "heights": heights, "closed": closed, "opened": opened, "balconies": balconies, "gone": {}, "noBeam": set(), "back": [], "room": {},
+    bumps: dict[tuple, float] = {}  # where the slab over storey `level` carries the wall of the room that sticks out above it
+    roofs = set()
+    for d, i, j, s, out in b.get("bumps") or []:
+        sides = ((i, j - 1), (i, j)) if d == "x" else ((i - 1, j), (i, j))
+        if sum(has(*bay, s) for bay in sides) != 1:
+            continue
+        for level in (s - 1, s):
+            if level >= 1 and sum(has(*bay, level) for bay in sides) == 1:  # else it stands on the floor beside it
+                at = ((d, i, j), level)
+                balconies[at] = max(out, balconies.get(at, 0.0))
+                if level < s:
+                    bumps[at] = out
+                else:
+                    roofs.add(at)
+    shape = {"bumps": bumps, "bumpRoofs": roofs, "stairs": {}, "trim": set(), "heights": heights, "closed": closed, "opened": opened, "balconies": balconies, "gone": {}, "noBeam": set(), "back": [], "room": {},
              "splits": {(i, j, s): (d, at) for i, j, s, d, at in b.get("splits") or [] if has(i, j, s)},
              "partitions": {(i, j, s): m for i, j, s, m in b.get("partitions") or [] if closed((i, j), s)}}
     shape["plan"] = {k: _beams(b, {bay for bay, tall in heights.items() if tall >= k}) for k in range(1, max(heights.values(), default=0) + 1)}
@@ -858,6 +880,28 @@ def _balcony_depth(b, name: str, out: float) -> int:
     return max(_up(out * 1000 / 10, 10), 125, *b["least"].get(f"{name}/b", ()))
 
 
+def _at_edge(b, shape, key, level, out: float) -> float:
+    """kN per m of balcony that stands at its edge: a railing, a parapet, or the wall of a room with its two short sides."""
+    outer, inner = b["wall"]
+    if (key, level) in shape["bumps"]:
+        length = _along(b, shape, key, level)
+        return max(outer * b["tall"][level] * (1 + 2 * out / length), RAILING)
+    return max(RAILING, inner * PARAPET) if (key, level) in shape["bumpRoofs"] else RAILING
+
+
+def _along(b, shape, key, level) -> float:
+    """m of wall in one line past the beam, over all the pieces between column lines."""
+    d, i, j = key
+    out, (di, dj) = 0.0, (1, 0) if d == "x" else (0, 1)
+    size = lambda k: b["xs"][k[1]] if d == "x" else b["ys"][k[2]]  # noqa: E731
+    for way in (1, -1):
+        at = key if way > 0 else (d, i - di, j - dj)
+        while shape["bumps"].get((at, level)) == shape["bumps"][(key, level)]:
+            out += size(at)
+            at = (d, at[1] + way * di, at[2] + way * dj)
+    return out
+
+
 def _balcony_limit(b, shape, key, level) -> float:
     """m. The top bars run back into the room for 1.5 times the balcony, and past 2.5 m it needs beams of its own."""
     inside = next(bay for bay in shape["plan"][level][key])
@@ -1079,11 +1123,13 @@ def _beam_loads(b, parts, level, shape, area, extra, slab, size, held) -> dict[s
         clear = b["tall"][level] - size[1] / 1000 if above else 0.0
         outer, inner = b["wall"]
         wall = {0: inner * PARAPET if len(bays) == 1 else 0.0, 1: outer * clear, 2: inner * clear if b["inner"] == "beams" else 0.0}[above]
+        if (key, level) in shape["bumps"]:
+            wall = 0.0  # it stands at the edge of the slab instead
         walls += wall * long
         pieces.append((begin, span, {"dead": wall + own, "live": 0.0, "count": 0.0, "evenDead": wall, "evenLive": 0.0}))
         out_by = shape["balconies"].get((key, level))
         if out_by:
-            g = (CONCRETE * _balcony_depth(b, _name(key), out_by) / 1000 + FINISH) * out_by + RAILING
+            g = (CONCRETE * _balcony_depth(b, _name(key), out_by) / 1000 + FINISH) * out_by + _at_edge(b, shape, key, level, out_by)
             q = BALCONY_LIVE * out_by
             pieces.append((begin, span, {"dead": g, "live": q, "count": q, "evenDead": g, "evenLive": q}))
     wall = walls / span
@@ -1383,11 +1429,11 @@ def _beside(b, shape, stair, slab, per_m2) -> dict[str, Any] | None:
 def _balcony(b, shape, key, level, out, name) -> dict[str, Any]:
     depth = _balcony_depth(b, name, out)
     length = b["xs"][key[1]] if key[0] == "x" else b["ys"][key[2]]
-    # The slab page has no line load at the tip, so the railing is spread with the same moment: w L²/2 = P L.
-    finish = FINISH + 2 * RAILING / out
+    edge = _at_edge(b, shape, key, level, out)
     return {"id": f"{name}/b", "from": _ends(key)[0], "to": _ends(key)[1], "storey": level + 1, "out": out, "length": length, "D": depth, "limit": _balcony_limit(b, shape, key, level),
-            "dead": CONCRETE * depth / 1000 + FINISH + RAILING / out, "live": BALCONY_LIVE,
-            "send": {"type": "cantilever", "lx": _r(out), "ly": _r(length), "D": depth, "floorFinish": _r(finish), "liveLoad": BALCONY_LIVE,
+            "bump": "wall" if (key, level) in shape["bumps"] else "roof" if (key, level) in shape["bumpRoofs"] else None,
+            "dead": CONCRETE * depth / 1000 + FINISH + edge / out, "live": BALCONY_LIVE,
+            "send": {"type": "cantilever", "lx": _r(out), "ly": _r(length), "D": depth, "floorFinish": FINISH, "edgeLoad": _r(edge), "liveLoad": BALCONY_LIVE,
                      "supportWidth": BEAMS[0][0], "fck": b["fck"], "fy": b["fy"]}}
 
 
@@ -1465,7 +1511,7 @@ def _warnings(b, shape, columns, slab, beams, balconies, untied) -> list[str]:
         out.append("On a slope or beside a deep cut the ground can slide. A soil engineer must check the slope before the footings are placed.")
     for x in balconies:
         if x["out"] > x["limit"] + 1e-9:
-            out.append(f"The balcony at {x['id'].replace('/b', '')} sticks out {x['out']:g} m. The room behind can hold at most {x['limit']:g} m.")
+            out.append(f"The {'part that sticks out' if x['bump'] else 'balcony'} at {x['id'].replace('/b', '')} sticks out {x['out']:g} m. The room behind can hold at most {x['limit']:g} m.")
     carry = [m for m in beams if m.get("long") and m["span"] > 6]
     if carry:
         out.append(f"Beam{'s' if len(carry) > 1 else ''} {', '.join(m['id'] for m in carry)} {'run' if len(carry) > 1 else 'runs'} more than 6 m between columns and "
@@ -1573,6 +1619,8 @@ def ideas(b: dict[str, Any]) -> list[dict[str, Any]]:
     limits = {}
     for (key, level), out_by in shape["balconies"].items():
         if out_by > min(_balcony_limit(b, shape, key, level), 1.5):
+            if (key, level) in shape["bumps"] or (key, level) in shape["bumpRoofs"]:
+                continue  # drawn that way
             limits[(*key, level + 1)] = min(_balcony_limit(b, shape, key, level), 1.5)
     if limits:
         out.append({"title": f"Make the balconies {min(limits.values()):g} m deep at most" if len(set(limits.values())) == 1 else "Make the deepest balconies smaller",

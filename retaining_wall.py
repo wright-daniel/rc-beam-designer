@@ -14,6 +14,9 @@ cover, exposure. Sizes in mm: stem (thickness at the foot), base (thickness),
 B (width), toe, key (depth below the base, 0 for none). Each one left out is
 chosen here, for the lowest cost that passes.
 
+drain ("yes" or None): a gravel layer, filter cloth and weep holes are built to
+let that water out; see standing_water().
+
 Method
 - Rankine pressure with level ground behind. The back of the stem is upright;
   a stem thicker than TOP gets thinner upwards on the front.
@@ -30,6 +33,7 @@ Method
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 from typing import Any
 
 from code_limits import EXPOSURE, MIN_RC_GRADE, _check
@@ -46,12 +50,17 @@ MIN_STEM, MAX_STEM, MIN_BASE, MAX_BASE, MAX_WIDTH = 200, 900, 250, 1200, 9000
 MIN_SPACING, MAX_SPACING = 100, 300
 KEYS = (300, 400, 500, 600)
 STEP = 50
+TOO_HARD = -1
 # IS 14458-2 asks 2.0 and 1.5; IS 456 Cl. 20.2 asks 1.4 with 0.9 of the weight.
 OVERTURNING, SLIDING = 2.0, 1.4 / 0.9
 OVERTURNING_EQ, SLIDING_EQ = 1.5, 1.33
 FACTOR = 1.5
+WATER_KEPT = 0.30  # share of the water's effect left behind a wall with working drains
+WEEP = 0.3  # lowest weep holes above the ground in front, m
 # For choosing between sizes: per m3, kg, m2 of shuttering and m3 of digging
-CONCRETE_COST, STEEL_COST, FORM_COST, DIG_COST = 5000.0, 70.0, 350.0, 250.0
+# (gravel with filter cloth and pipes, placed: a rough figure like the others)
+CONCRETE_COST, STEEL_COST, FORM_COST, DIG_COST, DRAIN_COST = 5000.0, 70.0, 350.0, 250.0, 2000.0
+GRAVEL = 0.3  # thickness of the gravel layer, m
 
 
 def validate(i: dict[str, Any]) -> list[dict[str, str]]:
@@ -73,6 +82,8 @@ def validate(i: dict[str, Any]) -> list[dict[str, str]]:
         err("exposure", "Unknown exposure condition.")
     if i.get("zone") and i["zone"] not in ZONES:
         err("zone", "Choose zone II to V.")
+    if i.get("drain") not in (None, "yes"):
+        err("drain", "Choose whether drains are built.")
     if (i.get("water") or 0) > i["height"] + i["depth"]:
         err("water", f"The water cannot stand higher than the ground behind, {i['height'] + i['depth']:g} m above the underside.")
     if i.get("base") and i["base"] > i["depth"] * 1000 + 1e-6:
@@ -95,6 +106,7 @@ def _ka(phi: float) -> float:
     return (1 - s) / (1 + s)
 
 
+@lru_cache(maxsize=256)
 def _kae(phi: float, kh: float, kv: float, side: int = 1) -> float:
     """Mononobe-Okabe, upright smooth wall, level ground; kv is positive up.
     side -1 gives the ground's resistance instead of its push."""
@@ -134,12 +146,25 @@ def _floating(g: float) -> float:
     return g + 2.0 - WATER_UNIT
 
 
+def standing_water(i) -> float:
+    """Height of water the wall is designed for, above the underside of the base.
+
+    Drains never take all of it. Water below the lowest weep holes has no way
+    out, and above them at least 30% of the water's effect is kept (draft IS
+    14458-8:2024, 5.1.1): of its moment, which grows with the cube of the
+    height, and so more than 30% of its push and lift."""
+    hw = i.get("water") or 0.0
+    if i.get("drain") != "yes":
+        return hw
+    return max(hw * WATER_KEPT ** (1 / 3), min(hw, i["depth"] + WEEP))
+
+
 def _shape(i, s) -> dict[str, float]:
     """The sizes in metres and the depth of the water below the ground behind."""
     H = i["height"] + i["depth"]
     return {"H": H, "stem": s["stem"] / 1000, "top": min(s["stem"], TOP if s["stem"] > 250 else s["stem"]) / 1000, "base": s["base"] / 1000, "B": s["B"] / 1000,
             "toe": s["toe"] / 1000, "heel": (s["B"] - s["toe"] - s["stem"]) / 1000, "hs": H - s["base"] / 1000, "key": s["key"] / 1000,
-            "dry": H - (i.get("water") or 0.0)}
+            "dry": H - standing_water(i)}
 
 
 def _weights(i, g) -> list[dict[str, Any]]:
@@ -321,7 +346,7 @@ def _steel(i, g, r) -> float:
 def _cost(i, g, steel: float) -> float:
     volume = (g["stem"] + g["top"]) / 2 * g["hs"] + g["base"] * g["B"] + g["key"] * g["stem"]
     return volume * (CONCRETE_COST + 100 * (i["fck"] - 25)) + steel * STEEL_COST + 2 * (g["hs"] + g["base"]) * FORM_COST + \
-        (g["B"] * i["depth"] + g["key"] * g["stem"]) * DIG_COST
+        (g["B"] * i["depth"] + g["key"] * g["stem"]) * DIG_COST + (GRAVEL * g["hs"] * DRAIN_COST if i.get("drain") == "yes" else 0.0)
 
 
 def _build(i, s, stem=None) -> dict[str, Any]:
@@ -401,11 +426,14 @@ def _stems(i, base: int) -> list[tuple[int, dict[str, Any]]]:
 def _search(i, bases, toes, stems, best) -> dict[str, Any] | None:
     H = i["height"] + i["depth"]
     keys = [int(i["key"])] if i.get("key") is not None else [0, *KEYS]
+    cases = _cases(i)
     for base in bases:
         for stem, bars in stems[base]:
             for toe in toes:
                 for key in keys:
-                    B = _width(i, stem, base, toe, key, best["cost"] if best else None)
+                    B = _width(i, cases, stem, base, toe, key, best["cost"] if best else None)
+                    if B == TOO_HARD:
+                        break  # a key would only add weight
                     if B is None:
                         continue
                     for wide in ([B] if i.get("B") else (B, B + 200)):
@@ -433,13 +461,16 @@ def _nearest(i) -> dict[str, Any]:
     return {"stem": stem, "base": base, "B": B, "toe": toe, "key": int(i.get("key") if i.get("key") is not None else 0)}
 
 
-def _width(i, stem, base, toe, key, budget: float | None = None) -> int | None:
-    """The smallest base width that stands for less than `budget`, or None."""
-    cases = _cases(i)
+def _width(i, cases, stem, base, toe, key, budget: float | None = None) -> int | None:
+    """The smallest base width that stands for less than `budget`, or None;
+    TOO_HARD if even the widest base presses clearly too hard on the ground."""
+
+    def rows(B):
+        g = _shape(i, {"stem": stem, "base": base, "B": B, "toe": toe, "key": key})
+        return (_stability(i, g, c) for c in cases)
 
     def ok(B):
-        g = _shape(i, {"stem": stem, "base": base, "B": B, "toe": toe, "key": key})
-        return _stands(i, [_stability(i, g, c) for c in cases])
+        return _stands(i, rows(B))
 
     if i.get("B"):
         return int(i["B"]) if i["B"] >= toe + stem and ok(int(i["B"])) else None
@@ -452,7 +483,7 @@ def _width(i, stem, base, toe, key, budget: float | None = None) -> int | None:
             return None
         high = min(high, low + int((budget - first) / (cost(low + 1000) - first) * 1000 / STEP) * STEP)
     if not ok(high):
-        return None
+        return TOO_HARD if any(max(x["qToe"], x["qHeel"]) > 1.02 * i["sbc"] for r in rows(high) for x in r["soil"]) else None
     while high - low > STEP / 2:
         mid = low + (high - low) // STEP // 2 * STEP
         if ok(mid):
@@ -468,7 +499,7 @@ def design_wall(inputs: dict[str, Any]) -> dict[str, Any]:
     ld = get_development_length(i["fck"], i["fy"], r["stemBars"]["dia"])
     r["leg"] = max(math.ceil((ld - (r["base"] - i["cover"] - 20)) / STEP) * STEP, 12 * r["stemBars"]["dia"])
     r.update(ka=_ka(i["phi"]), kp=1 / _ka(i["phi"]), kae=max((c["k"] for c in _cases(i) if c["eq"]), default=None), weights=_weights(i, r["geometry"]),
-             ld=ld, earthquake=bool(i.get("zone")))
+             ld=ld, earthquake=bool(i.get("zone")), water=standing_water(i))
     r["checks"] = _checks(i, r)
     r["verdictBreakdown"] = breakdown(r["checks"], _GROUPS)
     r["verdict"], r["verdictReason"] = verdict(r["verdictBreakdown"], "wall")

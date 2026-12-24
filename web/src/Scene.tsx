@@ -192,7 +192,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       const part: Pick = { kind: 'balcony', id: c.id }
       const [m, e] = [at(c.out / 2), at(c.out - 0.03)]
       add(x ? [L, c.D / 1000, c.out] : [c.out, c.D / 1000, L], [m[0], top - c.D / 2000, m[1]], pale(tint(COLOURS.balcony, 'balcony', c.id, c.storey)), c.storey, part)
-      add(x ? [L, 1, 0.05] : [0.05, 1, L], [e[0], top + 0.5, e[1]], COLOURS.wall, c.storey, part, 0.45)
+      if (c.bump !== 'roof') add(x ? [L, 1, 0.05] : [0.05, 1, L], [e[0], top + 0.5, e[1]], COLOURS.wall, c.storey, part, 0.45)
     }
     for (const b of loads.beams) {
       if (!('from' in b) || !has(b.from) || !has(b.to)) continue

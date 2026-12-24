@@ -101,3 +101,66 @@ def test_a_big_plan_is_never_searched_for_ever():
     early = next((x["plan"] for x in said if x["plan"]), None)
     if early:
         assert _bad({**b, **early["set"]}) == early["left"] < want["before"]
+
+
+HOUSE = dict(xs=[4, 4], ys=[4], off=[], floors=2, storeyHeight=3, use="home", walls="brick", zone="III", soil="medium", sbc=200, foot="auto")
+
+
+def _honest(b, r):
+    """Whatever is offered was designed in full, and gives what it says."""
+    before = building_design.design(b)
+    assert r["before"] == sum(p["state"] != "ok" for p in before["parts"])
+    for o in [*r["plans"], *(o for i in r["issues"] for o in i["options"])]:
+        changed = {**b, **o["set"]}
+        assert building.validate(changed) == []
+        after = building_design.design(changed)
+        assert after["done"] and o["left"] == sum(p["state"] != "ok" for p in after["parts"])
+        assert o["more"] == after["loads"]["cost"] - before["loads"]["cost"]
+        assert {row[0] for row in o["rows"]} >= {"Concrete", "Steel"}
+        assert next(row[1] for row in o["rows"] if row[0] == "Steel") == next(row[1] for row in fixes._rows({"design": before, "bad": []}, {"design": after}) if row[0] == "Steel")
+
+
+def test_one_failing_size_gets_choices_ranked_by_cost():
+    b = {**HOUSE, "sizes": {"B1-B2": [230, 230]}}
+    r = fixes.fixes(b)
+    _honest(b, r)
+    assert r["before"] == 1 and r["plans"][0]["left"] == 0
+    costs = [p["cost"] for p in r["plans"] if not p["left"]]
+    assert costs == sorted(costs)
+    assert ["Beam B1-B2", "230 × 230 mm"] in [row[:2] for row in r["plans"][0]["rows"]] or "fck" in r["plans"][0]["set"]
+
+
+def test_weak_soil_needs_two_changes_together():
+    """Neither stronger concrete nor light walls is enough on its own here."""
+    b = {**HOUSE, "xs": [7, 6], "ys": [3, 3], "floors": 4, "zone": "V", "sbc": 80}
+    r = fixes.fixes(b)
+    _honest(b, r)
+    singles = [fixes.building_design.design({**b, **s}) for s in ({"walls": "block"}, {"fck": 30})]
+    assert all(any(p["state"] != "ok" for p in d["parts"]) for d in singles)
+    best = r["plans"][0]
+    assert best["left"] == 0 and len(best["set"]) >= 2 and len(best["whys"]) >= 1
+
+
+def test_what_cannot_be_solved_says_why():
+    heavy = {**HOUSE, "xs": [6], "ys": [2, 5, 7.5], "floors": 8, "storeyHeight": 3.5, "zone": "V", "sbc": 50}
+    known, guessed = fixes.fixes(heavy), fixes.fixes({**heavy, "sbc": None, "soilKind": "blackCotton"})
+    for r, kind in ((known, "unsupported"), (guessed, "missing")):
+        assert not any(p["left"] == 0 for p in r["plans"])
+        said = [i["outcome"] for i in r["issues"] if i["part"]["kind"] == "footing"]
+        assert said and all(o["kind"] == kind and o["text"] for o in said)
+
+
+def test_nothing_in_the_plan_is_changed_silently():
+    """The soil, the earthquake zone, the use and the floors are the user's, and never part of a plan."""
+    for sbc in (60, 100):
+        b = {**HOUSE, "floors": 4, "zone": "V", "sbc": sbc, "sizes": {"B1": [230]}}
+        for p in fixes.fixes(b)["plans"]:
+            assert all({**b, **p["set"]}.get(k) == b.get(k) for k in ("sbc", "soil", "soilKind", "zone", "use", "floors", "storeyHeight", "wind"))
+
+
+def test_walls_past_the_beams_stay_when_the_columns_move():
+    b = {**HOUSE, "bumps": [["x", 0, 0, s, 0.8] for s in (1, 2)]}
+    for spacing in ("fewer", "usual", "closer"):
+        change = fixes.rearranged(b, spacing)
+        r = building.loads({**b, **change})
+        assert sum(x["length"] for x in r["balconies"] if x["storey"] == 2) == pytest.approx(4)

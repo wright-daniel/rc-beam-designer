@@ -105,14 +105,101 @@ def test_suggestions_pass_and_say_why():
         assert o["title"] and any(w["text"] for w in o["why"])
 
 
-def test_draining_is_suggested_when_water_is_the_trouble():
+def _given(**more):
+    """A wall that is just right without what `more` adds."""
+    i = {**BASE, "height": 4, "sbc": 150}
+    r = design_wall(i)
+    return {**i, **{k: r[k] for k in ("stem", "base", "B", "toe", "key")}, **more}
+
+
+def _honest(request):
+    """Every option really passes in full, costs and sizes are as said, and nothing about the site is changed."""
+    from service.wall_service import run_wall, wall_response
+
+    out = wall_response(request)
+    s, before = out["suggestions"], out["result"]
+    for o in s["options"]:
+        assert not set(o["changes"]) & {"water", "phi", "gamma", "mu", "sbc", "zone", "surcharge", "earth"}
+        after = run_wall({**request, **o["changes"]})[1]
+        assert after["verdict"] == "SAFE" and all(c["status"] == "SAFE" for c in after["checks"].values())
+        if o["cost"] is not None:
+            assert o["cost"] == round(after["cost"], -1) and abs(o["more"] - (after["cost"] - before["cost"])) <= 5
+        assert o["rows"] and o["checks"] == len(after["checks"])
+    costs = [o["cost"] for o in s["options"] if o["cost"] is not None]
+    assert costs == sorted(costs)
+    return s
+
+
+def test_a_passing_wall_gets_no_fixes():
     from service.wall_service import wall_response
 
-    dry = wall_response({**BASE, "height": 4, "sbc": 150})["result"]
-    sizes = {k: dry[k] for k in ("stem", "base", "B", "toe", "key")}
-    r = wall_response({**BASE, "height": 4, "sbc": 150, **sizes, "water": 3})
-    assert r["result"]["verdict"] == "UNSAFE"
-    assert any(o["changes"].get("water") == 0 for o in r["suggestions"]["options"])
+    assert wall_response(BASE)["suggestions"] is None
+
+
+def test_one_failing_check_gets_one_change_and_choices():
+    """Only the thickness of the wall is wrong: changing that alone is among the choices."""
+    w = _given()
+    s = _honest({**w, "stem": w["stem"] - 50, "B": w["B"] + 200})
+    assert len(s["options"]) >= 2 and any(len([k for k, v in o["changes"].items() if v != {**w, "stem": w["stem"] - 50, "B": w["B"] + 200}.get(k)]) == 1 for o in s["options"])
+
+
+def test_many_failing_checks_need_changes_together():
+    s = _honest(_failing_wall())
+    assert len(s["problems"]) >= 3 and s["options"]
+    assert all(sum(v != _failing_wall()[k] for k, v in o["changes"].items()) >= 2 for o in s["options"])
+
+
+def test_drains_never_take_all_the_water():
+    for water in (0.5, 2, 3, 5):
+        i = {**BASE, "height": 4, "water": water}
+        wet, drained = design_wall(i), design_wall({**i, "drain": "yes"})
+        left = drained["water"]
+        # what stands below the weep holes stays, and at least 30% of the push above
+        assert left >= min(water, i["depth"] + 0.3) - 1e-9 and (left / water) ** 2 >= 0.3
+        assert drained["water"] <= wet["water"] and drained["rows"][0]["uplift"] > 0
+    assert design_wall({**BASE, "drain": "yes"})["water"] == 0
+
+
+def test_water_behind_the_wall():
+    s = _honest(_given(water=3))
+    drains = [o for o in s["options"] if o["changes"].get("drain")]
+    assert drains and all(any("outlet" in t for t in o["open"]) for o in drains)
+    assert any(row[0] == "Water designed for" for o in drains for row in o["rows"])
+
+
+def test_earthquake():
+    s = _honest(_given(zone="IV"))
+    assert len(s["options"]) >= 2
+
+
+def test_deeper_or_stronger_when_the_app_chose_the_sizes():
+    """Nothing passes at this depth, so the app may go deeper; the size boxes stay empty."""
+    s = _honest({**BASE, "height": 7, "sbc": 300, "zone": "IV", "depth": 0.5})
+    assert s["options"] and all(set(o["changes"]) <= {"depth", "fck"} for o in s["options"])
+
+
+def test_no_wall_passes_and_it_says_what_is_in_the_way():
+    from service.wall_service import wall_response
+
+    hard = {**BASE, "height": 8, "sbc": 60}
+    ends = {k: wall_response({**hard, **x})["suggestions"]["outcome"] for k, x in {"report": {"earth": "own"}, "usual": {"earth": "sand"}}.items()}
+    assert ends["report"]["kind"] == "judgement" and ends["usual"]["kind"] == "missing"
+    for o in ends.values():
+        assert o["governing"] and o["needs"] and o["text"]
+
+
+def test_a_lower_wall_is_the_last_resort():
+    s = _honest({**BASE, "height": 5, "sbc": 100, "zone": "V"})
+    assert [set(o["changes"]) for o in s["options"]] == [{"height"}] and "engineer" in s["options"][0]["caution"]
+
+
+def test_incomplete_walls_are_refused_not_fixed():
+    from service.beam_service import InputError
+    from service.wall_service import wall_response
+
+    for wrong in ({"sbc": None}, {"phi": 90}, {"water": -1}, {"drain": "maybe"}, {"B": 700, "toe": 600}):
+        with pytest.raises(InputError):
+            wall_response({**BASE, **wrong})
 
 
 def test_cheaper_wall_is_offered():

@@ -68,3 +68,10 @@ export function readErrors(err: unknown, known: Form): { fields: Record<string, 
   }
   return { fields, general: other.length ? other.join(' ') : null }
 }
+
+/** "₹4,300 more than now", or what it saves. */
+export function costChange(more: number | null) {
+  if (more === null) return ''
+  if (Math.abs(more) < 1) return 'costs the same as now'
+  return more > 0 ? `₹${fmt(more, 0)} more than now` : `₹${fmt(-more, 0)} less than now`
+}

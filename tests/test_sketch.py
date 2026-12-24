@@ -67,7 +67,10 @@ def test_small_step_in_the_outline_shares_one_line(step):
     """This used to be refused: "two corners of the outline are closer than 1 m"."""
     walls = [[0, 0, 5, 0], [5, 0, 5, step], [5, step, 9, step], [9, step, 9, 8], [9, 8, 0, 8], [0, 8, 0, 0]]
     c, r, out = build(walls)
-    assert sum(c["ys"]) == pytest.approx(8) and c["off"] == []
+    # The beams run straight, and the floor still goes out to the wall that was drawn.
+    past = sum(c["xs"][i] * out_by for _, i, _, s, out_by in c["bumps"] if s == 1)
+    assert sum(c["ys"]) == pytest.approx(8 - step) and c["off"] == []
+    assert past == pytest.approx(5 * step) and sum(c["xs"]) * sum(c["ys"]) + past == pytest.approx(5 * 8 + 4 * (8 - step))
     assert any("steps in or out" in w for w in out["why"]) and out["marks"]
 
 
@@ -127,3 +130,26 @@ def test_rough_drawings_always_give_a_structure_or_a_reason():
         assert building.validate(b) == []
         building.loads(b)
     assert made > 140
+
+
+# A plan drawn by a user: the corner at the bottom right was left out of the structure.
+STEPS = [(0, 0.7), (3.4, 0.7), (3.4, 3.1), (5.3, 3.1), (5.3, 2), (8, 2), (8, 0.7), (10.5, 0.7), (10.5, 3), (12.9, 3), (12.9, 0), (18, 0), (18, 11.7), (15, 11.7), (15, 10.1), (13.6, 10.1),
+         (13.6, 10.9), (10.8, 10.9), (10.8, 10.1), (5.7, 10.1), (5.7, 12.5), (0, 12.5), (0, 8.7), (2, 8.7), (2, 6.7), (0, 6.7)]
+
+
+@pytest.mark.parametrize("spacing", ["usual", "fewer"])
+def test_every_part_that_was_drawn_gets_a_floor(spacing):
+    out = structure([[[*a, *b] for a, b in zip(STEPS, STEPS[1:] + STEPS[:1])]] * 2, spacing)
+    drawn = abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(STEPS, STEPS[1:] + STEPS[:1]))) / 2
+    c = out["changes"]
+    b = {**REST, **c}
+    assert building.validate(b) == []
+    floor = sum(x * y for i, x in enumerate(c["xs"]) for j, y in enumerate(c["ys"]) if [i, j, 0] not in c["off"])
+    past = sum((c["xs"][i] if d == "x" else c["ys"][j]) * by for d, i, j, s, by in c["bumps"] if s == 1)
+    assert past > 0 and drawn - 0.01 <= floor + past <= drawn + 0.3  # one wall moves 0.1 m onto its neighbour
+    r = building.loads(b)
+    # A slab under and over each, the lower one with the wall of the upper floor at its edge.
+    rows = {(x["id"], x["storey"]): x for x in r["balconies"]}
+    assert len(rows) == len(c["bumps"]) and {x["bump"] for x in r["balconies"]} == {"wall", "roof"}
+    wall = next(x for x in r["balconies"] if x["bump"] == "wall")
+    assert wall["send"]["edgeLoad"] > building.wall_weights(b)[0] * 3 > 10

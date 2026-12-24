@@ -268,7 +268,7 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
   const used = (p: Part) => (p.use === null ? '-' : `${num(100 * p.use, 0)}%`)
   const slabs = kind('slab', 'balcony')
   heading('5. Slabs and balconies')
-  table(['Slab', 'Spans (m)', 'Thick', 'Bars', 'Used', 'Result'], slabs.map((p) => [p.kind === 'balcony' ? `Balcony ${p.id.split('/')[0]}, ${floorName(p.storey ?? 1).toLowerCase()} floor` : p.id,
+  table(['Slab', 'Spans (m)', 'Thick', 'Bars', 'Used', 'Result'], slabs.map((p) => [p.kind === 'balcony' ? `${loads.balconies.some((x) => x.id === p.id && x.bump) ? 'Floor past' : 'Balcony'} ${p.id.split('/')[0]}, ${floorName(p.storey ?? 1).toLowerCase()} floor` : p.id,
     p.kind === 'balcony' ? `out ${num(n(p, 'lx'))}` : `${num(n(p, 'lx'))} x ${num(n(p, 'ly'))}`, `${num(n(p, 'D'), 0)} mm`, p.bars.map((x) => `${x.label}: ${x.text}`).join('\n'), used(p), STATE[p.state][0]]), [4], slabs)
 
   const beams = kind('beam')

@@ -148,6 +148,7 @@ class SlabInput(BaseModel):
     fck: int
     fy: int
     floorFinish: float = Field(..., ge=0, description="Finishes and partitions (kN/m²); self-weight is added")
+    edgeLoad: Optional[float] = Field(None, ge=0, description="Wall or railing along the free edge of a cantilever (kN/m)")
     liveLoad: float = Field(..., ge=0, description="Live load (kN/m²)")
     cantilever: Optional[bool] = None
     longEdges: Optional[int] = Field(None, ge=0, le=2, description="Long edges that carry on into another slab")
@@ -244,6 +245,8 @@ class WallInput(BaseModel):
     sbc: float = Field(..., gt=0, description="Safe bearing capacity of the soil (kN/m²)")
     surcharge: float = Field(0, ge=0, description="Load on the ground behind (kN/m²)")
     water: float = Field(0, ge=0, description="Water behind the wall, above the underside of the base (m)")
+    drain: Optional[Literal["yes"]] = Field(None, description="Gravel, filter cloth and weep holes are built; part of the water is still counted")
+    earth: Optional[str] = Field(None, max_length=20, description="Where the soil values come from: a usual kind of earth, or 'own' for a soil report")
     zone: Optional[Literal["II", "III", "IV", "V"]] = None
     length: Optional[float] = Field(None, gt=0, description="Length of the wall, for the bar schedule (m)")
     fck: int
@@ -391,6 +394,7 @@ class BuildingInput(BaseModel):
     splits: list[tuple[int, int, int, str, float]] = Field(default_factory=list, description="[i, j, storey, direction, share] extra beam in a room")
     partitions: list[tuple[int, int, int, float]] = Field(default_factory=list, description="[i, j, storey, metres of wall on the slab]")
     balconies: list[tuple[str, int, int, int, float]] = Field(default_factory=list, description="[direction, i, j, storey, metres out]")
+    bumps: list[tuple[str, int, int, int, float]] = Field(default_factory=list, description="Rooms that go on past their outer beam: [direction, i, j, storey, metres out]")
     footDepth: float = 1.5
     use: str = "home"
     walls: str = "brick"
