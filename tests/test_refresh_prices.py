@@ -65,3 +65,37 @@ def test_the_list_gives_only_the_monthly_reports():
       <a href='/PressReleasePage.aspx?PRID=2353429&reg=3'>CLOSURE OF SAIL SCHOOLS</a>
       <a href='/PressReleasePage.aspx?PRID=2341960&reg=3'>Domestic Steel Demand Remains Strong as Prices Show Stability</a>"""
     assert r.reports(page) == [2346003, 2341960]
+
+
+def test_a_slow_site_is_asked_again_but_not_for_ever():
+    answers = iter([TimeoutError(), TimeoutError(), "page"])
+
+    def ask():
+        a = next(answers)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    assert r.patient(ask, pause=0) == "page"
+    asked = []
+
+    def never():
+        asked.append(1)
+        raise TimeoutError
+    with pytest.raises(TimeoutError):
+        r.patient(never, pause=0)
+    assert len(asked) == r.TRIES
+
+
+@pytest.mark.parametrize("age, code", [(24, 0), (90, 1)])
+def test_no_answer_only_fails_once_the_price_is_old(monkeypatch, tmp_path, age, code):
+    stored = tmp_path / "monthly.json"
+    text = r.json.dumps({"steel": {**STORED, "date": (dt.date.today() - dt.timedelta(days=age)).isoformat()}})
+    stored.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(r, "FILE", stored)
+
+    def silent(_today):
+        raise TimeoutError
+    monkeypatch.setattr(r, "look", silent)
+    assert r.main() == code
+    assert stored.read_text(encoding="utf-8") == text

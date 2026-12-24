@@ -18,6 +18,7 @@ import http.cookiejar
 import json
 import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -31,6 +32,9 @@ MONTHS = [m.lower() for m in calendar.month_abbr]
 LOW, HIGH = 40, 120  # rupees for each kg that a shop price can be
 JUMP = 0.25  # a larger change in one step is looked at by a person first
 LATE = 75  # days after the end of a month by which the next report must be out
+
+
+TRIES = 4  # the site is slow at times
 
 
 class Unreadable(Exception):
@@ -105,14 +109,27 @@ def reports(page):
     return sorted({int(n) for n, title in links if word.search(html.unescape(title))}, reverse=True)
 
 
+def patient(ask, pause=20):
+    """The answer of a slow site: asks again a few times, waiting longer each time."""
+    for turn in range(1, TRIES + 1):
+        try:
+            return ask()
+        except OSError:
+            if turn == TRIES:
+                raise
+            time.sleep(pause * turn)
+
+
 def look(today):
     """The newest report with a price table: (its prices, its address), or None."""
     web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     web.addheaders = [("User-Agent", "rc-price-check/1.0")]
 
     def get(url, data=None):
-        with web.open(url, urllib.parse.urlencode(data).encode() if data else None, timeout=60) as answer:
-            return answer.read().decode("utf-8", "replace")
+        def ask():
+            with web.open(url, urllib.parse.urlencode(data).encode() if data else None, timeout=60) as answer:
+                return answer.read().decode("utf-8", "replace")
+        return patient(ask)
 
     page = get(LIST)
     page = get(LIST, fields(page, "ddlMinistry", ddlMinistry=STEEL, ddlday="0"))
@@ -129,7 +146,11 @@ def look(today):
 def main():
     today = dt.date.today()
     stored = json.loads(FILE.read_text(encoding="utf-8"))
-    got = look(today)
+    try:
+        got = look(today)
+    except OSError as problem:  # tomorrow's run asks again; it only matters once the price is old
+        print(f"The site did not answer. {problem}")
+        got = None
     entry = newer(stored["steel"], *got, today) if got else None
     if entry:
         FILE.write_text(json.dumps({**stored, "steel": entry}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -146,5 +167,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (Unreadable, OSError) as problem:
+    except Unreadable as problem:
         sys.exit(f"The price was not changed. {problem}")
