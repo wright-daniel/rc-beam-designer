@@ -553,14 +553,16 @@ def _strip(b, shape, room, level) -> tuple[float, float, float] | None:
 
 def _on_edges(b, shape, room, level, load) -> list[dict[str, Any]]:
     """Line loads (kN/m) that a stair and the floor beside it put on the beams round the room. load: _room_load's average."""
-    out = list(shape["onEdge"].get((room[0], level), ()))
+    here = shape["stairs"].get((room[0], level)) or shape["stairs"].get((room[0], level + 1))
+    kind = ("lift" if here["kind"] == "lift" else "stair") if here else "tank"
+    out = [{**e, "kind": kind} for e in shape["onEdge"].get((room[0], level), ())]
     strip = _strip(b, shape, room, level)
     if strip:
         one = shape["stairs"][(room[0], level)]
         a, z, run = strip
         half = dict(zip(("dead", "live", "count"), (v * run / 2 for v in load)))
         half["dead"] += one.get("sideWall", 0.0) * run / 2 / (z - a)
-        out += [{"edge": e, "from": a, "to": z, **half} for e in (one["end"], _OPPOSITE[one["end"]] if one["whole"] else "trim")]
+        out += [{"edge": e, "from": a, "to": z, "kind": "slab", **half} for e in (one["end"], _OPPOSITE[one["end"]] if one["whole"] else "trim")]
     return out
 
 
@@ -1081,7 +1083,9 @@ def _extra_beam(b, shape, room, level, area, slab, size) -> dict[str, Any]:
     same = (*bay, level) not in shape["trim"] and (*bay, level + 1) not in shape["trim"] and b["inner"] == "beams" and shape["splits"].get((*bay, level + 1)) == (d, at) and shape["closed"](bay, level + 1)
     wall = b["wall"][1] * (b["tall"][level] - size[1] / 1000) if same else 0.0
     own = CONCRETE * size[0] / 1000 * (size[1] - slab) / 1000
-    out = {"level": level, "wall": wall, "own": own, "roof": shape["heights"][bay] == level, "points": [], "span": span}
+    out = {"level": level, "wall": wall, "own": own, "roof": shape["heights"][bay] == level, "points": [], "span": span,
+           "src": _sources([("slab", _room_name(room), e["dead"] * span, e["live"] * span) for e in sides] + [("wall", "", wall * span, 0.0), ("own", "", own * span, 0.0)]
+                           + [(e["kind"], _room_name(room), e["dead"] * (e["to"] - e["from"]), e["live"] * (e["to"] - e["from"])) for e in lines])}
     for k in ("dead", "live", "count"):
         even = sum(e[k] for e in sides) + (wall + own if k == "dead" else 0.0)
         far = even * span / 2 + sum(e[k] * (e["to"] - e["from"]) * (e["from"] + e["to"]) / 2 for e in lines) / span
@@ -1095,12 +1099,23 @@ def _extra_beam(b, shape, room, level, area, slab, size) -> dict[str, Any]:
     return out
 
 
+def _sources(rows) -> list[list[Any]]:
+    """[what, name, dead, live] in kN of all that loads a part, each source once."""
+    out: dict[tuple[str, str], list[float]] = {}
+    for what, name, dead, live in rows:
+        one = out.setdefault((what, name), [0.0, 0.0])
+        one[0] += dead
+        one[1] += live
+    return [[*key, *v] for key, v in out.items() if v[0] or v[1]]
+
+
 def _beam_loads(b, parts, level, shape, area, extra, slab, size, held) -> dict[str, Any]:
     """Loads on the beam under slab `level`: totals in kN (slab as it is), the
     parts that reach each end, and even loads in kN/m (same largest moment).
     parts: see _frame. held: ends of other beams that rest on this one."""
     pieces: list[tuple[float, float, dict[str, float]]] = []
-    points: list[tuple[float, dict[str, float]]] = list(held)
+    points: list[tuple[float, dict[str, float]]] = [(at, p) for at, p, _ in held]
+    src = [("beam", name, p["dead"], p["live"]) for _, p, name in held]
     own = CONCRETE * size[0] / 1000 * (size[1] - slab) / 1000
     span = walls = 0.0
     on = [bay for _, bays in parts for bay in bays]
@@ -1129,14 +1144,17 @@ def _beam_loads(b, parts, level, shape, area, extra, slab, size, held) -> dict[s
                 if not whole:  # part of a triangle or trapezium: its peak
                     e.update(evenDead=most[0] * min(p[2], p[3]) / 2, evenLive=most[1] * min(p[2], p[3]) / 2)
                 pieces.append((begin + a - start, begin + z - start, e))
+                src.append(("slab", _room_name(room), e["dead"] * (z - a), e["live"] * (z - a)))
             cut = shape["splits"].get((*room[0], level))
             if cut and cut[0] != d and start <= (at := edge * cut[1]) < start + long:
                 e = extra[(room[0], level)]
                 points.append((begin + at - start, {k: e[k + "Ends"][int(before)] for k in ("dead", "live", "count")}))
+                src.append(("extra", _room_name(room), points[-1][1]["dead"], points[-1][1]["live"]))
             for e in _on_edges(b, shape, room, level, usual):
                 a, z = max(e["from"], start), min(e["to"], start + long)
                 if e["edge"] == side and z - a > 1e-9:
                     pieces.append((begin + a - start, begin + z - start, {**{k: e[k] for k in ("dead", "live", "count")}, "evenDead": e["dead"], "evenLive": e["live"]}))
+                    src.append((e["kind"], _room_name(room), e["dead"] * (z - a), e["live"] * (z - a)))
         # What stands on this beam: the walls of the storey above, or a parapet at the edge of a roof.
         above = sum(shape["closed"](bay, level + 1) for bay in bays)
         clear = b["tall"][level] - size[1] / 1000 if above else 0.0
@@ -1146,14 +1164,16 @@ def _beam_loads(b, parts, level, shape, area, extra, slab, size, held) -> dict[s
             wall = 0.0  # it stands at the edge of the slab instead
         walls += wall * long
         pieces.append((begin, span, {"dead": wall + own, "live": 0.0, "count": 0.0, "evenDead": wall, "evenLive": 0.0}))
+        src += [("wall", "", wall * long, 0.0), ("own", "", own * long, 0.0)]
         out_by = shape["balconies"].get((key, level))
         if out_by:
             g = (CONCRETE * _balcony_depth(b, _name(key), out_by) / 1000 + FINISH) * out_by + _at_edge(b, shape, key, level, out_by)
             q = BALCONY_LIVE * out_by
             pieces.append((begin, span, {"dead": g, "live": q, "count": q, "evenDead": g, "evenLive": q}))
+            src.append(("balcony", _name(key), g * long, q * long))
     wall = walls / span
     above = any(shape["closed"](bay, level + 1) for bay in on)
-    out: dict[str, Any] = {"level": level, "wall": wall, "own": own, "roof": not above and all(shape["heights"][bay] == level for bay in on)}
+    out: dict[str, Any] = {"level": level, "wall": wall, "own": own, "roof": not above and all(shape["heights"][bay] == level for bay in on), "src": _sources(src)}
     for k in ("dead", "live", "count"):
         out[k] = sum(p[k] * (z - a) for a, z, p in pieces) + sum(p[k] for _, p in points)
         far = (sum(p[k] * (z - a) * (a + z) / 2 for a, z, p in pieces) + sum(p[k] * at for at, p in points)) / span
@@ -1247,7 +1267,7 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
                 for end, col in enumerate(_ends(key)):
                     if _missing(shape, col, k):
                         on, at = over[k][col]
-                        held.setdefault(on, []).append((at, {n: r[n + "Ends"][end] for n in ("dead", "live", "count")}))
+                        held.setdefault(on, []).append((at, {n: r[n + "Ends"][end] for n in ("dead", "live", "count")}, names[key]))
         ties, earth, untied = _ground_beams(b, shape, lambda piece: size[whole[piece]][1] if piece in whole else BEAMS[0][1], mine, tie_sizes)
         columns = _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides)
         weight = sum(c["storeys"][0]["dead"] + c["counted"] for c in columns) + sum(sum(c["own"]) + c["hang"] for c in cores)
@@ -1322,12 +1342,14 @@ def _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides) -> li
                 if _missing(shape, col, r["level"]):  # this end rests on a long beam, which already has the load
                     continue
                 deep[col] = max(deep.get(col, 0), depth)
-                to = at.setdefault(col, {}).setdefault(r["level"], {"dead": 0.0, "live": 0.0, "count": 0.0, "x": [], "y": []})
+                to = at.setdefault(col, {}).setdefault(r["level"], {"dead": 0.0, "live": 0.0, "count": 0.0, "x": [], "y": [], "src": []})
+                to["src"].append(("beam", _name(key), r["deadEnds"][end], r["liveEnds"][end]))
                 for k in ("dead", "live", "count"):
                     to[k] += r[k + "Ends"][end]
                 to[key[0]].append((sign * (r["evenDead"] + r["own"]) * span ** 2 / 12, r["evenLive"] * span ** 2 / 12))
     for col, level, part_of in shape["landings"]:  # half-way landings, on the columns of that storey
-        to = at[col].setdefault(level, {"dead": 0.0, "live": 0.0, "count": 0.0, "x": [], "y": []})
+        to = at[col].setdefault(level, {"dead": 0.0, "live": 0.0, "count": 0.0, "x": [], "y": [], "src": []})
+        to["src"].append(("stair", "", part_of["dead"], part_of["live"]))
         for k in ("dead", "live", "count"):
             to[k] += part_of[k]
     out = []
@@ -1343,7 +1365,8 @@ def _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides) -> li
             dead += part_of["dead"] + weigh * (b["tall"][level - 1] - deep[col] / 1000)
             live += part_of["live"]
             counted += part * part_of["count"]
-            storeys.insert(0, {"level": level, "dead": dead, "live": live, "counted": counted})
+            own = weigh * (b["tall"][level - 1] - deep[col] / 1000)
+            storeys.insert(0, {"level": level, "dead": dead, "live": live, "counted": counted, "src": _sources([*part_of.get("src", ()), ("own", "", own, 0.0)])})
         # The column above, where there is one, takes half of each joint moment.
         joints = [_moments(at[col][k], 0.5) for k in range(1, top) if k in at[col]] or [_moments(at[col][top], 1.0)]
         moments = {k: max(m[k] for m in joints) for k in joints[0]}

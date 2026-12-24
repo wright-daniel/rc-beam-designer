@@ -8,6 +8,8 @@ import { ColumnRange } from './ColumnRange'
 import { Layouts } from './Layouts'
 import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, roomName, liftIn, liftWishes, setFloors, setLift, setStair, setTank, spots, stairIn, stairStoreys, stairWishes, storeys, tankIn } from './grid'
 import type { Dir, Grid, LiftWish, Pick, Room, StairWish, TankWish } from './grid'
+import { Inspector } from './Inspector'
+import { litOf, route } from './loadPath'
 import { PartCard } from './PartCard'
 import type { Trial } from './PartCard'
 import { Plan } from './Plan'
@@ -30,7 +32,7 @@ import { ConstructionCost } from './ConstructionCost'
 import { Versions } from './Versions'
 import { ALL_IN, COST_FIELDS, PERCENTS, estimate, todayText } from './cost'
 
-const Scene = lazy(() => import('./Scene'))
+const ShakeView = lazy(() => import('./ShakeView'))
 
 const DEFAULTS: Form = {
   text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', bumps: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
@@ -166,6 +168,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const [walls, setWalls] = useState(false)
   const [show3d, setShow3d] = useState<View3d>('all')
   const [compare, setCompare] = useState(false)
+  const [quake, setQuake] = useState(false)
+  /** Follow the load of the chosen part down to the soil. */
+  const [follow, setFollow] = useState(false)
   const [heard, setHeard] = useState<string | null>(null)
   const turn = useRef(0)
   useEffect(() => { onChange({ form, meta }) }, [form, meta, onChange])
@@ -328,6 +333,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     toast('Columns set out again.', { label: 'Undo', go: () => back.current() })
   }
   const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  /** One part with another size, in the whole building. */
+  const tryOne = (id: string, size: number[], live: () => boolean) =>
+    designBuilding(toInput({ ...form, ...gridText({ ...grid, sizes: { ...grid.sizes, [id]: size } }) }), live, 'ahead')
   const priced = (d: BuildingDesign) => estimate(d.loads.quantities!, form, todayText()).total
   const drawnPlans = () => Array.from({ length: grid.floors }, (_, k) => wallsOf(planFor(k + 1)))
   // Everything but the layout that decides how the choices compare.
@@ -563,6 +571,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const bad = design?.parts.filter((x) => x.state !== 'ok' && !x.estimate).length ?? 0
   const unproven = design?.parts.find((x) => x.estimate)
   const own = Object.keys(grid.sizes).length
+  const way3d = useMemo(() => (follow && picked && loads ? route(loads, parts, picked, level) : null), [follow, picked, loads, parts, level])
+  const lit = useMemo(() => way3d && litOf(way3d), [way3d])
+  const shaking = quake && !!design?.loads.frame?.sway.directions.x.picture
   const usualWalls = USUAL_WALLS[form.walls]
   const innerOptions = [...Object.keys(INNER), ...(form.inner in INNER ? [] : [form.inner])]
   // The walls that were drawn, over the plan made from them. Once the plan has another size they no longer match.
@@ -845,13 +856,23 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <button type="button" disabled={level === 1} onClick={() => only((n) => n >= level)}>Hide below it</button>
               {unseen.length > 0 && <button type="button" onClick={() => setHidden([])}>Show all</button>}
             </div>
+            <div className="picks">
+              <button type="button" aria-pressed={quake} className="keep" onClick={() => setQuake(!quake)}>{quake ? 'Stop the earthquake' : 'Show it in an earthquake'}</button>
+              {quake && !shaking && <span className="row-note" role="status">Working out the movement…</span>}
+            </div>
             {loads ? (
               <Suspense fallback={<div className="scene" />}>
-                <Scene grid={grid} heights={heights} footDepth={Math.min(Math.max(Number(form.footDepth) || 1.5, 0.5), 5)} level={level} hidden={unseen} parts={byLoad ? null : parts} loads={loads} picked={picked} walls={walls} show={show3d}
+                <ShakeView design={shaking ? design : null} onShow={show} grid={grid} heights={heights} footDepth={Math.min(Math.max(Number(form.footDepth) || 1.5, 0.5), 5)} level={level} hidden={unseen} parts={byLoad ? null : parts} loads={loads} picked={picked} walls={walls} show={show3d} lit={lit}
                   onPick={(part, on) => { setLevel(on); setGround(part?.kind === 'tie'); if (part) { setPicked(part); setTool('loads'); say(null) } }} />
               </Suspense>
             ) : <div className="scene waiting">Getting ready…</div>}
             <p className="row-note">Drag sideways to turn, pinch or scroll to zoom. Tap a floor to open its plan. {byLoad ? 'Columns go from green to red as their load grows; the open floor is blue.' : 'Colours show the checks, as on the plan.'}</p>
+            {loads && picked && (
+              <Inspector key={`${picked.kind} ${picked.id}`} loads={loads} design={design} parts={parts} picked={picked} level={level} way={way3d} following={follow} onFollow={setFollow} cost={priced} tryOne={tryOne}
+                onPick={(p, on) => { if (on) setLevel(on); setPicked(p); setTool('loads') }} onClose={() => { setPicked(null); setFollow(false) }}
+                onSize={(id, size) => { onSize(id, size); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }}
+                onFull={() => document.querySelector('main.building .part')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+            )}
           </section>
           {loads && <PartCard loads={loads} grid={grid} picked={picked} level={level} parts={parts} pro={pro} open={open} onSize={onSize} onSizes={onSizes} onUse={onUse} onGrid={setGrid} onTry={onTry}
             onStair={(st, on, wish, label) => tryStair({ i: st.room[0][0], j: st.room[0][1], p: st.room[1][0], q: st.room[1][1] }, on, [wish], label)} onDelete={() => takeOut()}

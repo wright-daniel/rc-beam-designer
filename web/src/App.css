@@ -550,3 +550,31 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .versions-table .by { font-size: 0.8rem; font-weight: 400; color: var(--muted); white-space: nowrap; }
 .versions-table .alike td { font-weight: 400; }
 .side-by-side details { margin-top: 10px; }
+
+/* The moving building and the part tapped in 3D */
+.shake, .inspector { margin-top: 12px; }
+.shake-row, .inspector-do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.shake-row button, .inspector-do button { width: auto; padding: 8px 16px; }
+:is(.shake-row, .inspector-do) button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.shake-row label { display: flex; align-items: center; gap: 6px; font-size: 0.88rem; }
+.shake-row select { padding: 7px 8px; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
+.shake-slide { display: block; margin: 8px 0; font-size: 0.88rem; }
+.shake-slide input { display: block; width: 100%; height: 28px; accent-color: var(--accent); }
+.shake-facts { margin: 8px 0; font-size: 0.9rem; }
+.shake-facts > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.shake-facts dt { color: var(--muted); }
+.shake-facts dd { margin: 0; text-align: right; }
+.inspector { padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.inspector-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.inspector-head .link { margin-left: auto; }
+.inspector h4 { margin: 14px 0 6px; font-size: 0.95rem; }
+.look { --st: #9aa4b2; }
+.look::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: var(--st); }
+.other { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.other > button:not(.other-head) { width: auto; padding: 8px 18px; }
+.other-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; width: 100%; padding: 6px 0; color: inherit; background: none; border: 0; font-size: 0.9rem; font-weight: 400; text-align: left; }
+.way ol { margin: 0; padding-left: 20px; }
+.way li { margin: 6px 0; }
+.way ul { padding-left: 4px; list-style: none; font-size: 0.88rem; }
+.picks button.keep[aria-pressed="false"] { color: inherit; text-decoration: none; }
+.inspector .compare th { min-width: 96px; overflow-wrap: normal; }

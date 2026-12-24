@@ -2,19 +2,25 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { BuildingLoads } from './api'
+import { bender } from './bend'
+import type { Bent, Motion, Picture } from './bend'
 import { beside, isRoom, storeys } from './grid'
 import type { Grid, Pick } from './grid'
 import { wellLines } from './liftDrawing'
+import { litKey } from './loadPath'
 import { fits, floorLeft, pieces, placer } from './stairShape'
 import { LOOK_COLOURS, footingsOf, lookOf, liftPart, partKey } from './status'
 import type { Parts } from './status'
 
-const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, extra: 0xc9a13b, balcony: 0xb9a7e0, slab: 0xd7dce3, floor: 0x9cc3ff, footing: 0x9a7b55, tie: 0x7d8794, stair: 0xc7b299, bed: 0xc9c4b8, earth: 0x9c7a4d, wall: 0xd9a27c, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff }
+const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, extra: 0xc9a13b, balcony: 0xb9a7e0, slab: 0xd7dce3, floor: 0x9cc3ff, footing: 0x9a7b55, tie: 0x7d8794, stair: 0xc7b299, bed: 0xc9c4b8, earth: 0x9c7a4d, wall: 0xd9a27c, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff, ghost: 0x7a8699, push: 0xd9480f }
 
 /** What the 3D view shows: everything, the frame, what is in the ground, or only what needs attention. */
 export type View3d = 'all' | 'frame' | 'ground' | 'problems'
 
-interface View { scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; draw: () => void; model: THREE.Group; size: string; materials: Map<string, THREE.Material> }
+/** The building in an earthquake: its calculated shape both ways, the push on each floor in kN, and the moving picture. */
+export interface Shake { x: { picture: Picture; push: number[] }; y: { picture: Picture; push: number[] }; motion: Motion }
+
+interface View { scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; draw: () => void; model: THREE.Group; size: string; materials: Map<string, THREE.Material>; bending: THREE.Mesh[]; pushes: Record<'x' | 'y', THREE.Group[]> | null }
 
 function clear(group: THREE.Group) {
   group.traverse((o) => {
@@ -26,11 +32,44 @@ function clear(group: THREE.Group) {
   group.clear()
 }
 
+/** Boxes of one look as one mesh that can bend. Each corner is stored with how far it moves in both pictures, so the graphics card does the bending. */
+function bendable(at: THREE.Matrix4[], of: Bent[], shift: [number, number], moves: ReturnType<typeof bender>[]) {
+  const place: number[] = [], normal: number[] = [], index: number[] = [], owner: number[] = []
+  const morph: number[][] = moves.map(() => [])
+  const p = new THREE.Vector3()
+  at.forEach((m, k) => {
+    const size = new THREE.Vector3().setFromMatrixScale(m)
+    const cuts = (kind: Bent['kind'][], long: number, rest: number) => (kind.includes(of[k].kind) && long >= rest ? 8 : 1)
+    const box = new THREE.BoxGeometry(1, 1, 1, cuts(['beam'], size.x, size.z), cuts(['column'], size.y, 0), cuts(['beam'], size.z, size.x))
+    const [pos, nor, idx] = [box.getAttribute('position'), box.getAttribute('normal'), box.getIndex()!]
+    const first = place.length / 3
+    for (let n = 0; n < pos.count; n += 1) {
+      p.fromBufferAttribute(pos, n).applyMatrix4(m)
+      place.push(p.x, p.y, p.z)
+      normal.push(nor.getX(n), nor.getY(n), nor.getZ(n))
+      moves.forEach((move, w) => morph[w].push(...move(of[k], p.x + shift[0], p.y, p.z + shift[1])))
+    }
+    for (let n = 0; n < idx.count; n += 1) index.push(first + idx.getX(n))
+    for (let n = 0; n < idx.count / 3; n += 1) owner.push(k)
+    box.dispose()
+  })
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(place, 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3))
+  g.setIndex(index)
+  g.morphAttributes.position = morph.map((m) => new THREE.Float32BufferAttribute(m, 3))
+  g.morphTargetsRelative = true
+  return { g, owner }
+}
+
 /** The building in 3D: drag to turn, pinch or scroll to zoom, tap a part to see its loads. */
-export default function Scene({ grid, heights, footDepth, level, hidden, parts, loads, picked, onPick, walls, show }: {
+export default function Scene({ grid, heights, footDepth, level, hidden, parts, loads, picked, onPick, walls, show, lit = null, shake = null }: {
   grid: Grid; heights: number[]; footDepth: number; level: number; hidden: number[]
   /** Colour by what the checks found; null colours columns by load. */
   parts: Parts | null; loads: BuildingLoads; picked: Pick | null; onPick: (p: Pick | null, level: number) => void; walls: boolean; show: View3d
+  /** Only these parts in full colour: the way of a load (loadPath.ts). */
+  lit?: Set<string> | null
+  shake?: Shake | null
 }) {
   const box = useRef<HTMLDivElement>(null)
   const view = useRef<View | null>(null)
@@ -67,7 +106,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       })
     }
     controls.addEventListener('change', draw)
-    view.current = { scene, camera, controls, draw, model, size: '', materials }
+    view.current = { scene, camera, controls, draw, model, size: '', materials, bending: [], pushes: null }
 
     const fit = new ResizeObserver(() => {
       const { clientWidth: w, clientHeight: h } = host
@@ -88,7 +127,8 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       const ray = new THREE.Raycaster()
       ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera)
       const hit = ray.intersectObjects(model.children).find((h) => h.object.userData.level)
-      const what = hit && (hit.instanceId === undefined ? hit.object.userData : hit.object.userData.items[hit.instanceId])
+      const data = hit?.object.userData
+      const what = hit && data && (data.owner ? data.items[data.owner[hit.faceIndex!]] : hit.instanceId === undefined ? data : data.items[hit.instanceId])
       if (what) pick.current(what.part ?? null, what.level)
     }
     renderer.domElement.addEventListener('pointerdown', down)
@@ -121,25 +161,43 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       return v.materials.get(look)!
     }
     // Boxes that look the same are drawn in one go, which keeps turning a big building smooth.
-    const boxes = new Map<string, { material: THREE.Material; at: THREE.Matrix4[]; items: { part?: Pick; level: number }[] }>()
+    const boxes = new Map<string, { material: THREE.Material; at: THREE.Matrix4[]; items: { part?: Pick; level: number }[]; bent: Bent[] }>()
+    const alone: { mesh: THREE.Mesh; bent: Bent }[] = []
+    const columnAt = new Map(loads.columns.map((c) => [String(c.at), c.id]))
+    /** How a part goes along when the building bends. */
+    const bentOf = (part: Pick | undefined, on: number, footing: boolean): Bent => {
+      if (part?.kind === 'column' && !footing) return { kind: 'column', id: part.id }
+      const tie = part?.kind === 'tie' ? loads.ties.find((t) => t.id === part.id) : undefined
+      const b = tie?.kind === 'plinth' ? tie : part?.kind === 'beam' ? loads.beams.find((x) => x.id === part.id) : undefined
+      if (b && 'from' in b) {
+        const along = b.from[1] === b.to[1] ? 'x' : 'y', [start, end] = along === 'x' ? [X[b.from[0]], X[b.to[0]]] : [Y[b.from[1]], Y[b.to[1]]]
+        return { kind: 'beam', along, from: columnAt.get(String(b.from)) ?? '', to: columnAt.get(String(b.to)) ?? '', level: tie ? 0 : on, start, end }
+      }
+      return { kind: footing ? 'fixed' : 'floor' }
+    }
+    /** Whether a part lies on the way of the load that is being followed. */
+    const onWay = (part: Pick | undefined, on: number, footing: boolean) => !lit || !!part && lit.has(part.kind === 'column' ? (footing ? litKey('footing', part.id) : litKey('column', part.id, on)) : litKey(part.kind as 'slab', part.id, on))
     const put = (shape: THREE.BufferGeometry | [number, number, number], at: [number, number, number], colour: number, on: number, part?: Pick, see = 1, footing = false) => {
       if (hidden.includes(on) || (show === 'frame' && footing) || (show === 'ground' && !footing)) return
       if (show === 'problems' && !(part && (footing && part.kind === 'column' ? trouble('footing', `${part.id}/f`) : trouble(part.kind, part.id, part.kind === 'balcony' ? on : undefined)))) see = Math.min(see, 0.1)
+      if (!onWay(part, on, footing)) see = Math.min(see, 0.08)
       const chosen = part && picked?.kind === part.kind && picked.id === part.id
       if ((picked?.kind === 'stair' || picked?.kind === 'lift') && !chosen) see = Math.min(see, 0.25) // it stands inside, behind the rest
       const look = `${chosen ? 'chosen' : colour} ${see}`
       const material = kept(look, () => new THREE.MeshLambertMaterial({ color: chosen ? COLOURS.picked : colour, transparent: see < 1 && !chosen, opacity: chosen ? 1 : see, depthWrite: see === 1 || !!chosen }))
       if (Array.isArray(shape)) {
-        if (!boxes.has(look)) boxes.set(look, { material, at: [], items: [] })
+        if (!boxes.has(look)) boxes.set(look, { material, at: [], items: [], bent: [] })
         const same = boxes.get(look)!
         same.at.push(new THREE.Matrix4().makeScale(...shape).setPosition(at[0] - W / 2, at[1], at[2] - D / 2))
         same.items.push({ part, level: on })
+        same.bent.push(bentOf(part, on, footing))
         return
       }
       const mesh = new THREE.Mesh(shape, material)
       mesh.position.set(at[0] - W / 2, at[1], at[2] - D / 2)
       mesh.userData = { part, level: on }
       v.model.add(mesh)
+      alone.push({ mesh, bent: bentOf(part, on, footing) })
     }
     const add = (size: [number, number, number], ...rest: Parameters<typeof put> extends [unknown, ...infer R] ? R : never) => put(size, ...rest)
     /** The colour of a part's result, or `plain` when colouring by load. */
@@ -304,11 +362,69 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
         for (const [a, b, c, d] of st ? floorLeft(st, X, Y) : [[X[i], Y[j], X[p + 1], Y[q + 1]]]) add([c - a, slab, d - b], [(a + c) / 2, tops[on] - slab / 2, (b + d) / 2], parts ? pale(tint(COLOURS.slab, 'slab', s.id)) : on === level ? COLOURS.floor : COLOURS.slab, on, { kind: 'slab', id: s.id }, on === level ? 0.95 : 0.6)
       }
     }
-    for (const { material, at, items } of boxes.values()) {
+    const moves = shake ? [bender(shake.x.picture, tops, footDepth), bender(shake.y.picture, tops, footDepth)] : null
+    const bending: THREE.Mesh[] = []
+    /** Its own size does not count the bending, so nothing may be left out because of it. */
+    const free = (mesh: THREE.Mesh) => { mesh.frustumCulled = false; mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4); mesh.geometry.boundingBox = null; bending.push(mesh) }
+    if (moves) {
+      for (const { mesh, bent } of alone) {
+        const pos = mesh.geometry.getAttribute('position')
+        mesh.geometry.morphAttributes.position = moves.map((move) => new THREE.Float32BufferAttribute(Array.from({ length: pos.count }, (_, n) =>
+          move(bent, pos.getX(n) + mesh.position.x + W / 2, pos.getY(n) + mesh.position.y, pos.getZ(n) + mesh.position.z + D / 2)).flat(), 3))
+        mesh.geometry.morphTargetsRelative = true
+        mesh.updateMorphTargets()
+        free(mesh)
+      }
+    }
+    const still: THREE.Matrix4[] = []
+    for (const { material, at, items, bent } of boxes.values()) {
+      if (moves) {
+        const { g, owner } = bendable(at, bent, [W / 2, D / 2], moves)
+        const mesh = new THREE.Mesh(g, material)
+        mesh.userData = { items, owner, level: 1 }
+        free(mesh)
+        v.model.add(mesh)
+        at.forEach((m, k) => { if (bent[k].kind === 'column' || bent[k].kind === 'beam') still.push(m) })
+        continue
+      }
       const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, at.length)
       at.forEach((m, k) => mesh.setMatrixAt(k, m))
       mesh.userData = { items, level: 1 }
       v.model.add(mesh)
+    }
+    v.bending = bending
+    v.pushes = null
+    if (shake && show !== 'ground') {
+      // The frame where it stands, pale, to see the movement against.
+      const ghost = new THREE.InstancedMesh(new THREE.BoxGeometry(), kept('ghost', () => new THREE.MeshLambertMaterial({ color: COLOURS.ghost, transparent: true, opacity: 0.16, depthWrite: false })), still.length)
+      still.forEach((m, k) => ghost.setMatrixAt(k, m))
+      v.model.add(ghost)
+      // An arrow for the push on every floor, as long as the push is large.
+      const red = kept('push', () => new THREE.MeshBasicMaterial({ color: COLOURS.push, depthTest: false, transparent: true, opacity: 0.85 }))
+      v.pushes = { x: [], y: [] }
+      for (const d of ['x', 'y'] as const) {
+        const { push, picture } = shake[d], top = Math.max(...push), half = (d === 'x' ? W : D) / 2, thin = Math.max(0.05, H / 160)
+        push.forEach((f, k) => {
+          if (hidden.includes(k + 1) || f <= 0) return
+          const long = Math.max((f / top) * Math.max(W, D) * 0.3, 0.6)
+          for (const side of [1, -1]) {
+            const arrow = new THREE.Group()
+            const rod = new THREE.Mesh(new THREE.CylinderGeometry(thin, thin, long, 10), red)
+            rod.position.y = -long / 2 - thin * 5
+            const tip = new THREE.Mesh(new THREE.ConeGeometry(thin * 3, thin * 6, 14), red)
+            tip.position.y = -thin * 3
+            arrow.add(rod, tip)
+            rod.renderOrder = tip.renderOrder = 9 // seen through the building as well
+            if (d === 'x') arrow.rotation.z = (-side * Math.PI) / 2
+            else arrow.rotation.x = (side * Math.PI) / 2
+            const [px, py] = picture.at[k], off = -side * (half + 0.5)
+            arrow.position.set(d === 'x' ? off : px - W / 2, tops[k + 1], d === 'x' ? py - D / 2 : off)
+            arrow.userData = { side }
+            v.model.add(arrow)
+            v.pushes![d].push(arrow)
+          }
+        })
+      }
     }
     const ground = new THREE.GridHelper(Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, 0x888888, 0x888888)
     ground.material.dispose()
@@ -330,7 +446,36 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       v.size = size
     }
     v.draw()
-  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show])
+  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show, lit, shake])
+
+  // Move the building. Nothing is built anew: only how far the picture goes changes.
+  useEffect(() => {
+    const v = view.current, m = shake?.motion
+    if (!v || !m) return
+    let next = 0, last = 0
+    const pose = () => {
+      for (const mesh of v.bending) {
+        mesh.morphTargetInfluences![0] = m.dir === 'x' ? m.at * m.larger : 0
+        mesh.morphTargetInfluences![1] = m.dir === 'y' ? m.at * m.larger : 0
+      }
+      for (const d of ['x', 'y'] as const) for (const arrow of v.pushes?.[d] ?? []) {
+        arrow.visible = m.dir === d && m.at * arrow.userData.side > 0.04
+        arrow.scale.setScalar(Math.max(Math.abs(m.at), 0.05))
+      }
+      v.draw()
+    }
+    const go = (now: number) => {
+      next = 0
+      m.step(Math.min(last ? (now - last) / 1000 : 0, 0.1))
+      last = now
+      pose()
+      if (m.playing) next = requestAnimationFrame(go)
+    }
+    const wake = () => { if (!next) { last = 0; next = requestAnimationFrame(go) } }
+    m.onWake(wake)
+    wake()
+    return () => { cancelAnimationFrame(next); m.onWake(null) }
+  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show, lit, shake])
 
   return <div ref={box} className="scene" role="img" aria-label="The building in 3D" />
 }
