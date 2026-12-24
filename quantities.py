@@ -172,8 +172,51 @@ def take_off(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
 
     out = [{"kind": k, "concrete": v["concrete"], "form": max(v["form"], 0.0), "steel": [{"dia": d, "kg": kg} for d, kg in sorted(v["steel"].items())]}
            for k, v in kinds.items()]
-    return {"kinds": out, "missing": sum(not p.get("kg") for p in parts),
+    return {"kinds": out, "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or 500, "missing": sum(not p.get("kg") for p in parts),
             "rates": {"concrete": _concrete(b.get("fck") or building.FCK), "steel": STEEL_RATE, "form": FORM_RATE, "spill": SPILL, "laps": LAPS}}
+
+
+PIT = 0.3  # m to work in, on each side of the levelling concrete or a beam in the ground
+
+
+def earth(r: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, float]:
+    """m3 of soil, as it lies in the ground: dug out, put back, and left over.
+
+    Pits have upright sides. Where two of them meet the ground is counted once, to the deeper one.
+    """
+    pits: list[tuple[float, float, float, float, float]] = []  # left, top, right, bottom, depth
+    built = 0.0
+    thick: dict[str, float] = {}
+    for p in parts:
+        if p["kind"] != "footing" or not p.get("rect") or not p.get("levels"):
+            continue
+        a, b, c, d = p["rect"]
+        out = BED_LIP + PIT
+        pits.append((a - out, b - out, c + out, d + out, -p["levels"]["bed"]))
+        long, wide = c - a, d - b
+        built += long * wide * p["thick"] / 1000 + (long + 2 * BED_LIP) * (wide + 2 * BED_LIP) * BED
+        thick.update({name: p["thick"] / 1000 for name in p.get("columns") or []})
+    for c in r["columns"]:
+        built += (c["size"] / 1000) ** 2 * max(r["footDepth"] - thick.get(c["id"], 0.0), 0.0)
+    at = {tuple(c["at"]): c for c in r["columns"]}
+    for t in r["ties"]:
+        low, high = -t["levels"]["bottom"], -t["levels"]["top"]
+        if low <= 0:
+            continue
+        ends = sorted((tuple(t["from"]), tuple(t["to"])))
+        (x1, y1), (x2, y2) = ends
+        half = t["b"] / 2000 + PIT
+        pits.append((x1, y1 - half, x2, y2 + half, low) if y1 == y2 else (x1 - half, y1, x2 + half, y2, low))
+        clear = t["span"] - sum(at[e]["size"] for e in ends if e in at) / 2000
+        built += max(clear, 0.0) * t["b"] / 1000 * (low - max(high, 0.0))
+    xs = sorted({x for p in pits for x in (p[0], p[2])})
+    ys = sorted({y for p in pits for y in (p[1], p[3])})
+    dug = 0.0
+    for a, c in zip(xs, xs[1:]):
+        row = [p for p in pits if p[0] <= a and p[2] >= c]
+        for b, d in zip(ys, ys[1:]):
+            dug += (c - a) * (d - b) * max((p[4] for p in row if p[1] <= b and p[3] >= d), default=0.0)
+    return {"dug": dug, "back": max(dug - built, 0.0), "left": min(built, dug)}
 
 
 def cost(q: dict[str, Any], rates: dict[str, float] | None = None) -> float:

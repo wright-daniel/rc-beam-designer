@@ -4,6 +4,7 @@ import { ApiError, buildingIdeas, buildingLoads, describeBuilding, designBuildin
 import type { BuildingDesign, BuildingInput, BuildingLoads, Idea, Changes, Member, Part, ReportMeta, Sketched, Spacing } from './api'
 import { Checks, Legend } from './Checks'
 import { Fixes } from './Fixes'
+import { ColumnRange } from './ColumnRange'
 import { Layouts } from './Layouts'
 import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, roomName, setFloors, setStair, stairIn, stairStoreys, stairWishes } from './grid'
 import type { Dir, Grid, Pick, Room, StairWish } from './grid'
@@ -24,8 +25,8 @@ import { NumberBox, NumberField, SelectField } from './ui'
 import { floorsOf, floorsText, planOf, wallsOf } from './walls'
 
 import type { View3d } from './Scene'
-import { QuantitiesCard } from './QuantitiesCard'
-import { RATE_FIELDS, ratesOf } from './quantities'
+import { ConstructionCost } from './ConstructionCost'
+import { ALL_IN, COST_FIELDS, PERCENTS, estimate, todayText } from './cost'
 
 const Scene = lazy(() => import('./Scene'))
 
@@ -35,6 +36,7 @@ const DEFAULTS: Form = {
   edgeLeft: '', edgeTop: '', edgeRight: '', edgeBottom: '',
   soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
   rateConcrete: '', rateSteel: '', rateForm: '', rateSpill: '', rateLaps: '',
+  quotes: '', city: '', town: '', nearCity: '', mix: '', delivery: '', overhead: '', tax: '', contingency: '',
 }
 /** For buildings saved before these boxes existed: what was assumed then. */
 const BEFORE: Form = { inner: 'beams', soilKind: '', sbcSource: 'own', soil: 'medium' }
@@ -95,7 +97,8 @@ const FIELD: Record<string, string> = {
   storeyHeight: 'Usual floor height', footDepth: 'Footing depth', sbc: 'Safe bearing capacity', use: 'Used as', walls: 'Walls', zone: 'Earthquake zone', soil: 'Soil for earthquakes',
   wallOut: 'Outer walls', wallIn: 'Inner walls', inner: 'Inner walls', fck: 'Concrete', fy: 'Steel', mode: 'Way of working', soilKind: 'Kind of soil', sbcSource: 'Soil strength from', water: 'Ground water',
   settlement: 'Settlement', foot: 'Footings that would touch', ties: 'Beams in the ground', ...Object.fromEntries(EDGES.map(([k, name]) => [k, `Room outside, ${name.toLowerCase()}`])), salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
-  ...Object.fromEntries(Object.values(RATE_FIELDS).map((r) => [r.field, r.label])),
+  ...Object.fromEntries([...Object.values(ALL_IN), ...Object.values(PERCENTS)].map((r) => [r.field, r.label])),
+  quotes: 'My prices', city: 'Where you build', town: 'Your town', nearCity: 'Nearest price list', mix: 'How concrete is made', delivery: 'Delivery',
 }
 const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, foot: FEET, ties: TIES, mode: MODES }
 
@@ -150,7 +153,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const turn = useRef(0)
   useEffect(() => { onChange({ form, meta }) }, [form, meta, onChange])
 
-  const { text: words, sketch: _sketch, sketchFloors: _own, sketchAt: _at, sketchUsed: _used, mode, soilRef: _ref, soilNotes: _notes, rateConcrete: _r1, rateSteel: _r2, rateForm: _r3, rateSpill: _r4, rateLaps: _r5, ...shape } = form
+  const { text: words, sketch: _sketch, sketchFloors: _own, sketchAt: _at, sketchUsed: _used, mode, soilRef: _ref, soilNotes: _notes, ...rest } = form
+  const shape = Object.fromEntries(Object.entries(rest).filter(([k]) => !COST_FIELDS.includes(k)))
   const pro = mode === 'pro'
   const key = JSON.stringify(shape)
   const grid = useMemo(() => gridOf(JSON.parse(key)), [key])
@@ -283,6 +287,20 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     if (!drawnFloor) return commit(label, { sketch: v }, key)
     commit(`${label}, ${floorName(drawnFloor).toLowerCase()} floor`, { sketchFloors: floorsText({ ...ownPlans, [drawnFloor]: v }) }, key && `${key}-${drawnFloor}`)
   }
+  /** The same rooms on other columns, designed in full. */
+  async function designSpaced(s: Spacing | number[], live: () => boolean) {
+    const set = await rearrangeBuilding(toInput(form), s)
+    return set && designBuilding(toInput({ ...form, ...fromEngine(set) }), live)
+  }
+  async function takeSpaced(s: Spacing | number[]) {
+    const set = await rearrangeBuilding(toInput(form), s)
+    if (!set) return
+    commit('Columns set out again', fromEngine(set))
+    setPicked(null)
+    toast('Columns set out again.', { label: 'Undo', go: () => back.current() })
+  }
+  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const priced = (d: BuildingDesign) => estimate(d.loads.quantities!, form, todayText()).total
   const drawnPlans = () => Array.from({ length: grid.floors }, (_, k) => wallsOf(planFor(k + 1)))
   // Everything but the layout that decides how the choices compare.
   const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.foot, ...EDGES.map(([k]) => form[k])])
@@ -500,7 +518,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <div className="offer" role="status">
                 <h3>Your structure is ready to look at</h3>
                 <p className="row-note">Squares are columns, each on a footing. Blue lines are beams. {levels.some((n) => n in ownPlans) ? 'Choose a floor above to see its part. ' : ''}Nothing has changed yet.</p>
-                <Layouts of={`${drawings}${basis}`} chosen={spacing} onChoose={make} design={async (s, live) => {
+                <Layouts cost={priced} of={`${drawings}${basis}`} chosen={spacing} onChoose={make} design={async (s, live) => {
                   const { changes } = await sketchBuilding(drawnPlans(), s)
                   return designBuilding(toInput({ ...form, ...fromEngine(changes) }), live)
                 }} />
@@ -711,7 +729,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
           {loads && <Checks design={design} pro={pro} onPick={show} onReport={async () => {
             if (!design) return
             const [{ buildBuildingPdf }, { saveFile }] = await Promise.all([import('./buildingReport'), import('./engine')])
-            const file = await buildBuildingPdf(design, toInput(shape), meta, { soilRef: form.soilRef, soilNotes: form.soilNotes }, ratesOf(form, design.loads.quantities!.rates))
+            const file = await buildBuildingPdf(design, toInput(shape), meta, { soilRef: form.soilRef, soilNotes: form.soilNotes }, estimate(design.loads.quantities!, form, todayText()))
             await saveFile(file.filename, file.bytes)
           }} onDrawing={async () => {
             if (!design) return
@@ -722,23 +740,19 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             const ids = new Set(list.map((p) => (p.kind === 'slab' ? 'slab' : p.id)))
             setGrid({ ...grid, sizes: Object.fromEntries(Object.entries(grid.sizes).filter(([id]) => !ids.has(id))) }, `Automatic size for ${[...ids].join(', ')}`)
           }} />}
-          {design && <QuantitiesCard design={design} form={form} set={set} meta={meta} />}
+          {design && <ConstructionCost design={design} form={form} set={set} meta={meta} onCompare={() => { setCompare(true); scrollTo('compare') }} onRange={() => scrollTo('range')} />}
           {loads && (
             <section className="card ideas">
               <h2>Suggestions</h2>
-              <div className="idea">
+              <div className="idea" id="compare">
                 <h3>Compare other column layouts</h3>
                 <p>The same rooms with fewer or more columns, each designed in full. Sizes, extra beams and inner walls you placed by hand are worked out again if you use one.</p>
-                {compare ? <Layouts of={key} now={design} chosen="now" design={async (s, live) => {
-                  const set = await rearrangeBuilding(toInput(form), s)
-                  return set && designBuilding(toInput({ ...form, ...fromEngine(set) }), live)
-                }} onChoose={async (s) => {
-                  const set = await rearrangeBuilding(toInput(form), s)
-                  if (!set) return
-                  commit('Columns set out again', fromEngine(set))
-                  setPicked(null)
-                  toast('Columns set out again.', { label: 'Undo', go: () => back.current() })
-                }} /> : <button type="button" className="secondary" onClick={() => setCompare(true)}>Compare layouts</button>}
+                {compare ? <Layouts cost={priced} of={key} now={design} chosen="now" design={designSpaced} onChoose={takeSpaced} /> : <button type="button" className="secondary" onClick={() => setCompare(true)}>Compare layouts</button>}
+              </div>
+              <div className="idea" id="range">
+                <h3>Choose how many columns</h3>
+                <p>Type the numbers you can accept. The app designs the whole building for each one that suits your rooms, and shows what it takes to stay safe.</p>
+                <ColumnRange key={key} cost={priced} input={() => toInput(form)} now={design} design={designSpaced} onChoose={takeSpaced} />
               </div>
               {ideas.map((idea) => (
                 <div key={idea.title} className="idea">

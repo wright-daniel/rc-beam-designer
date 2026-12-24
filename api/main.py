@@ -383,8 +383,11 @@ class BuildingDesign(BuildingInput):
     seconds: Optional[float] = Field(None, gt=0, le=60, description="Stop after this long; ask again to carry on")
 
 
+Metres = Annotated[float, Field(ge=1, le=10)]
+
+
 class BuildingLayout(BuildingInput):
-    spacing: Literal["usual", "fewer", "closer"] = "usual"
+    spacing: Union[Literal["usual", "fewer", "closer"], tuple[Metres, Metres, Metres, Metres, Metres]] = Field("usual", description="Or the five numbers of layout.rule")
 
 
 class Part(BaseModel):
@@ -414,6 +417,11 @@ def building_fixes(payload: BuildingDesign) -> dict[str, Any]:
 @app.post("/api/building/rearrange")
 def building_rearrange(payload: BuildingLayout) -> dict[str, Any]:
     return _call(building_service.rearrange_response, payload.model_dump())
+
+
+@app.post("/api/building/columns")
+def building_columns(payload: BuildingInput) -> list[dict[str, Any]]:
+    return _call(building_service.columns_response, payload.model_dump())
 
 
 @app.post("/api/building/ideas")

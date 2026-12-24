@@ -442,3 +442,42 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .bar-list li { margin: 3px 0; }
 :is(.footing-cut, .bar-drawing) .size { stroke: var(--muted); stroke-width: 0.7; }
 :is(.footing-cut, .bar-drawing) .far { opacity: 0.55; }
+
+/* A range for the number of columns */
+.range-boxes { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.range-boxes .number-box { flex: 0 1 170px; }
+.range-row { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.range-row h4 { margin: 0 0 8px; font-size: 0.98rem; }
+.range-row .tag { margin-left: 8px; }
+.range-row .summary { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.range-row .fine { color: var(--ok, #217a44); }
+
+/* Construction cost */
+.quantities-card .row-note { display: block; }
+.quantities-card .floors { margin-bottom: 12px; }
+.quantities-card select { flex: 1; min-width: 0; padding: 8px; border: 0; font: inherit; font-size: 16px; color: inherit; background: transparent; }
+.quantities-card .range-boxes .field-input { width: 100%; }
+.cost-notes { margin: 6px 0; padding-left: 20px; font-size: 0.92rem; }
+.cost-notes li + li { margin-top: 4px; }
+.price-yours { color: var(--ok); background: var(--ok-bg); }
+.price-old, .price-government, .price-missing { color: var(--warn); background: var(--warn-bg); }
+.quote-row td { background: var(--muted-bg); }
+.quote-row button.secondary { width: auto; padding: 9px 18px; }
+.range-boxes button { width: auto; padding: 9px 18px; }
+.cost-bars { margin: 8px 0; padding: 0; list-style: none; }
+.cost-bars li { display: grid; grid-template-columns: 9.5em 1fr 6.5em; align-items: center; gap: 10px; margin: 6px 0; font-size: 0.9rem; }
+.cost-bars .bar i { display: block; height: 12px; background: var(--accent); border-radius: 3px; }
+.cost-bars .num { text-align: right; }
+.rates .hint { display: block; max-width: 170px; }
+.prices .tag { margin-left: 0; }
+.prices a { color: var(--accent); }
+@media (max-width: 640px) {
+  /* Each price as a small card, so nothing runs off the side. */
+  .quantities-card .prices thead { display: none; }
+  .quantities-card .prices, .quantities-card .prices tbody { display: block; }
+  .quantities-card .prices tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .quantities-card .prices td { padding: 0; font-size: 0.88rem; border: 0; white-space: normal; }
+  .quantities-card .prices .was { display: none; }
+  .quantities-card .prices tr:not(.quote-row) td:last-child { text-align: right; }
+  .quantities-card .prices .quote-row { display: block; padding: 10px; background: var(--muted-bg); }
+}

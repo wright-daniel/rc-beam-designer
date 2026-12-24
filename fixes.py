@@ -30,7 +30,23 @@ KIND = {"slab": "slab", "balcony": "balcony", "beam": "beam", "column": "column"
 MOST = 12  # problems listed one by one
 
 
-def rearranged(b: dict[str, Any], spacing: str) -> dict[str, Any] | None:
+def column_choices(b: dict[str, Any]) -> list[dict[str, Any]]:
+    """The numbers of columns the rooms can stand on: see layout.choices."""
+    def make(rule):
+        fields = rearranged(b, rule)
+        if fields is None:
+            return None
+        shape = building._shape(building._settle({**b, **fields}))
+        return {"columns": _standing(shape)}
+    return layout.choices(make)
+
+
+def _standing(shape) -> set[tuple[int, int]]:
+    around = {(i + a, j + c) for (i, j), h in shape["heights"].items() if h for a in (0, 1) for c in (0, 1)}
+    return {n for n in around if n not in shape["gone"]}
+
+
+def rearranged(b: dict[str, Any], spacing: layout.Spacing) -> dict[str, Any] | None:
     """The fields that set the columns and beams out again on the same rooms. None if something on the plan cannot move with them."""
     shape = building._shape(building._settle(b))
     lines = [[round(sum(gaps[:k]), 4) for k in range(len(gaps) + 1)] for gaps in (b["xs"], b["ys"])]

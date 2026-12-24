@@ -813,6 +813,7 @@ def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
             under = r["footDepth"]
             p["levels"] = {"top": round(p["thick"] / 1000 - under, 3), "bottom": -under, "bed": round(-under - foundations.BED, 3)}
     _levels(r, parts)
+    r["quantities"]["earth"] = quantities.earth(r, parts)
     return {"done": True, "loads": r, "parts": parts, "todo": _todo(b, r, parts)}
 
 

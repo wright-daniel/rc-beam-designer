@@ -52,6 +52,10 @@ def rearrange_building(building_json: str) -> str:
     return _reply(building_service.rearrange_response, building_json)
 
 
+def building_columns(building_json: str) -> str:
+    return _reply(building_service.columns_response, building_json)
+
+
 def part_advice(part_json: str) -> str:
     return _reply(building_service.advice_response, part_json)
 

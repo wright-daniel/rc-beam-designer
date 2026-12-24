@@ -7,13 +7,15 @@ const SPACINGS = Object.keys(NAMES) as Spacing[]
 export type Choice = Spacing | 'now'
 
 interface Row { columns: number; beams: number; slab: number; concrete: number; cost: number; bad: number; shared: number }
-const rowOf = ({ loads, parts }: BuildingDesign): Row => ({
-  columns: loads.columns.length, beams: loads.beams.length, slab: loads.slab, concrete: loads.total.concrete + (loads.footConcrete ?? 0), cost: loads.cost ?? 0,
+const rowOf = ({ loads, parts }: BuildingDesign, cost: number): Row => ({
+  columns: loads.columns.length, beams: loads.beams.length, slab: loads.slab, concrete: loads.total.concrete + (loads.footConcrete ?? 0), cost,
   bad: parts.filter((p) => p.state !== 'ok').length, shared: parts.filter((p) => (p.columns?.length ?? 0) > 1).length,
 })
 
 /** The same rooms with other columns, each designed in full. */
-export function Layouts({ of, design, now, chosen, onChoose, busy }: {
+export function Layouts({ of, design, now, chosen, onChoose, busy, cost }: {
+  /** Rupees for a whole design, at the user's prices. */
+  cost: (d: BuildingDesign) => number
   /** Changes when the rooms do: everything is worked out again. */
   of: string
   design: (s: Spacing, live: () => boolean) => Promise<BuildingDesign | null>
@@ -26,7 +28,7 @@ export function Layouts({ of, design, now, chosen, onChoose, busy }: {
       for (const s of SPACINGS) {
         const d = await design(s, () => live).catch(() => null)
         if (!live) return
-        setGot((g) => ({ of, rows: { ...(g.of === of ? g.rows : {}), [s]: d ? rowOf(d) : 'none' } }))
+        setGot((g) => ({ of, rows: { ...(g.of === of ? g.rows : {}), [s]: d ? rowOf(d, cost(d)) : 'none' } }))
       }
     })()
     return () => { live = false }
@@ -48,9 +50,9 @@ export function Layouts({ of, design, now, chosen, onChoose, busy }: {
     <>
       <div className="table-wrap">
         <table className="layouts">
-          <thead><tr><th>Layout</th><th className="num">Columns</th><th className="num">Beams</th><th className="num">Slab</th><th className="num">Concrete</th><th className="num">Rough cost</th><th>Checks</th></tr></thead>
+          <thead><tr><th>Layout</th><th className="num">Columns</th><th className="num">Beams</th><th className="num">Slab</th><th className="num">Concrete</th><th className="num">Cost</th><th>Checks</th></tr></thead>
           <tbody>
-            {now !== undefined && <tr><td>As it is now</td>{cells(now ? rowOf(now) : undefined)}</tr>}
+            {now !== undefined && <tr><td>As it is now</td>{cells(now ? rowOf(now, cost(now)) : undefined)}</tr>}
             {SPACINGS.map((s) => (
               <tr key={s} className={chosen === s ? 'now' : ''}>
                 <td><button type="button" className="link" disabled={busy || rows[s] === 'none'} aria-pressed={chosen === s} onClick={() => onChoose(s)}>{NAMES[s]}</button>{best?.s === s && <span className="tag">Recommended</span>}</td>
@@ -60,7 +62,7 @@ export function Layouts({ of, design, now, chosen, onChoose, busy }: {
           </tbody>
         </table>
       </div>
-      <p className="row-note">Tap a name to {now === undefined ? 'see it on the drawing' : 'use it'}. Recommended: the fewest problems first, then the lowest cost of concrete, steel and shuttering, footings included. Costs use rough prices, compared with the recommended one.</p>
+      <p className="row-note">Tap a name to {now === undefined ? 'see it on the drawing' : 'use it'}. Recommended: the fewest problems first, then the lowest construction cost at the prices you chose, footings included. Costs are compared with the recommended one.</p>
     </>
   )
 }

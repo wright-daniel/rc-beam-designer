@@ -13,8 +13,9 @@ import { floorName } from './grid'
 import { SOIL_KINDS, USES, WALLS } from './names'
 import { pieces, planLines } from './stairShape'
 import { beamEnds, columnLines, gridAt, gridLines, layouts, onColumns, storeyNames } from './planLines'
-import { KIND_NAMES, amounts, costRows } from './quantities'
-import type { Rates } from './quantities'
+import { STATUS, nameOf, unitOf } from './cost'
+import type { Estimate } from './cost'
+import { KIND_NAMES, amounts } from './quantities'
 
 type Rgb = [number, number, number]
 const NAVY: Rgb = [30, 58, 95]
@@ -102,7 +103,7 @@ function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, sto
   return 14 + (deep + past) * scale
 }
 
-export async function buildBuildingPdf(design: BuildingDesign, input: BuildingInput, meta: ReportMeta, soil: { soilRef?: string; soilNotes?: string }, rates: Rates) {
+export async function buildBuildingPdf(design: BuildingDesign, input: BuildingInput, meta: ReportMeta, soil: { soilRef?: string; soilNotes?: string }, cost: Estimate) {
   await loadScript(LIBS.jspdf)
   await loadScript(LIBS.autotable)
   const { jsPDF } = g.jspdf
@@ -317,12 +318,17 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     y = oy + 12
   }
 
-  heading(`${next++}. Quantities and cost`, `Made with ${rates.own ? 'your own rates' : 'rough usual rates, which differ from place to place'}. Not counted: digging, walls, plaster, railings, flooring, doors, pipes and wiring.`)
-  const q = amounts(loads.quantities!, rates)
+  const rupees = (v: number) => Math.round(v).toLocaleString('en-IN')
+  heading(`${next++}. Quantities`)
+  const q = amounts(loads.quantities!)
   table(['Part', 'Concrete (m3)', 'Shuttering (m2)', 'Steel (kg)'], [...q.kinds.map((k) => [KIND_NAMES[k.kind], num(k.concrete, 1), num(k.form, 0), num(k.steel, 0)]), ['Total', num(q.concrete, 1), num(q.form, 0), num(q.steel, 0)]], [1, 2, 3])
   table(['Steel by bar size', ...q.byDia.map((d) => `${d.dia} mm`)], [['kg', ...q.byDia.map((d) => num(d.kg, 0))]], q.byDia.map((_, k) => k + 1))
-  table(['Cost', 'Amount', 'Rate (Rs)', 'Cost (Rs)'], [...costRows(q, rates).map((c) => [c.name, `${num(c.amount, c.digits)} ${c.unit}`, num(c.rate, 0), c.cost.toLocaleString('en-IN', { maximumFractionDigits: 0 })]),
-    ['Total', '', '', q.cost.toLocaleString('en-IN', { maximumFractionDigits: 0 })]], [1, 2, 3])
+  heading(`${next++}. Construction cost, ${cost.place}`, `Likely between Rs ${rupees(cost.low)} and Rs ${rupees(cost.high)}. Prices are not live: each has its date below.`)
+  table(['Work', 'Measured', 'Rate (Rs)', 'Cost (Rs)'], [...cost.items.map((i) => [i.name, `${num(i.amount, i.digits)} ${i.unit}`, num(i.rate, i.rate < 100 ? 1 : 0), rupees(i.cost)]),
+    ['Delivery', '', '', cost.delivery === null ? 'not known' : rupees(cost.delivery)], [`Contractor's overheads and profit, ${cost.percent.overhead}%`, '', '', rupees(cost.overhead)],
+    [`GST on the contractor's bill, ${cost.percent.tax}%`, '', '', rupees(cost.tax)], [`Kept aside for surprises, ${cost.percent.contingency}%`, '', '', rupees(cost.contingency)], ['Total', '', '', rupees(cost.total)]], [1, 2, 3])
+  table(['Price of', 'For each', 'Rs', 'Range (Rs)', 'Kind', 'Source and date'], cost.shopping.map(({ key, price: p }) => [nameOf(key), unitOf(key), num(p.range[0], 0), p.ranged ? `${num(p.range[1], 0)} to ${num(p.range[2], 0)}` : '-', STATUS[p.status], `${p.source}, ${p.date}`]), [2])
+  table(['What this cost rests on'], [...cost.guesses, ...cost.notes].map((x) => [x]))
 
   if (bad.length) {
     heading(`${next++}. What needs attention`)

@@ -363,6 +363,7 @@ export interface Idea { title: string; why: string; set: Partial<BuildingInput> 
 /** Grid lines in m on the paper. tall: [i, j, storeys] for each bay with a frame. beams: pieces between grid lines, columns: [x, y] in m. */
 export interface Frame { xs: number[]; ys: number[]; tall: [number, number, number][]; open: [number, number, number][]; columns: Spot[]; beams: ['x' | 'y', number, number][] }
 export interface Sketched { changes: Partial<BuildingInput>; origin: [number, number]; why: string[]; marks: { storey: number; at: number[] }[]; frame: Frame }
+export interface ColumnChoice { columns: number; spacing: number[] }
 export type Spacing = 'usual' | 'fewer' | 'closer'
 
 /** Bars of a beam or a column for the drawings (bar_detail.py), in mm. over: how far the extra top bars run past a column's face. ld: length in which a bar grips.
@@ -464,6 +465,9 @@ export interface Quantities {
   missing: number
   /** Usual rates in rupees, and what is added for waste (spill) and for laps and waste of steel, in %. */
   rates: { concrete: number; steel: number; form: number; spill: number; laps: number }
+  fck: number; fy: number
+  /** m3 of soil as it lies in the ground: dug out, put back and left over. */
+  earth: { dug: number; back: number; left: number }
 }
 
 /** One way the ground can shake (frame.py). */
@@ -489,7 +493,7 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_rearrange' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
 
 async function inBrowser<T>(fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
@@ -523,7 +527,9 @@ export const partAdvice = (kind: Part['kind'], form: Changes) => ask<{ suggestio
 export const designBuilding = (input: BuildingInput, live: () => boolean) => inSlices<BuildingDesign>('building/design', 'rc_design_building', input, live)
 export const findFixes = (input: BuildingInput, live: () => boolean) => inSlices<Fixes>('building/fixes', 'rc_fixes', input, live)
 /** The same rooms with their columns set out again; null where that cannot be done. */
-export const rearrangeBuilding = async (input: BuildingInput, spacing: Spacing) => (await ask<{ set: Partial<BuildingInput> | null }>('building/rearrange', 'rc_rearrange', { ...input, spacing })).set
+export const rearrangeBuilding = async (input: BuildingInput, spacing: Spacing | number[]) => (await ask<{ set: Partial<BuildingInput> | null }>('building/rearrange', 'rc_rearrange', { ...input, spacing })).set
+/** The numbers of columns the same rooms can stand on, fewest first, each with a spacing for rearrangeBuilding. */
+export const columnChoices = (input: BuildingInput) => ask<ColumnChoice[]>('building/columns', 'rc_columns', input)
 
 /** Work that is done a little at a time, so that the page stays alive. Null once it is no longer wanted. */
 async function inSlices<T>(path: string, fn: EngineCall, input: BuildingInput, live: () => boolean): Promise<T | null> {
