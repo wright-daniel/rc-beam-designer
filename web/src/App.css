@@ -260,6 +260,13 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .size-boxes label { font-size: 0.85rem; color: var(--muted); }
 .size-boxes select { display: block; margin-top: 4px; padding: 8px; font: inherit; font-size: 16px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
 .size-boxes button { width: auto; padding: 8px 14px; }
+.whole-checks { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.75rem; }
+.whole-checks li { display: grid; grid-template-columns: 6rem 1fr; gap: 0.75rem; align-items: start; }
+.whole-checks p { margin: 0.15rem 0; }
+.whole-checks .mark { font-size: 0.8rem; font-weight: 600; }
+.mark.ok { color: var(--ok); }
+.mark.check { color: var(--warn); }
+.mark.fail { color: var(--bad); }
 .too-small { color: var(--bad); font-weight: 600; }
 .part tr.now td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .history { display: flex; gap: 8px; }

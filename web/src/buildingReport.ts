@@ -277,6 +277,14 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     y += 4 * how.length + 3
   }
 
+  if (loads.whole) {
+    const LOOK = { ok: 'Met', look: 'LOOK AT IT', bad: 'NOT MET' }
+    table(['The building as a whole', 'Result', 'What was found', 'From'], loads.whole.map((x) => [x.name, LOOK[x.state], `${x.text} ${x.do}`.trim(), x.clause]))
+  }
+  if (loads.settle?.pairs.length)
+    table(['Columns beside each other', 'Apart (m)', 'Sink differently by (mm)', 'Allowed (mm)', 'Result'],
+      loads.settle.pairs.slice(0, 12).map((x) => [`${x.a} - ${x.b}`, num(x.gap), num(x.mm, 0), num(x.limit, 1), { ok: 'Fine', open: 'Not sure', over: 'TOO UNEVEN' }[x.state]]), [1, 2, 3])
+
   const { wind } = sway
   const [wx, wy] = [wind.directions.x, wind.directions.y]
   space(30)

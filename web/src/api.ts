@@ -598,15 +598,22 @@ export interface BuildingLoads {
   settle?: Settle
   groundView?: GroundView
   bearing?: Bearing
+  whole?: WholeCheck[]
 }
 
 /** How much every footing sinks, estimated from the layers (settle.py), in mm. */
 export interface Settle {
   state: 'none' | 'over' | 'open' | 'ok'; text: string; given: number | null; missing: string[]; /** Part of the ground is not counted. */ short: boolean
   low?: number; high?: number; limit?: number; bore?: string; worst?: string
-  feet: { id: string; low: number; high: number; limit: number; bore: string }[]
+  /** later: the part of high that comes in the years after, in clay. */
+  feet: { id: string; low: number; high: number; limit: number; bore: string; later: number }[]
+  /** Columns beside each other, the most uneven first. gap: m; mm: how much more one sinks; part: one in so many of the gap. */
+  pairs: { a: string; b: string; gap: number; mm: number; limit: number; part: number | null; state: 'ok' | 'open' | 'over' }[]
   apart: { a: string; b: string; mm: number; limit: number; ok: boolean; sure: boolean } | null
 }
+
+/** One check of the building as a whole (whole.py). look: met by one edition of the code, not by the other, or open. do: what helps. */
+export interface WholeCheck { name: string; state: 'ok' | 'look' | 'bad'; text: string; clause: string; do: string }
 
 /** The safe pressure that the layers allow under every footing (bearing.py), in kN/m². value: one figure to design all of them with. */
 export interface Bearing {

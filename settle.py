@@ -87,7 +87,7 @@ def squeeze(known: list[dict[str, Any]], deep: float, size: tuple[float, float],
     if until is not None:
         down = min(down, until)
     fixed = [r["n"] if n is None else n for r, n in zip(known, ground_view.corrected(known, water))]
-    total = clay = count = counted = 0.0
+    total = clay = count = counted = later = 0.0
     all_sand, missing = True, []
     step = (down - deep) / SLICES
     for n in range(SLICES if step > 0 else 0):
@@ -102,6 +102,7 @@ def squeeze(known: list[dict[str, Any]], deep: float, size: tuple[float, float],
         one = 1000 * p * step / e if e else 0.0
         if r["kind"] in borehole.CLAY and r["mv"] is not None:
             one += p * step * r["mv"]
+            later += p * step * r["mv"]
         elif r["kind"] in borehole.CLAY:
             missing.append(("mv", r["top"], r["kind"]))
         elif e is None:
@@ -120,7 +121,7 @@ def squeeze(known: list[dict[str, Any]], deep: float, size: tuple[float, float],
         ways.append(thin * (2 - thin) * shape * YEARS * load / (long * wide) * wide ** 0.7 * 1.71 / (count / (down - deep)) ** 1.4)
         if not piled:
             ways.append(chart(counted / (down - deep), wide, load / (long * wide), water - deep if water is not None else 0.0))
-    return {"low": min(ways), "high": max(ways), "plastic": clay > total / 2, "missing": list(dict.fromkeys(missing))}
+    return {"low": min(ways), "high": max(ways), "plastic": clay > total / 2, "later": later, "missing": list(dict.fromkeys(missing))}
 
 
 def _pile(known, water, dia, top, length, load, n) -> float | None:
@@ -184,7 +185,7 @@ def _group(f, others, known, water, deep) -> dict[str, Any]:
     held = sum(p["skin"] for p in one["parts"] if p["bottom"] <= top + 1e-6) / max(one["skin"] + one["end"], 1e-9)
     clay = squeeze(known, top - (top - deep) / 3, f["group"], f["load"] * held, [(d, q * held) for d, q in others], until=top, piled=True)
     rest = squeeze(known, top, f["group"], f["load"], others, piled=True)
-    return {"low": clay["low"] + rest["low"], "high": clay["high"] + rest["high"], "plastic": clay["high"] > rest["high"], "missing": list(dict.fromkeys(clay["missing"] + rest["missing"]))}
+    return {"low": clay["low"] + rest["low"], "high": clay["high"] + rest["high"], "plastic": clay["high"] > rest["high"], "later": clay["later"] + rest["later"], "missing": list(dict.fromkeys(clay["missing"] + rest["missing"]))}
 
 
 def _sink(f, feet, known, water, deep, fck) -> dict[str, Any]:
@@ -203,7 +204,7 @@ def building(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
     """
     given, bores = b.get("settlement"), borehole.every(b)
     feet, water = _feet(r, parts), borehole.highest(b)
-    out: dict[str, Any] = {"state": "none", "short": False, "given": given, "feet": [], "missing": [], "apart": None}
+    out: dict[str, Any] = {"state": "none", "short": False, "given": given, "feet": [], "missing": [], "apart": None, "pairs": []}
     if not bores or not feet:
         out["text"] = ("Your soil report expects " + f"{given:g} mm." if given else "Not worked out: the app has no soil layers. Passing the pressure check does not show how much the building sinks.")
         return out
@@ -211,7 +212,7 @@ def building(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
         tried = [{**_sink(f, feet, o["rows"], water, r["footDepth"], b.get("fck") or 25), "bore": o["name"]} for o in bores]
         worst = max(tried, key=lambda x: x["high"])
         limit = (100 if worst["plastic"] else 75) if f["slab"] else 75 if worst["plastic"] else 50
-        out["feet"].append({"id": f["id"], "low": round(worst["low"]), "high": round(worst["high"]), "limit": limit, "bore": worst["bore"]})
+        out["feet"].append({"id": f["id"], "low": round(worst["low"]), "high": round(worst["high"]), "limit": limit, "bore": worst["bore"], "later": round(worst["later"])})
         for one in tried:
             out["missing"] += _say(one["missing"], one["bore"])
     out["missing"] = list(dict.fromkeys(out["missing"]))
@@ -233,6 +234,9 @@ def building(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
             gap = math.dist(spot[ends[0]], spot[ends[1]])
             least, most = sorted(abs(of[ends[0]][1][k] - of[ends[1]][1][k]) / (1000 * APART * gap) for k in ("low", "high"))
             pairs.append((most, least, ends, gap))
+    # Every pair, the most uneven first: how much, and as one part in so many of the gap between them.
+    out["pairs"] = [{"a": ends[0], "b": ends[1], "gap": round(gap, 2), "mm": round(use * 1000 * APART * gap), "limit": round(1000 * APART * gap, 1), "part": round(1 / (use * APART)) if use > 1e-6 else None,
+                     "state": "ok" if use <= 1 else "over" if least > 1 else "open"} for use, least, ends, gap in sorted(pairs, key=lambda p: (-(p[1] > 1), -p[0]))]
     if pairs:
         use, least, ends, gap = max(pairs, key=lambda p: (p[1] > 1, p[0]))
         out["apart"] = {"a": ends[0], "b": ends[1], "mm": round(use * 1000 * APART * gap), "limit": round(1000 * APART * gap, 1), "ok": use <= 1, "sure": use <= 1 or least > 1}

@@ -51,6 +51,10 @@ held firmly, and for the middle as turning freely. In a sway they hold the
 joints of the lines both ways, each by the part of its turn that goes along the
 beam. That the two ways also act on each other through the beam is left out.
 
+Leaning (P-delta): where the stability index Q of IS 456 Annex E-2 is over 0.04,
+all sideways forces are raised by 1 / (1 - Q), the largest Q of that direction.
+The movements shown are without it.
+
 Not covered: stairs as braces (only their weight), the stiffness of brick walls, floors
 that are not one stiff plate, sinking supports.
 
@@ -581,12 +585,14 @@ def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top,
     lines: list[tuple[str, float, Line]] = []
     springs = feet or r.get("springs") or []
     soft: list[list[tuple[str, float, Line]]] = [[] for _ in springs]
+    from_ground: list[tuple[str, float, Line]] = []  # the columns held at the ground, only to see how soft one floor is beside the others
     for d, count in (("x", len(y_at)), ("y", len(x_at))):
         for n in range(count):
             mine = [at for at in cols if at[1 if d == "x" else 0] == n]
             if not mine:
                 continue
             columns = {(at, k): (COLUMN_CRACKED * ei_ways[d][at], e * side[at][0] * side[at][1], tall[k - 1]) for at in mine for k in range(1, top[at] + 1)}
+            above = {(at, k): (ei, ea, r["tall"][k - 1]) for (at, k), (ei, ea, _) in columns.items()}
             for at in mine:
                 if (at, d) in on_ground:  # cut at the ground, where the plinth beam holds it
                     ei, ea, _ = columns[(at, 1)]
@@ -600,8 +606,11 @@ def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top,
                       for m in slants for load in m["levels"] for end in ("from", "to") if tuple(m[end]) in mine]
             at_line = y_at[n] if d == "x" else x_at[n]
             lines.append((d, at_line, Line(columns, on, tilted)))
+            from_ground.append((d, at_line, Line(above, [m for m in on if m[1] > 0], tilted)))
             for one, under in zip(soft, springs):
                 one.append((d, at_line, Line(columns, on, tilted, {at: under[d][cols[at]["id"]] for at in mine if cols[at]["id"] in under[d]})))
+
+    over = _stiffness([*from_ground, *(x for one, plan in walls for x in _cores(one, plan, r["tall"], e, r["ground"]["sbc"], False))], floors)
 
     # The frames alone, and with the lift walls held firmly or rocking: the name, all that resists, the share of the push, its stiffness.
     ways: list[tuple[str, list, float, list[list[float]]]] = [("", lines, 1.0, _stiffness(lines, floors))]
@@ -699,6 +708,17 @@ def _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top,
     for d, way in (("x", 0), ("y", 1)):
         sway["directions"][d]["picture"] = _picture(d, sway["directions"][d], [(on, full) for how, on, _, full in ways if how != "alone"], lines, centre,
                                                     0.05 * size["y" if d == "x" else "x"], cols, floors)
+    # The weight of the floors on the leaning building pushes it further (P-delta): 1 / (1 - Q) where IS 456 Annex E-2 calls the frame swaying.
+    leans = {}
+    for d in ("x", "y"):
+        for name, q in ((d, sway["directions"][d]["stability"]), (d + "Wind", blow["directions"][d]["stability"])):
+            leans[name] = 1 / (1 - min(q, 0.5)) if q > SWAY_LIMIT else 1.0
+        n, push = "xy".index(d), sway["directions"][d]["push"]
+        at = solve([[over[3 * p + n][3 * q + n] for q in range(floors)] for p in range(floors)], [push])[0]
+        sway["directions"][d]["stiff"] = [sum(push[k:]) / max(at[k] - (at[k - 1] if k else 0.0), 1e-12) for k in range(floors)]  # kN/m of every storey
+        sway["directions"][d]["middle"] = sum(w * at[0 if d == "x" else 1] for w, at in zip(weight, centre)) / sum(weight)
+    runs = [(d, {key: f * leans[d] for key, f in forces.items()} if leans[d] > 1 else forces) for d, forces in runs]
+    sway.update(leans=leans, weights=weight)
     columns: dict[Any, dict[str, float]] = {(at, k): {"axial": 0.0, "x": 0.0, "y": 0.0, "baseX": 0.0, "baseY": 0.0} for at, n in top.items() for k in range(1, n + 1)}
     out_beams: dict[Any, tuple[float, float]] = {}
     each: dict[str, dict[Any, list[float]]] = {"x": {}, "y": {}, "xWind": {}, "yWind": {}}

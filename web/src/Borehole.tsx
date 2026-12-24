@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { Bearing, BuildingLoads } from './api'
+import type { Bearing, BuildingLoads, Settle } from './api'
 import { LAYER_KINDS, PLACES, boreName, boresForm, boresOf, isClay, isSand, layersOf, layersText, reviewLayers } from './layers'
 import type { Bore, Layer } from './layers'
 import { fmt } from './shared'
@@ -108,6 +108,24 @@ function FromFile({ typed, now, onRead }: { typed: boolean; now: Read | undefine
 }
 
 /** The layers that boreholes found, typed from the soil report and confirmed by the user before they are used. */
+const EVEN = { ok: 'Fine', open: 'Not sure', over: 'Too uneven' }
+
+/** How differently columns beside each other sink. */
+function Uneven({ sink }: { sink: Settle }) {
+  const later = Math.max(...sink.feet.map((f) => f.later))
+  return (
+    <details>
+      <summary>Uneven sinking between columns {sink.pairs[0].state !== 'ok' && `(${sink.pairs.filter((x) => x.state !== 'ok').length} to look at)`}</summary>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Columns</th><th className="num">Apart</th><th className="num">Difference</th><th className="num">Allowed</th><th className="num">Slope</th><th>Result</th></tr></thead>
+        <tbody>{sink.pairs.slice(0, 12).map((x) => (
+          <tr key={`${x.a}-${x.b}`} className={x.state === 'over' ? 'too-small' : ''}><td>{x.a} – {x.b}</td><td className="num">{fmt(x.gap, 2)} m</td><td className="num">{x.mm} mm</td><td className="num">{fmt(x.limit, 1)} mm</td><td className="num">{x.part ? `1 in ${x.part}` : 'level'}</td><td>{EVEN[x.state]}</td></tr>))}</tbody>
+      </table></div>
+      <p className="row-note">Uneven sinking cracks walls and bends beams, more than sinking as a whole. The limit for concrete frames is 1 in 667 of the gap (IS 1904 Table 1). “Not sure”: the two ends of the estimate do not agree. {later > 0 && `Up to ${fmt(later, 0)} mm of the sinking comes slowly, in the years after building, because clay squeezes slowly.`} The same soil is taken under all columns; where the boreholes differ, the difference can be larger.</p>
+    </details>
+  )
+}
+
 /** What the layers allow under the footings, beside the figure in use. */
 function SafePressure({ look, source, several, set }: { look: Bearing; source: string; several: boolean; set: (changes: Record<string, string>) => void }) {
   return (
@@ -231,6 +249,7 @@ export function Borehole({ form, set, loads }: { form: Form; set: (changes: Form
             {view.site.why && <li>{view.site.why}</li>}
           </ul>
           {loads?.bearing?.text && <SafePressure look={loads.bearing} source={loads.ground.source} several={bores.length > 1} set={set} />}
+          {sink && sink.pairs.length > 0 && <Uneven sink={sink} />}
           <p className="row-note">See <a href="#foundations">Compare kinds of foundation</a> for the ones worth a look on this soil.</p>
           {derived && derived.some((d) => d.n !== null || d.nq !== null) && (
             <details>

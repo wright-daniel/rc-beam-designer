@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # exports (reportlab, openpyxl) are made in the page instead, so
 # reports/beam_pdf.py is left out.
 FILES = [
-    "bar_detail.py", "beam_analysis.py", "beam_design.py", "beam_loads.py", "bearing.py", "borehole.py", "ground_view.py", "settle.py", "building.py", "building_design.py", "frame.py", "layout.py", "sketch.py", "code_limits.py", "column_design_rc.py", "column_section.py", "constants.py", "core_beams.py", "core_wall.py", "crack_width.py", "database.py",
+    "bar_detail.py", "beam_analysis.py", "beam_design.py", "beam_loads.py", "bearing.py", "whole.py", "borehole.py", "ground_view.py", "settle.py", "building.py", "building_design.py", "frame.py", "layout.py", "sketch.py", "code_limits.py", "column_design_rc.py", "column_section.py", "constants.py", "core_beams.py", "core_wall.py", "crack_width.py", "database.py",
     "ductile_beam.py", "earthquake.py", "flanged_beam.py", "fixes.py", "impact.py", "soft_soil.py", "footing_edge.py", "footing_pad.py", "footing_shared.py", "foundations.py", "gravity_wall.py", "counterfort_wall.py", "input_limits.json", "limits.py", "lift.py", "load_path.py", "pile_raft.py", "piles.py", "quantities.py", "raft.py", "reinforcement_optimizer.py", "retaining_wall.py", "schema.py", "shaking.py", "slab_panel.py", "suggestions.py", "stairs.py", "tank.py", "tie_beams.py", "torsion.py", "validation.py", "wind.py",
     "drawing/__init__.py", "drawing/column_footing.py", "drawing/context_builder.py", "drawing/geometry_builder.py",
     "drawing/layout.py", "drawing/metadata_builder.py", "drawing/retaining_wall.py", "drawing/wall_kinds.py", "drawing/slab_section.py", "drawing/svg_renderer.py",

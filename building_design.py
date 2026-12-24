@@ -64,6 +64,7 @@ import piles
 import stairs
 import tank
 import tie_beams
+import whole
 from code_limits import _check
 from database import get_development_length
 from bar_detail import beam_detail, column_detail
@@ -1276,6 +1277,7 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
     r["settle"] = settle.building(b, r, parts)
     r["groundView"] = ground_view.view(b, r)
     r["bearing"] = bearing.building(b, r, parts)
+    r["whole"] = whole.look(b, r, parts, building._heights(b))
     r["quantities"]["earth"] = quantities.earth(b, r, parts)
     return {"done": True, "loads": r, "parts": parts, "todo": _todo(b, r, parts)}
 
@@ -1425,6 +1427,7 @@ def _todo(b, r, parts) -> list[dict[str, Any]]:
         *([] if r["bearing"]["state"] == "none" else [{"name": "Soil under each footing", "done": r["bearing"]["state"] == "ok", "text": r["bearing"]["text"]}]),
         _sway_todo(r["frame"]["sway"]),
         _wind_todo(r["frame"]["sway"]),
+        whole.todo(r["whole"]),
         *([] if r["lifts"] or len(r["tall"]) < 2 else [{"name": "Lift", "done": False, "text": "None on the plan. If the building will have one, add it with the Lift tool."}]),
         {"name": "Loads not counted yet", "done": False,
          "text": "Solar panels, a room or garden on the roof, heavy machines, and earth against the walls of a basement. If your building has them, they must be added before it is built."},
