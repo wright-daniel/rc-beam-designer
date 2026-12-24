@@ -17,6 +17,9 @@ and beams, then columns, then footings.
 - Where a frame resists earthquakes, each column is checked against the
   strength of the beams that meet it (IS 13920 Cl. 7.2.1), and its footing gets
   the forces the column hands on.
+- Beams in the ground (tie_beams.py): plinth beams with the forces of the frame,
+  all of them with the tie force where one is needed. Foundation tie beams go
+  between footings, so none is left between two columns on a shared footing.
 - Footings that would touch are joined under one shared footing (foundations.py).
 - Designs are kept by their inputs, so after a change only the parts it reaches
   are designed again. With a time limit the answer can be partial ("done" is
@@ -34,6 +37,7 @@ import building
 import foundations
 import frame
 import quantities
+import tie_beams
 from load_path import from_column
 from service import beam_service, column_footing_service, slab_service
 from footing_shared import design_shared
@@ -90,6 +94,8 @@ def _column_forms(b: dict[str, Any], r: dict[str, Any], c: dict[str, Any]) -> li
     deep = max(r["tall"][:len(storeys)]) - c["height"]
     clear = [h - deep + (r["footDepth"] if k == 0 else 0.0) for k, h in enumerate(r["tall"][:len(storeys)])]
     side = c["size"] / 1000
+    if {_way(t) for t in r["ties"] if t["kind"] == "plinth" and tuple(c["at"]) in (tuple(t["from"]), tuple(t["to"]))} == {"x", "y"}:
+        clear[0] = max(clear[0] - r["footDepth"], r["footDepth"])  # held at the ground both ways
     text = lambda v: frame._up(v) if v > 0.05 else ""  # noqa: E731
     moment = lambda s: max(1.5 * (s[a + "Dead"] + s[a + "Live"]) + 1.2 * s["eq" + a.upper()] for a in "xy")  # noqa: E731
     pick = {0}
@@ -287,9 +293,7 @@ def _slab_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], di
 
 def _beam_strength(c: dict[str, Any], ends: dict[tuple[int, int], list[tuple[str, int, tuple[float, float]]]]) -> float:
     """kN.m: the beams at a joint of this column bending the same way round, one
-    sagging and one hogging. The larger of the two directions. 0 at a roof."""
-    if len(c["storeys"]) < 2:
-        return 0.0
+    sagging and one hogging. The larger of the two directions. Not asked for at a roof."""
     best = 0.0
     for d in "xy":
         sides = {end: s for way, end, s in ends.get(tuple(c["at"]), []) if way == d}
@@ -362,8 +366,39 @@ def _beam_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], di
     return form, first
 
 
-def _bigger(b: dict[str, Any], span: float, now: tuple[int, int], tries: int) -> list[int] | None:
-    sizes = building.beam_choices(b, span)
+def _tie_design(b: dict[str, Any], r: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
+    """A beam in the ground, with the frame's forces if it is part of the frame."""
+    cols = {tuple(c["at"]): c for c in r["columns"]}
+    ends = [cols.get(tuple(t[k])) for k in ("from", "to")]
+    clear = max(t["span"] - sum(c["size"] / 2000 for c in ends if c), 0.3)
+    got = r["frame"]["ties"].get(t["id"])
+    hang = 1.2 * max(t["ends"])
+    if got:
+        forces = {"sag": got["sagging"], "hog": got["hogging"], "shear": got["shear"], "hang": hang}
+    else:
+        m = 1.5 * t["full"] * t["span"] ** 2 / (8 if t["kind"] == "plinth" else 10)
+        forces = {"sag": m, "hog": m, "shear": 1.5 * max(t["ends"]), "hang": hang}
+    way = _way(t)
+    axial = 0.0
+    if t["axial"]:
+        lowest = [r["frame"]["columns"][c["id"]][0] for c in ends if c]
+        most = max((low["dead"] + low["live"] for low in lowest), default=0.0)
+        axial = 1.5 * tie_beams.tie_force(r["frame"]["sway"]["directions"][way]["share"], most)
+    goes_on = {tuple(o[k]) for o in r["ties"] if o is not t and _way(o) == way for k in ("from", "to")}
+    d = tie_beams.design({
+        "kind": t["kind"], "b": t["b"], "D": t["D"], "span": t["span"], "clear": clear, "column": min((c["size"] for c in ends if c), default=t["b"]),
+        "ends": sum(tuple(t[k]) not in goes_on for k in ("from", "to")), **forces, "axial": axial,
+        "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or building.FY, "ductile": b["zone"] != "II" and t["kind"] == "plinth"})
+    return {"verdict": d["verdict"], "reason": d["reason"], "use": d["use"], "bars": [{"label": a, "text": x} for a, x in d["bars"]], "fails": _failing(d["checks"]), "kg": d["kg"],
+            "strengths": (d["strength"], d["strength"]), "forces": {**{k: round(v, 1) for k, v in forces.items()}, "axial": round(axial, 1)}}
+
+
+def _way(m: dict[str, Any]) -> str:
+    return "x" if m["from"][1] == m["to"][1] else "y"
+
+
+def _bigger(b: dict[str, Any], span: float, now: tuple[int, int], tries: int, choices=building.beam_choices) -> list[int] | None:
+    sizes = choices(b, span)
     at = sizes.index(now) if now in sizes else len(sizes) - 1
     return list(sizes[min(at + 1 + tries // 3, len(sizes) - 1)]) if at < len(sizes) - 1 else None
 
@@ -396,10 +431,18 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
             for end, col in enumerate((m["from"], m["to"])):
                 # A column has the beam's start on its right (or below), and its end on its left.
                 ends.setdefault(tuple(col), []).append(("x" if m["from"][1] == m["to"][1] else "y", end, d["strengths"]))
+    ground: dict[tuple[int, int], list] = {}
+    for t in r["ties"]:
+        d = _tie_design(b, r, t)
+        if add("tie", t["id"], t["mine"], d, {}, f"{t['b']} × {t['D']} mm", title=t["name"], why=t["why"]) and (to := _bigger(b, t["span"], (t["b"], t["D"]), tries, building.tie_choices)):
+            grow[t["id"]] = to
+        if t["kind"] == "plinth":
+            for end, col in enumerate((t["from"], t["to"])):
+                ground.setdefault(tuple(col), []).append((_way(t), end, d["strengths"]))
     if grow and not last:  # columns depend on the beams, so settle those first
         return r, parts, grow
     for c in r["columns"]:
-        strength = _beam_strength(c, ends) if c["send"]["ductile"] else 0.0
+        strength = max(_beam_strength(c, ends) if len(c["storeys"]) > 1 else 0.0, _beam_strength(c, ground)) if c["send"]["ductile"] else 0.0
         forms = [{**form, "beamStrength": round(strength, 1) if strength else ""} for form in _column_forms(b, r, c)]
         form, d = _column_design(forms, clock)
         if add("column", c["id"], c["mine"], d, form, f"{c['size']} × {c['size']} mm") and c["size"] < 900:
@@ -446,6 +489,12 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
             p = {"id": f"{name}/f", "kind": "footing", "mine": False, "size": f"{x['design']['base'][0]:g} × {x['design']['base'][1]:g} mm",
                  "send": {k: sum(forms[c][k] for c in x["columns"]) for k in ("pDead", "pLive")}, **d}
         feet.append({**p, "columns": x["columns"], "rect": [round(v, 3) for v in x["rect"]]})
+    # Two columns on one footing cannot move apart.
+    together = {name: n for n, x in enumerate(bases) for name in x["columns"]}
+    name_at = {tuple(c["at"]): c["id"] for c in r["columns"]}
+    spare = {t["id"] for t in r["ties"] if t["kind"] == "tie" and not t["hand"] and together[name_at[tuple(t["from"])]] == together[name_at[tuple(t["to"])]]}
+    r["ties"] = [t for t in r["ties"] if t["id"] not in spare]
+    out = [p for p in out if p["id"] not in spare]
     r["clashes"] = []
     for g, i, j in foundations.clashes(bases):
         r["clashes"].append({"a": names[j], "b": names[i], "gap": round(g * 1000)})
@@ -484,11 +533,38 @@ def design(b: dict[str, Any], seconds: float | None = None) -> dict[str, Any]:
         p["big"] = p["id"] in big and p["state"] == "ok"
         p.pop("kg", None)
         p.pop("base", None)
-        if p.get("thick"):
+        if p["kind"] == "footing" and p.get("thick"):
             # Heights in m from the ground, which is 0: the one depth the user gives is the underside of the footing.
             under = r["footDepth"]
             p["levels"] = {"top": round(p["thick"] / 1000 - under, 3), "bottom": -under, "bed": round(-under - foundations.BED, 3)}
+    _levels(r, parts)
     return {"done": True, "loads": r, "parts": parts, "todo": _todo(b, r, parts)}
+
+
+def _levels(r: dict[str, Any], parts: list[dict[str, Any]]) -> None:
+    """Heights of the beams in the ground, m from the ground: plinth beams at the top, foundation ties just above the higher footing."""
+    top = {name: p["levels"]["top"] for p in parts if p["kind"] == "footing" and p.get("levels") for name in p.get("columns") or []}
+    name_at = {tuple(c["at"]): c["id"] for c in r["columns"]}
+    of = {p["id"]: p for p in parts if p["kind"] == "tie"}
+    for t in r["ties"]:
+        under = -t["D"] / 1000
+        if t["kind"] == "tie":
+            under = min(max(top.get(name_at[tuple(t[k])], -r["footDepth"]) for k in ("from", "to")), under)
+        t["levels"] = of[t["id"]]["levels"] = {"top": round(under + t["D"] / 1000, 3), "bottom": round(under, 3)}
+
+
+def _tie_todo(r, parts) -> dict[str, Any]:
+    name = "Beams in the ground"
+    loose = [t for t in r["untied"] if t["want"] and t["possible"]]
+    if loose:
+        t = loose[0]
+        return {"name": name, "done": False, "text": f"{len(loose)} missing, such as between {building.node(*t['from'])} and {building.node(*t['to'])}. {t['why']}"}
+    if not r["ties"]:
+        return {"name": name, "done": True, "text": "None needed: no walls on the ground, and this zone and soil do not ask for ties."}
+    count = [(sum(t["kind"] == k for t in r["ties"]), word) for k, word in (("plinth", "plinth beam"), ("tie", "foundation tie beam"))]
+    text = " and ".join(f"{n} {word}{'s' if n > 1 else ''}" for n, word in count if n)
+    ok = all(p["state"] == "ok" for p in parts if p["kind"] == "tie")
+    return {"name": name, "done": ok, "text": f"{text}. {'All pass their own checks.' if ok else 'Some need attention.'}"}
 
 
 def _sway_todo(sway) -> dict[str, Any]:
@@ -519,14 +595,15 @@ def _todo(b, r, parts) -> list[dict[str, Any]]:
     bad = sum(p["state"] != "ok" for p in parts)
     return [
         {"name": "Loads", "done": True, "text": "Worked out for the plan as it is now."},
-        {"name": "Slabs, beams, columns and footings", "done": not bad, "text": "All pass their own checks." if not bad else f"{bad} of {len(parts)} need attention."},
+        {"name": "Every part", "done": not bad, "text": "All pass their own checks." if not bad else f"{bad} of {len(parts)} need attention."},
         _foot_todo(r, parts),
+        _tie_todo(r, parts),
         {"name": "Soil report", "done": source == "report",
          "text": {"report": "The soil strength is from your report.", "own": f"{r['ground']['sbc']:g} kN/m² was entered without a report. Get one before building.",
                   "assumed": f"{r['ground']['sbc']:g} kN/m² is only assumed. Get a soil report before building."}[source]},
         _sway_todo(r["frame"]["sway"]),
         {"name": "Loads not counted yet", "done": False,
-         "text": "Stairs, water tanks, lifts, wind, and the tie beams at ground level. If your building has them, an engineer must add them before it is built."},
+         "text": "Water tanks, lifts and wind. If your building has them, an engineer must add them before it is built."},
         {"name": "Review by a structural engineer", "done": False, "text": "Needed before anything is built."},
     ]
 

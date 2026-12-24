@@ -26,7 +26,7 @@ import layout
 SPACING = {"usual": ("Set the columns out again, balanced", "following the rooms, about 4 m apart"),
            "fewer": ("Set out fewer columns, with larger beams", "about 5.5 m apart"),
            "closer": ("Set out more columns, with shorter beams", "about 3 m apart")}
-KIND = {"slab": "slab", "balcony": "balcony", "beam": "beam", "column": "column", "footing": "footing"}
+KIND = {"slab": "slab", "balcony": "balcony", "beam": "beam", "column": "column", "footing": "footing", "tie": "beam in the ground"}
 MOST = 12  # problems listed one by one
 
 
@@ -53,7 +53,7 @@ def rearranged(b: dict[str, Any], spacing: str) -> dict[str, Any] | None:
         if not row or not cols or abs(new[along][cols[0]] - a) > 0.01 or abs(new[along][cols[-1] + 1] - z) > 0.01:
             return None
         balconies += [[d, k, row[0], s, out] if d == "x" else [d, row[0], k, s, out] for k in cols]
-    out = {**got, "balconies": balconies, "splits": [], "partitions": [], "sizes": {}}
+    out = {**got, "balconies": balconies, "splits": [], "partitions": [], "sizes": {}, "tieSet": []}
     if b.get("partitions"):  # walls placed by hand are spread over the floor, by the floor with the most
         room = {s: sum(b["xs"][i] * b["ys"][j] for (i, j), h in tall.items() if h >= s) for s in range(1, b["floors"] + 1)}
         metres: dict[int, float] = {}
@@ -94,6 +94,8 @@ def _name(p: dict[str, Any]) -> str:
     name = p["id"].split("/")[0]
     if p["kind"] == "footing":
         return f"The footing of {name}"
+    if p["kind"] == "tie":
+        return f"{p['title']} {name}"
     return f"The extra beam in {name}" if p["id"].endswith("/s") else f"{KIND[p['kind']].capitalize()} {name}"
 
 
@@ -161,7 +163,7 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
     # 1. Sizes chosen by hand
     if mine:
         change["sizes"] = {k: v for k, v in sizes.items() if k not in mine}
-        steps.append(f"Automatic size for {', '.join('the slabs' if k == 'slab' else k.replace('/s', ' (extra beam)') for k in mine)}")
+        steps.append(f"Automatic size for {', '.join('the slabs' if k == 'slab' else k.replace('/s', ' (extra beam)').replace('/t', ' (in the ground)') for k in mine)}")
         for k, p in list(mine.items())[:MOST]:
             then = tries({"sizes": {n: v for n, v in sizes.items() if n != k}})
             new = next((x for x in then["design"]["parts"] if x["id"] == p["id"] and x["kind"] == p["kind"]), None)

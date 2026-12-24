@@ -41,6 +41,10 @@ are lists of what differs from a plain building, with s the storey from 1:
   saved before this existed) puts a wall on every inner beam line.
 - soilKind, water (m below ground), sbcSource: see ground(). sbc may be left
   out if soilKind is known. soil may be "auto".
+- ties: beams in the ground (tie_beams.py). "auto" puts one wherever a wall, the
+  earthquake zone or the soil asks for it, "all" between all neighbours, "own"
+  only where tieSet says so. tieSet [dir, i, j, on]: added (1) or left out (0) by
+  hand. sizes holds "A1-B1/t".
 - fck, fy: materials. sizes may hold "slab": [thickness].
 - least: smallest automatic sizes, from building_design.py when a full design
   asks for more than the first check here.
@@ -62,7 +66,8 @@ Load path
   the design pages do the full checks.
 - Column: half of every beam that meets it. Continuity moves some load to the
   first inner columns; frame.py works out how much.
-- Footing: the lowest column plus the ground floor walls and their tie beams.
+- Footing: the lowest column plus the ground floor walls and the beams in the
+  ground that carry them.
   The ground floor slab rests on the soil.
 - Earthquake: IS 1893 static method on the dead load and part of the live load
   (Table 10), none on the roof.
@@ -75,6 +80,7 @@ import re
 from typing import Any
 
 import earthquake as quake
+import tie_beams
 from limits import range_errors
 from load_path import slab_share
 
@@ -99,7 +105,6 @@ GROUND = {  # name, kN/m2 to assume without a report (low end of IS 1904), soil 
     "unknown": ("Soil not known", 100, "soft"), "rock": ("Rock", 440, "hard"), "gravel": ("Gravel", 245, "medium"), "sand": ("Firm sand", 245, "medium"),
     "looseSand": ("Loose or fine sand", 100, "soft"), "stiffClay": ("Stiff clay", 245, "medium"), "clay": ("Ordinary clay", 150, "soft"),
     "softClay": ("Soft clay", 100, "soft"), "blackCotton": ("Black cotton soil", 50, "soft"), "fill": ("Filled ground", 50, "soft")}
-TIE_BEAM = CONCRETE * 0.23 * 0.3  # kN/m at the ground
 
 
 def validate(b: dict[str, Any]) -> list[dict[str, str]]:
@@ -123,7 +128,7 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     if b.get("floors") is not None and b["floors"] != int(b["floors"]):
         err("floors", "Use a whole number")
     for k, known in (("use", USES), ("walls", WALLS), ("zone", quake.ZONE_FACTOR), ("soil", (*quake.SOIL, "auto")), ("soilKind", (*GROUND, None)),
-                     ("foot", ("auto", "single", "x", "y", None)), ("sbcSource", ("report", "own", None)), ("inner", ("beams", "none", *INNER, None))):
+                     ("foot", ("auto", "single", "x", "y", None)), ("ties", ("auto", "all", "own", None)), ("sbcSource", ("report", "own", None)), ("inner", ("beams", "none", *INNER, None))):
         if b.get(k) not in known and not (k == "inner" and _number(b[k]) is not None):
             err(k, "Choose one from the list")
     for name, size in (b.get("sizes") or {}).items():
@@ -454,6 +459,114 @@ def _slab_auto(b, shape) -> int:
     return max(_up(short * 1000 / 30, 10), 125, *b["least"].get("slab", ()))
 
 
+# ---- Beams in the ground ----
+
+TIES = [(230, d) for d in range(300, 501, 50)] + [(300, d) for d in range(450, 651, 50)] + [(400, 650), (400, 700)]
+
+
+def tie_choices(b, span) -> list[tuple[int, int]]:
+    """Usual sizes of a beam in the ground. As for other beams, short ones get wide instead of deep."""
+    deepest = max(int((span * 1000 - _least_column(True)) / 4 // 50 * 50), 250) if b["zone"] != "II" else 9999
+    return [s for s in TIES if s[1] <= deepest] or [(w, 250) for w in (230, 300, 400, 500, 600)]
+
+
+def _ground_frame(shape) -> dict[tuple, list[tuple]]:
+    """Lines between columns at the ground, as in _frame. They do not depend on the beams above."""
+    plan = shape["plan"][1]
+
+    def way(col):
+        if not _missing(shape, col, 1):
+            return None
+        return shape["gone"][col][1] or next((d for d, one, two in _around(col) if one in plan and two in plan), None)
+
+    out = {}
+    for key in plan:
+        (d, i, j), pieces = key, []
+        if way((i, j)) == d and ((d, i - 1, j) if d == "x" else (d, i, j - 1)) in plan:
+            continue
+        while (d, i, j) in plan:
+            pieces.append(((d, i, j), plan[(d, i, j)]))
+            i, j = (i + 1, j) if d == "x" else (i, j + 1)
+            if way((i, j)) != d:
+                break
+        out[key if len(pieces) == 1 else (*key, len(pieces))] = pieces
+    return out
+
+
+def _ground_beams(b, shape, depth, mine, sizes) -> tuple[list[dict[str, Any]], dict[tuple[int, int], float], list[dict[str, Any]]]:
+    """The beams in the ground, what they and the ground floor walls put on each
+    column (kN), and the lines where none is. depth: of the beam over a wall. sizes keeps the automatic sizes."""
+    lines = _ground_frame(shape)
+    over = _carriers(b, lines)
+    outer, inner = b["wall"]
+    by_hand = {(d, i, j): on for d, i, j, on in b.get("tieSet") or []}
+    mode = b.get("ties") or "auto"
+    column = lambda col: not _missing(shape, col, 1)  # noqa: E731
+    info = {}
+    for key, pieces in lines.items():
+        walls, at = [], 0.0
+        for piece, bays in pieces:
+            wall = {0: 0.0, 1: outer, 2: inner if b["inner"] == "beams" else 0.0}[sum(shape["closed"](bay, 1) for bay in bays)]
+            long = _length(b, piece)
+            walls.append((at, at + long, wall * (b["tall"][0] - depth(piece) / 1000)))
+            at += long
+        loaded = any(w for *_, w in walls)
+        want, why = tie_beams.suggest(b["zone"], b.get("soilKind"), loaded)
+        hand = next((by_hand[p] for p, _ in pieces if p in by_hand), None)
+        kind = "plinth" if loaded else "tie"
+        on = hand if hand is not None else mode == "all" or (mode == "auto" and want is not None)
+        if hand:
+            why = f"You added it. {why}" if want else "You added it."
+        info[key] = {"walls": walls, "kind": kind if on else None, "want": want, "why": why, "hand": hand is not None}
+    # What rests on a line without a column under it needs a beam there; a tie has to reach two columns.
+    for _ in info:
+        for key, t in info.items():
+            for col in _ends(key):
+                if not column(col) and t["kind"]:
+                    if t["kind"] == "tie" or col not in over:
+                        t["kind"] = None
+                    elif info[over[col][0]]["kind"] != "plinth":
+                        info[over[col][0]].update(kind="plinth", why="Another plinth beam rests on it.")
+    out, left, on_column, held = [], [], {}, {}
+    todo = list(lines)
+    while todo:
+        # A line is ready when every beam that rests on it is done.
+        key = next((k for k in todo if not any(col in over and over[col][0] == k and not column(col) for o in todo if o != k for col in _ends(o))), todo[0])
+        todo.remove(key)
+        t, span, name = info[key], _length(b, key), _name(key) + "/t"
+        if not t["kind"]:
+            weight = sum(w * (z - a) for a, z, w in t["walls"])
+            left.append({"from": _ends(key)[0], "to": _ends(key)[1], "at": key[:3], "wall": weight, "want": t["want"], "why": t["why"], "span": span,
+                         "possible": all(column(c) for c in _ends(key)) or t["walls"][0][2] > 0})
+            for col in _ends(key) if weight else ():
+                for c, share in _to_columns(b, shape, {1: over}, col).items():
+                    on_column[c] = on_column.get(c, 0.0) + weight / 2 * share
+            continue
+        size = tuple(mine[name]) if name in mine else sizes.get(name, TIES[0])
+        own = CONCRETE * size[0] * size[1] / 1e6
+        pieces = [(a, z, {"dead": w + own}) for a, z, w in t["walls"]]
+        points = held.get(key, [])
+        even, total = 8 * _peak(span, pieces, [], "dead") / span ** 2, 8 * _peak(span, pieces, points, "dead") / span ** 2
+        dead = sum(p["dead"] * (z - a) for a, z, p in pieces) + sum(p["dead"] for _, p in points)
+        far = (sum(p["dead"] * (z - a) * (a + z) / 2 for a, z, p in pieces) + sum(p["dead"] * at for at, p in points)) / span
+        ends = (dead - far, far)
+        for col, share in zip(_ends(key), ends):
+            if column(col):
+                on_column[col] = on_column.get(col, 0.0) + share
+            else:
+                on, at = over[col]
+                held.setdefault(on, []).append((at, {"dead": share}))
+        choices = tie_choices(b, span)
+        least = tuple(b["least"].get(name, choices[0]))
+        first = choices.index(least) if least in choices else 0
+        fits = lambda s: s[1] >= span * 1000 / 15 and 1.5 * total * span ** 2 / 10 * 1e6 <= 0.11 * b["fck"] * s[0] * (s[1] - 65) ** 2  # noqa: E731
+        auto = sizes[name] = next((s for s in choices[first:] if fits(s)), choices[-1])
+        out.append({"id": name, "kind": t["kind"], "name": tie_beams.NAMES[t["kind"]], "why": t["why"], "hand": t["hand"], "at": key[:3], "from": _ends(key)[0], "to": _ends(key)[1],
+                    "span": span, "b": size[0], "D": size[1], "auto": auto, "mine": name in mine, "own": own, "wall": sum(w * (z - a) for a, z, w in t["walls"]) / span,
+                    "even": even, "full": total, "dead": dead, "ends": ends, "points": [{"at": at, "dead": p["dead"]} for at, p in points], "axial": bool(t["kind"] == "tie" or tie_beams.ties_needed(b["zone"], b.get("soilKind")))})
+    return sorted(out, key=lambda t: t["id"]), on_column, left
+
+
 def _balcony_depth(b, name: str, out: float) -> int:
     return max(_up(out * 1000 / 10, 10), 125, *b["least"].get(f"{name}/b", ()))
 
@@ -742,6 +855,8 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
     spans = {key: _length(b, key) for key in keys}
     auto = {key: BEAMS[0] for key in names}
     sides: dict[tuple[int, int], int] = {}
+    tie_sizes: dict[str, tuple[int, int]] = {}
+    whole = {piece: key for key, pieces in frames[1].items() for piece, _ in pieces}
     per_floor = 12.0
     # Sizes depend on the loads, and the loads on the weight of the sizes.
     for _ in range(4):
@@ -760,7 +875,8 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
                     if _missing(shape, col, k):
                         on, at = over[k][col]
                         held.setdefault(on, []).append((at, {n: r[n + "Ends"][end] for n in ("dead", "live", "count")}))
-        columns = _columns(b, rows, shape, frames, over, size, spans, me, mine, ductile, sides)
+        ties, earth, untied = _ground_beams(b, shape, lambda piece: size[whole[piece]][1] if piece in whole else BEAMS[0][1], mine, tie_sizes)
+        columns = _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides)
         weight = sum(c["storeys"][0]["dead"] + c["counted"] for c in columns)
         per_floor = max(5.0, min(weight / area, 30.0))
         inside = {bay: [{**e, "up": 1.25} for (at, _), e in extra.items() if at == bay] for bay in split}  # a simple span: wL²/8, not wL²/10
@@ -792,11 +908,11 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
     total = {"dead": sum(c["footing"]["dead"] for c in columns), "live": sum(c["footing"]["live"] for c in columns)}
     concrete = area * slab / 1000 + sum(m["span"] * m["b"] / 1000 * (m["D"] - slab) / 1000 * len(m["levels"]) for m in beam_out) \
         + sum((c["size"] / 1000) ** 2 * (c["run"] + b["footDepth"]) for c in columns) + sum(x["out"] * x["length"] * x["D"] / 1000 for x in balconies)
-    return {"slab": slab, "slabAuto": slab_auto, "slabMine": "slab" in mine, "slabs": slabs, "beams": beam_out, "columns": columns, "balconies": balconies,
+    return {"slab": slab, "slabAuto": slab_auto, "slabMine": "slab" in mine, "slabs": slabs, "beams": beam_out, "columns": columns, "balconies": balconies, "ties": ties, "untied": untied,
             "earthquake": _quake(b, even, weight, sum(b["xs"]), sum(b["ys"])), "ground": b["ground"], "back": shape["back"],
             "tall": b["tall"], "footDepth": b["footDepth"], "importance": importance(b),
             "total": {**total, "area": area, "perArea": (total["dead"] + total["live"]) / area, "concrete": concrete},
-            "warnings": _warnings(b, shape, columns, slab, beam_out, balconies), "assumptions": _assumptions(b, slab)}
+            "warnings": _warnings(b, shape, columns, slab, beam_out, balconies, untied), "assumptions": _assumptions(b, slab)}
 
 
 def _to_columns(b, shape, over, col) -> dict[tuple[int, int], float]:
@@ -814,22 +930,12 @@ def _to_columns(b, shape, over, col) -> dict[tuple[int, int], float]:
     return out
 
 
-def _columns(b, rows, shape, frames, over, size, spans, me, mine, ductile, sides) -> list[dict[str, Any]]:
+def _columns(b, rows, shape, earth, size, spans, me, mine, ductile, sides) -> list[dict[str, Any]]:
     """Loads added up from the top. `sides` keeps the automatic sizes between passes."""
     least = _least_column(ductile)
     part = 0.25 if USES[b["use"]][1] <= 3 else 0.5  # of the live load moves with an earthquake, IS 1893 Table 10
     at: dict[tuple[int, int], dict[int, dict[str, Any]]] = {}
-    earth: dict[tuple[int, int], float] = {}
     deep: dict[tuple[int, int], int] = {}
-    outer, inner = b["wall"]
-    whole = {piece: key for key, pieces in frames[1].items() for piece, _ in pieces}
-    for key, bays in shape["plan"][1].items():  # ground floor walls and the tie beams under them
-        depth = size[whole[key]][1] if key in whole else BEAMS[0][1]
-        wall = {0: 0.0, 1: outer, 2: inner if b["inner"] == "beams" else 0.0}[sum(shape["closed"](bay, 1) for bay in bays)]
-        base = (wall * (b["tall"][0] - depth / 1000) + (TIE_BEAM if key in whole else 0.0)) * _length(b, key)
-        for col in _ends(key) if base else ():
-            for c, share in _to_columns(b, shape, over, col).items():
-                earth[c] = earth.get(c, 0.0) + base / 2 * share
     for key, levels in rows.items():
         span, depth = spans[key], size[key][1]
         for end, (col, sign) in enumerate(zip(_ends(key), (1, -1))):
@@ -982,7 +1088,7 @@ def _send_footing(b, c) -> dict[str, Any]:
             "myLive": text(m["yLive"]), "sbc": b["sbc"], "depth": b["footDepth"], "L": "", "B": "", "D": "", "quake": "", "eqAxial": "", "eqMx": "", "eqMy": ""}
 
 
-def _warnings(b, shape, columns, slab, beams, balconies) -> list[str]:
+def _warnings(b, shape, columns, slab, beams, balconies, untied) -> list[str]:
     heights, closed = shape["heights"], shape["closed"]
     out = list(shape["back"])
     base = b["ground"]
@@ -1022,6 +1128,11 @@ def _warnings(b, shape, columns, slab, beams, balconies) -> list[str]:
             out.append("Upper floors that are smaller than the ones below draw more earthquake force to the step. An engineer must check that.")
     if shape["balconies"]:
         out.append("A balcony hangs from its top bars. They must run back into the room for at least one and a half times its depth, and must not be pushed down while concrete is poured.")
+    loose = [t for t in untied if t["want"] and t["possible"]]
+    if loose:
+        names = ", ".join(f"{node(*t['from'])}-{node(*t['to'])}" for t in loose[:4]) + (" and more" if len(loose) > 4 else "")
+        out.append(f"No beam in the ground at {names}, where one is needed. " + ("A wall there needs its own footing. " if any(t["wall"] for t in loose) else "")
+                   + ("In this earthquake zone footings must be tied together." if tie_beams.ties_needed(b["zone"], b.get("soilKind")) else ""))
     if b["footDepth"] > 3:
         out.append("Footings deeper than 3 m make the lowest columns long. An engineer must check them, and piles may cost less.")
     if b["sbc"] - EARTH * b["footDepth"] < 0.4 * b["sbc"]:
@@ -1044,9 +1155,9 @@ def _assumptions(b, slab) -> list[str]:
             f"Live load {USES[b['use']][1]:g} kN/m² on floors and {ROOF_LIVE:g} on the roof (IS 875-2). Finishes {FINISH:g} and {ROOF_FINISH:g} kN/m².", walls,
             "Beams, columns and footings are designed for a frame analysis of the whole building: each floor under its own load (IS 456 Cl. 22.4), and the whole frame "
             "pushed by the earthquake both ways, with twisting (IS 1893). Concrete is taken as cracked in an earthquake, and walls as weight only, not as strength.",
-            "The columns are taken as free between the footing and the first floor. Tie beams at ground level still have to be built, but are not designed here.",
+            "Plinth beams hold the columns at the ground, and share in the earthquake. Foundation tie beams lie just above the footings. Both are designed for a pull and a push of at least 5% of the larger column load where the zone or the soil asks for ties (IS 1893 Cl. 7.12.1).",
             "The loads listed for each part give half of a beam to each of its columns; the design adds what the stiffness of the frame moves. "
-            "Stairs, water tanks, lifts and wind are not included yet.",
+            "Water tanks, lifts and wind are not included yet.",
             f"Footings {b['footDepth']:g} m deep. Safe soil pressure {b['sbc']:g} kN/m², {soil}."]
 
 

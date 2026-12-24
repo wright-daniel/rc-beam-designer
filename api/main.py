@@ -366,6 +366,8 @@ class BuildingInput(BaseModel):
     heights: list[tuple[int, float]] = Field(default_factory=list, description="[storey, m] where it differs from storeyHeight")
     goneColumns: list[tuple[int, int, int]] = Field(default_factory=list, description="[i, j, s] column stops below storey s; 1 means no column")
     goneBeams: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, storey]")
+    ties: Optional[Literal["auto", "all", "own"]] = Field(None, description="Beams in the ground: where needed, everywhere, or only those in tieSet")
+    tieSet: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, 1 added or 0 left out]")
     wallOut: Optional[float] = Field(None, description="Outer wall thickness, mm")
     wallIn: Optional[float] = Field(None, description="Inner wall thickness, mm")
     inner: Union[str, float] = Field("beams", description="How inner walls are counted (building.py)")

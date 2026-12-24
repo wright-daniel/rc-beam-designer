@@ -41,7 +41,7 @@ def test_a_size_of_mine_is_kept_even_when_it_fails():
     r = whole.design({**HOUSE, "sizes": {"B1-B2": [200, 200]}})
     p = _part(r, "B1-B2")
     assert p["mine"] and p["size"].startswith("200 × 200") and p["state"] == "fail" and p["fails"]
-    assert not next(t for t in r["todo"] if t["name"].startswith("Slabs"))["done"]
+    assert not next(t for t in r["todo"] if t["name"].startswith("Every"))["done"]
 
 
 def test_a_far_too_large_size_is_marked():
