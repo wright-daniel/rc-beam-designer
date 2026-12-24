@@ -1,6 +1,6 @@
 // Soil layers from a file are copied as they stand. What cannot be read stays empty and is named.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
@@ -71,11 +71,7 @@ test('titles of a page that wrap over many lines keep their units', () => {
 })
 
 test('an Excel file, packed as Excel packs it', async () => {
-  const code = `import sys, io, openpyxl
-w = openpyxl.Workbook(); s = w.active; s.title = "BH 7"
-for r in [["From (m)", "To (m)", "Soil & rock", "SPT N"], [0, 2.4, "Soft clay", 3], [2.4, 6.1, "Sand", 18]]: s.append(r)
-w.create_sheet("Empty"); b = io.BytesIO(); w.save(b); sys.stdout.buffer.write(b.getvalue())`
-  const bytes = new Uint8Array(execFileSync('python3', ['-c', code]))
+  const bytes = new Uint8Array(readFileSync(new URL('files/borehole.xlsx', import.meta.url))) // made with openpyxl
   const [got, none] = file.readBores(await file.xlsxPages(bytes))
   assert.equal(got.bore.name, 'BH-7')
   assert.deepEqual(cells(got).map((r) => r.slice(0, 3)), [['2.4', 'softClay', '3'], ['6.1', 'sand', '18']])
