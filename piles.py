@@ -22,7 +22,9 @@ What one pile carries
   (Cl. 6.3.2). The load on the concrete stays within 0.25 fck (Cl. 7.3.5).
 - A group in clay can also sink as one block: checked with the same alpha on its
   sides.
-- No increase for earthquakes, on the safe side.
+- With the layers of a borehole (borehole.py): every layer with its own strength.
+- No increase for earthquakes, on the safe side. Loads from the soil report for
+  pull and for a sideways push are used in place of the ones here.
 
 Sideways push: the pile is a long bar in springy soil with its head held by
 the cap (Reese and Matlock; beam on springs). Clay, a constant spring:
@@ -44,6 +46,7 @@ import math
 from functools import lru_cache
 from typing import Any
 
+import borehole
 import column_section
 import foundations
 from code_limits import _check
@@ -99,6 +102,17 @@ def soil(kind: str | None, sbc: float, water: float | None) -> dict[str, Any]:
     return {"type": "clay", "cu": cu, "alpha": 0.7 if cu < 25 else 0.5 if cu < 50 else 0.4 if cu < 100 else 0.3}
 
 
+def lengths(s: dict[str, Any], dia: float, top: float, asked: float | None) -> list[float]:
+    """Lengths to try, m. With a borehole also the longest it allows: down to the top of rock, or three widths above its end."""
+    if asked:
+        return [asked]
+    if s["type"] != "layers":
+        return list(LENGTHS)
+    rock = next((r["top"] for r in s["rows"] if r["kind"] == "rock"), None)
+    deepest = math.floor(10 * (rock - top if rock is not None else s["rows"][-1]["bottom"] - borehole.BELOW * dia / 1000 - top) + 1e-6) / 10
+    return [n for n in LENGTHS if n < deepest] + ([deepest] if deepest >= 4 else []) or [LENGTHS[0]]
+
+
 def volume(dia: float, length: float) -> float:
     """m3 of concrete in one pile."""
     return math.pi / 4 * (dia / 1000) ** 2 * length
@@ -115,6 +129,10 @@ def capacity(s: dict[str, Any], dia: float, length: float, top: float) -> dict[s
     """Safe loads of one pile in kN, down and up. dia mm; length and top (depth of the cap's underside) m."""
     D = dia / 1000
     tip, side = math.pi / 4 * D * D, math.pi * D
+    if s["type"] == "layers":
+        got = borehole.one_pile(s["rows"], s["water"], D, top, length)
+        weight = (CONCRETE_UNIT - WATER) * tip * length
+        return {"skin": got["skin"], "end": got["end"], "safe": got["safe"], "pull": s.get("pull") or got["skin"] / SAFETY_PULL + weight, "weight": weight}
     if s["type"] == "clay":
         skin, end = s["alpha"] * s["cu"] * side * length, 9 * s["cu"] * tip
     else:
@@ -126,7 +144,7 @@ def capacity(s: dict[str, Any], dia: float, length: float, top: float) -> dict[s
         skin = sum(k * _sand_pressure(s, top + (j + 0.5) * length / n, D) * math.tan(phi) * side * length / n for j in range(n))
         end = tip * (0.5 * (SOIL_UNIT - WATER) * D * ny + _sand_pressure(s, top + length, D) * nq)
     weight = (CONCRETE_UNIT - WATER) * tip * length
-    return {"skin": skin, "end": end, "safe": (skin + end) / SAFETY, "pull": skin / SAFETY_PULL + weight, "weight": weight}
+    return {"skin": skin, "end": end, "safe": (skin + end) / SAFETY, "pull": s.get("pull") or skin / SAFETY_PULL + weight, "weight": weight}
 
 
 def hoped(s: dict[str, Any], one: dict[str, float], dia: float, fck: float) -> dict[str, float]:
@@ -134,13 +152,18 @@ def hoped(s: dict[str, Any], one: dict[str, float], dia: float, fck: float) -> d
     return {**one, "safe": min(AIM * one["safe"], 0.2 * fck * math.pi / 4 * dia ** 2 / 1000)} if s.get("aim") else one
 
 
-def block(s, x: float, y: float, length: float) -> float | None:
-    """Safe load in kN of a group in clay that sinks as one block, x by y m."""
-    return s["cu"] * (9 * x * y + s["alpha"] * 2 * (x + y) * length) / SAFETY if s["type"] == "clay" and not s.get("aim") else None
+def mass(s, area: float, around: float, top: float, length: float) -> float | None:
+    """Safe load in kN of a group that sinks as one block of clay with this area (m2) and edge (m). None where it does not stand on clay."""
+    if s.get("aim"):
+        return None
+    if s["type"] == "layers":
+        return borehole.mass(s["rows"], s["water"], area, around, top, length)
+    return s["cu"] * (9 * area + s["alpha"] * around * length) / SAFETY if s["type"] == "clay" else None
 
 
 def sideways(s, dia: float, length: float, fck: float) -> dict[str, float]:
     """Per kN of push on one pile: bending in kN.m and movement in mm. least: length in m for it to act as a long pile."""
+    s = s.get("near") or s
     D = dia / 1000
     ei = 5000 * math.sqrt(fck) * 1000 * math.pi / 64 * D ** 4
     if s["type"] == "clay":
@@ -287,10 +310,9 @@ def under(col, g, s, one, dia, length) -> dict[str, Any]:
     """The checks of the piles under a cap g. one: what a pile carries."""
     w = _weight(col, g["L"], g["B"], g["D"])
     thick = g["D"] / 1000
-    held = None
-    if s["type"] == "clay" and not s.get("aim"):
-        x, y = (max(p[k] for p in g["at"]) - min(p[k] for p in g["at"]) + dia / 1000 for k in (0, 1))
-        held = block(s, x, y, length), max(x["p"] for x in col["soil"]) + w
+    x, y = (max(p[k] for p in g["at"]) - min(p[k] for p in g["at"]) + dia / 1000 for k in (0, 1))
+    held = mass(s, x * y, 2 * (x + y), col["depth"], length)
+    held = held and (held, max(x["p"] for x in col["soil"]) + w)
     return bear(col, s, one, dia, length, _spread(col["soil"], g["at"], thick, w), _spread(col["strength"], g["at"], thick), w / len(g["at"]), len(g["at"]), held, "cap")
 
 
@@ -311,7 +333,7 @@ def bear(col, s, one, dia, length, calm, hard, w, n, held, name) -> dict[str, An
     c["stress"] = _check("Squeeze in the pile's concrete (IS 2911 Cl. 7.3.5)", "Pile concrete", 0.25 * col["fck"], stress, stress <= 0.25 * col["fck"], "N/mm²", "≤", None, "Use thicker or more piles.")
     lean = sideways(s, dia, length, col["fck"])
     push = max(x["push"] for x in calm)
-    c["sideways"] = _check("Sideways movement at the ground (IS 2911 Annex C)", "Sideways movement", MOVE, push * lean["y"], push * lean["y"] <= MOVE, "mm", "≤", f"{push:.0f} kN on each pile.", "Use thicker or more piles.")
+    c["sideways"] = _check("Sideways push on a pile (soil report)", "Sideways push", s["push"], push, push <= s["push"], "kN", "≤", None, "Use thicker or more piles.") if s.get("push") else _check("Sideways movement at the ground (IS 2911 Annex C)", "Sideways movement", MOVE, push * lean["y"], push * lean["y"] <= MOVE, "mm", "≤", f"{push:.0f} kN on each pile.", "Use thicker or more piles.")
     c["long"] = _check("Long enough to be held by the soil (IS 2911 Annex C)", "Pile length", lean["least"], length, length >= lean["least"], "m", "≥", None, "Use longer piles.")
     # Strength of the pile with its load and the bending from the push.
     asks = []
@@ -350,10 +372,10 @@ def _count(col, s, one, dia, length) -> list[int]:
     if length < lean["least"]:
         return []
     out = []
-    push = max(math.hypot(c["hx"], c["hy"]) for c in col["soil"]) * lean["y"]
+    push = max(math.hypot(c["hx"], c["hy"]) for c in col["soil"]) * (1 if s.get("push") else lean["y"])
     for k in range(len(LAYOUTS)):
         n, far, long, wide = _shape(k, dia)
-        if push > MOVE * n:
+        if push > (s["push"] if s.get("push") else MOVE) * n:
             continue
         w = _weight(col, long * 1000, wide * 1000, 700)
         for c in col["soil"]:
@@ -403,12 +425,12 @@ def _plans(cols, ground, limits, dia, length, safe) -> list[tuple]:
     """Every width and length, by how many columns it leaves without piles that fit and then by a rough cost."""
     plans = []
     for D in (dia,) if dia else DIAMETERS:
-        for n in (length,) if length else LENGTHS:
+        for n in lengths(ground, D, cols[0]["depth"], length):
             if not length and n > SLENDER * D / 1000:
                 continue
             one = hoped(ground, capacity(ground, D, n, cols[0]["depth"]), D, cols[0]["fck"])
             if safe:
-                one = {**one, "safe": safe, "pull": min(one["pull"], safe / 2)}
+                one = {**one, "safe": safe, "pull": ground.get("pull") or min(one["pull"], safe / 2)}
             fit = {c["id"]: _count(c, ground, one, D, n) for c in cols}
             short = sum(not v for v in fit.values())
             fit = {k: v or [len(LAYOUTS) - 1] for k, v in fit.items()}

@@ -104,10 +104,8 @@ def _loads(cols, cases, s, thick: float, more: float = 0.0) -> list[dict[str, An
 
 def _block(ground, i, cols, reach: float, length: float) -> float | None:
     """Safe load in kN of all piles and the clay between them as one block."""
-    if ground["type"] != "clay" or ground.get("aim"):
-        return None
     shape = raft.outline(i, reach - piles.EDGE / 1000)
-    return ground["cu"] * (9 * raft._section(shape)["area"] + ground["alpha"] * raft.around(shape) * length) / piles.SAFETY
+    return piles.mass(ground, raft._section(shape)["area"], raft.around(shape), i["depth"], length)
 
 
 def _plans(i, cols, ground, reach, D, length, safe) -> list[dict[str, Any]]:
@@ -126,12 +124,14 @@ def _plans(i, cols, ground, reach, D, length, safe) -> list[dict[str, Any]]:
     least = piles.APART * D / 1000
     if not at(least):
         return []
-    for n in (length,) if length else piles.LENGTHS:
+    for n in piles.lengths(ground, D, i["depth"], length):
         if not length and n > piles.SLENDER * D / 1000:
             continue
         one = piles.hoped(ground, piles.capacity(ground, D, n, i["depth"]), D, i["fck"])
         if safe:
-            one = {**one, "safe": safe, "pull": min(one["pull"], safe / 2)}
+            one = {**one, "safe": safe, "pull": ground.get("pull") or min(one["pull"], safe / 2)}
+        if one["safe"] <= 0:
+            continue  # the borehole does not say what carries it
         lean = piles.sideways(ground, D, n, i["fck"])
         if not length and n < lean["least"]:
             continue
@@ -144,7 +144,7 @@ def _plans(i, cols, ground, reach, D, length, safe) -> list[dict[str, Any]]:
                 continue
             s, weight = g["section"], cover * g["slab"]["area"]
             rows = _loads(cols, g["soil"], s, thick, weight / s["area"])
-            short = max(max(max(x["r"]) for x in rows) / one["safe"], max(-min(x["r"]) for x in rows) / one["pull"], max(x["push"] for x in rows) * lean["y"] / piles.MOVE,
+            short = max(max(max(x["r"]) for x in rows) / one["safe"], max(-min(x["r"]) for x in rows) / one["pull"], max(x["push"] for x in rows) * (1 / ground["push"] if ground.get("push") else lean["y"] / piles.MOVE),
                         (max(sum(c["p"]) for c in g["soil"]) + weight) / held if held else 0.0)
             if short <= 1:
                 break

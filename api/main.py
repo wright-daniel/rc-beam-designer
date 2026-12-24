@@ -404,6 +404,9 @@ class BuildingInput(BaseModel):
     pileDia: Optional[float] = Field(None, description="Width of the piles, mm. Left out: chosen")
     pileLength: Optional[float] = Field(None, description="Length of the piles below their caps, m. Left out: chosen")
     pileSafe: Optional[float] = Field(None, description="Safe load of one such pile from the soil report, kN")
+    pilePull: Optional[float] = Field(None, description="Safe pull on one such pile from the soil report, kN")
+    pilePush: Optional[float] = Field(None, description="Safe sideways push on one such pile from the soil report, kN")
+    layers: list[tuple[float, str, Optional[float], Optional[float], Optional[float], Optional[float]]] = Field(default_factory=list, description="Layers of a borehole from the top: [underside m, kind, N, cu kN/m², friction angle, unit weight kN/m³] (borehole.py)")
     soil: str = "medium"
     sbc: Optional[float] = Field(None, description="kN/m². Left out: a careful value for soilKind is assumed")
     sbcSource: Optional[str] = Field(None, description="report or own")

@@ -1,3 +1,4 @@
+import { LAYER_KINDS } from './layers'
 // One PDF for the whole building: plans, loads, the frame analysis, and the
 // size, bars and result of every part. Made in the page from the design that
 // is on the screen. It never calls the building as a whole safe.
@@ -230,6 +231,7 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     ['Soil', `${ground.kind ? SOIL_KINDS[ground.kind] ?? ground.name : 'Kind not given'}. Safe pressure ${num(ground.sbc, 0)} kN/m2, ${{ report: 'from a soil report', own: 'entered without a report', assumed: 'ASSUMED, no value was given' }[ground.source]}`],
     ['Footing depth', `${num(loads.footDepth)} m, from the ground to the underside of the footings`],
     ...(soil.soilRef ? [['Soil report', soil.soilRef] as [string, string]] : []),
+    ...(input.layers.length ? [['Borehole', input.layers.map(([bottom, kind, n, cu, phi]) => `${LAYER_KINDS[kind]} to ${bottom} m${n !== null ? `, N ${n}` : ''}${cu !== null ? `, cu ${cu} kN/m2` : ''}${phi !== null ? `, friction angle ${phi} degrees` : ''}`).join('; ')] as [string, string]] : []),
     ...(soil.soilNotes ? [['Soil notes', soil.soilNotes] as [string, string]] : []),
   ])
 

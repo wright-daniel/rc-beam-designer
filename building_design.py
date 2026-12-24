@@ -44,6 +44,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
+import borehole
 import building
 import core_beams
 import core_wall
@@ -608,7 +609,19 @@ def _one_slab(r: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
 
 
 def _pile_ground(b: dict[str, Any], sbc: float) -> dict[str, Any]:
-    return {**piles.soil(b.get("soilKind"), sbc, b.get("water")), "aim": b.get("foot") == "aim"}
+    s = piles.soil(b.get("soilKind"), sbc, b.get("water"))
+    if b.get("layers"):
+        known = borehole.rows(b["layers"])
+        here = borehole.at(known, b["footDepth"])
+        near = {"type": "clay", "cu": here["cu"], "alpha": borehole.alpha(here["cu"])} if here and here["by"] == "cu" else {**s, **piles.soil(here["kind"], sbc, b.get("water"))} if here and here["kind"] in piles.SAND else s
+        s = {"type": "layers", "rows": known, "water": b.get("water"), "near": near}
+    return {**s, "aim": b.get("foot") == "aim", **{k: b[f] for k, f in (("pull", "pilePull"), ("push", "pilePush")) if b.get(f)}}
+
+
+def _bored(b: dict[str, Any], r: dict[str, Any], dia: float, length: float) -> dict[str, Any]:
+    """What each layer of the borehole gives one pile, and what the report leaves out."""
+    got = borehole.one_pile(borehole.rows(b["layers"]), b.get("water"), dia / 1000, r["footDepth"], length)
+    return {"layers": got["parts"], "end": round(got["end"], 1), "stop": got["stop"], "missing": borehole.missing(borehole.rows(b["layers"]), r["footDepth"], r["footDepth"] + length)}
 
 
 def _known(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any]) -> int:
@@ -659,7 +672,7 @@ def _say_piles(d: dict[str, Any], f: dict[str, Any]) -> dict[str, Any]:
     bars = [("Size", f"{g['L']:g} × {g['B']:g} mm cap, {g['D']:g} mm thick"), ("Piles", f"{f['layout']}, {d['dia']} mm wide and {d['length']:g} m long"),
             ("Bars in each pile", u["bars"]), ("Rings round them", u["rings"]),
             ("Bottom bars across the plan", g["sets"]["x"]["notation"]), ("Bottom bars down the plan", g["sets"]["y"]["notation"]), ("Top bars both ways", g["upper"]["notation"])]
-    return {"verdict": verdict, "reason": reason, "use": max(u["most"] / d["safe"], 0.0), "bars": [{"label": a, "text": t} for a, t in bars], "fails": _failing(f["checks"]),
+    return {"verdict": verdict, "reason": reason, "use": max(u["most"] / d["safe"], 0.0) if d["safe"] else None, "bars": [{"label": a, "text": t} for a, t in bars], "fails": _failing(f["checks"]),
             "base": [g["L"], g["B"]], "thick": g["D"], "kg": g["kg"], "line": "pile", "piles": f["piles"], "pile": {"dia": d["dia"], "length": d["length"], "most": round(u["most"]), "kg": u["kg"]}}
 
 
@@ -1058,6 +1071,8 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
     r["piles"] = bored and bored["said"]
     if r["piles"] and b.get("foot") == "aim":
         r["piles"].update(aim=_aim(r, bases), known=_known(b, r, r["piles"]))
+    if r["piles"] and b.get("layers"):
+        r["piles"]["bored"] = _bored(b, r, r["piles"]["dia"], r["piles"]["length"])
     trouble = [x for x in bases if x["design"]["verdict"] != "SAFE"]
     if asked == "slab" or (bored and (trouble or foundations.clashes(bases) or any(_over(x["rect"], limits) for x in bases))):
         # Caps that touch become one slab over all the piles.
@@ -1066,6 +1081,8 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
             bases, r["raft"], r["piles"], bored = [one], "piles", one.pop("said"), None
             if b.get("foot") == "aim":
                 r["piles"].update(aim=_aim(r, bases), known=_known(b, r, r["piles"]))
+            if b.get("layers"):
+                r["piles"]["bored"] = _bored(b, r, r["piles"]["dia"], r["piles"]["length"])
             edge = []
     elif asked == "raft" or (asked == "auto" and (trouble or foundations.clashes(bases))):
         one = _raft_design(b, r, forms, at, limits, clock)
@@ -1274,7 +1291,9 @@ def _foot_todo(r, parts) -> dict[str, Any]:
             return {"name": "Pile foundation, an estimate", "done": False, "text": text.split(", each allowed")[0] + f". Each must be shown to carry {one['aim']:g} kN. As the soil is known now, one would carry about {one['known']:g} kN, "
                     "so this holds only if firmer ground lies deeper. Have the soil bored to well below the piles, let a soil engineer set the length of the piles, and test-load one before the rest are made (IS 2911 Part 4). "
                     "Do not build on this estimate without those results."}
-        text += " (from your soil report). " if one["given"] else ". That load is worked out from the soil near the surface, taken to be no better further down. "
+        text += " (from your soil report). " if one["given"] else ". That load is worked out from the layers in your soil report. " if one.get("bored") else ". That load is worked out from the soil near the surface, taken to be no better further down. "
+        if (stop := (one.get("bored") or {}).get("stop")):
+            text += "The piles would reach into rock, which is not worked out here. " if stop == "rock" else "The borehole does not go deep enough below piles of this length. Have it bored deeper, or use shorter piles. "
         text += "Have the soil bored to well below the piles, and test-load a pile before the rest are made (IS 2911 Part 4). How much the building settles, and new fill that sinks and hangs on the piles, are not worked out."
         return {"name": "Pile foundation", "done": False, "text": text}
     name = "Room between the footings"
