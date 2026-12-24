@@ -1,6 +1,7 @@
+import { useState } from 'react'
 import type { BuildingLoads } from './api'
-import { LAYER_KINDS, isClay, isSand, layersOf, layersText, reviewLayers } from './layers'
-import type { Layer } from './layers'
+import { LAYER_KINDS, PLACES, boreName, boresForm, boresOf, isClay, isSand, layersOf, layersText, reviewLayers } from './layers'
+import type { Bore, Layer } from './layers'
 import { fmt } from './shared'
 import type { Form } from './shared'
 
@@ -8,85 +9,169 @@ const BY = { cu: 'shear strength', phi: 'friction angle', n: 'N-value' }
 const COLOUR: Record<string, string> = {
   fill: '#a8a29e', softClay: '#c4a484', clay: '#b08968', stiffClay: '#8d6748', blackCotton: '#57534e', silt: '#d6c7a1', looseSand: '#ecd9a0', sand: '#e0bf6b', gravel: '#c9a227', rock: '#78828f',
 }
+const SPOT = { l: 12, m: 50, r: 88, t: 12, b: 56 } as const
 
-/** The ground cut open: layers, water, a footing, and a pile if there is one. */
+/** The ground cut open: layers with what the report gives, water, a footing or cap, and a pile if there is one. */
 function Section({ list, footDepth, water, piles }: { list: Layer[]; footDepth: number; water: number | null; piles: BuildingLoads['piles'] }) {
   const deep = Math.max(...list.map((l) => Number(l.bottom) || 0), footDepth + (piles?.length ?? 0) + 1)
-  const H = 260, y = (m: number) => 8 + (m / deep) * H
+  const H = Math.max(260, list.length * 34), y = (m: number) => 16 + (m / deep) * H
   const tops = list.map((_, k) => (k ? Number(list[k - 1].bottom) || 0 : 0))
+  // Names keep apart even where layers are thin.
+  const at: number[] = []
+  list.forEach((l, k) => at.push(Math.max((y(tops[k]) + y(Number(l.bottom) || tops[k])) / 2 - 2, k ? at[k - 1] + 27 : 0)))
+  const high = Math.max(H + 24, (at.at(-1) ?? 0) + 20)
+  const toe = piles ? footDepth + piles.length : 0
   return (
-    <svg className="bore" viewBox={`0 0 330 ${H + 20}`} role="img" aria-label={`Ground cut open, ${list.length} layers down to ${fmt(Number(list.at(-1)!.bottom) || 0, 1)} m`}>
+    <svg className="bore" viewBox={`0 0 360 ${high}`} role="img" aria-label={`Ground cut open, ${list.length} layers down to ${fmt(Number(list.at(-1)!.bottom) || 0, 1)} m`}>
       {list.map((l, k) => {
-        const bottom = Number(l.bottom) || tops[k], high = y(bottom) - y(tops[k])
-        if (high <= 0) return null
+        const bottom = Number(l.bottom) || tops[k], tall = y(bottom) - y(tops[k])
+        if (tall <= 0) return null
+        const facts = [l.n && `N ${l.n}`, l.cu && `cu ${l.cu}`, l.phi && `φ ${l.phi}°`, l.unit && `γ ${l.unit}`, l.mv && `mv ${l.mv}`].filter(Boolean).join(', ')
         return (
           <g key={k}>
-            <rect x={36} y={y(tops[k])} width={150} height={high} fill={COLOUR[l.kind]} opacity={0.85} />
-            <text x={30} y={y(bottom) + 3} textAnchor="end">{fmt(bottom, 1)}</text>
-            {high > 11 && <text x={194} y={(y(tops[k]) + y(bottom)) / 2 + 4}>{LAYER_KINDS[l.kind]}{l.n && `, N ${l.n}`}</text>}
+            <rect x={36} y={y(tops[k])} width={130} height={tall} fill={COLOUR[l.kind]} opacity={0.85} />
+            <text x={30} y={y(bottom) + 4} textAnchor="end">{fmt(bottom, 1)}</text>
+            <path className="bore-lead" d={`M166 ${(y(tops[k]) + y(bottom)) / 2}L174 ${at[k]}`} />
+            <text x={177} y={at[k] + 1}>{LAYER_KINDS[l.kind]}</text>
+            <text x={177} y={at[k] + 14} className="bore-facts">{facts || (l.kind === 'rock' ? '' : 'nothing given')}</text>
           </g>
         )
       })}
-      <line className="ground-line" x1={30} x2={192} y1={y(0)} y2={y(0)} />
-      <path className="bore-part" d={`M104 ${y(0)}h14v${y(footDepth) - y(0) - 7}h20v7h-54v-7h20z`} />
-      {piles && [90, 126].map((x) => <rect key={x} className="bore-part" x={x} width={7} y={y(footDepth)} height={y(footDepth + piles.length) - y(footDepth)} />)}
-      {water !== null && water < deep && <><line className="bore-water" x1={36} x2={186} y1={y(water)} y2={y(water)} /><text x={40} y={y(water) - 3} className="bore-water-text">water</text></>}
+      <line className="ground-line" x1={30} x2={172} y1={y(0)} y2={y(0)} />
+      <text x={30} y={y(0) + 4} textAnchor="end">0</text>
+      <path className="bore-part" d={`M94 ${y(0)}h14v${y(footDepth) - y(0) - 7}h20v7h-54v-7h20z`} />
+      {piles && [80, 116].map((x) => <rect key={x} className="bore-part" x={x} width={7} y={y(footDepth)} height={y(toe) - y(footDepth)} />)}
+      {piles && <text className="bore-toe" x={101} y={y(toe) + 12} textAnchor="middle">toe {fmt(toe, 1)} m</text>}
+      {water !== null && water < deep && <><line className="bore-water" x1={36} x2={166} y1={y(water)} y2={y(water)} /><text x={164} y={y(water) - 3} textAnchor="end" className="bore-water-text">water {fmt(water, 1)}</text></>}
     </svg>
   )
 }
 
-/** The layers a borehole found, typed from the soil report and confirmed by the user before they are used. */
+/** The plan with a dot for every borehole. */
+function Places({ bores, now }: { bores: Bore[]; now: number }) {
+  if (!bores.some((o) => o.place)) return null
+  return (
+    <svg className="bore-places" viewBox="0 0 100 68" role="img" aria-label={`Boreholes on the plan: ${bores.map((o, k) => `${boreName(o, k)}, ${o.place ? PLACES[o.place]?.toLowerCase() : 'place not given'}`).join('; ')}`}>
+      <rect x={6} y={6} width={88} height={56} />
+      {bores.map((o, k) => {
+        if (!PLACES[o.place]) return null
+        const x = o.place.includes('l') ? SPOT.l : o.place.includes('r') ? SPOT.r : SPOT.m, yy = o.place.includes('t') ? SPOT.t : o.place.startsWith('b') ? SPOT.b : 34
+        return <g key={k} className={k === now ? 'now' : ''}><circle cx={x} cy={yy} r={5.5} /><text x={x} y={yy + 2.7} textAnchor="middle">{k + 1}</text></g>
+      })}
+    </svg>
+  )
+}
+
+/** The layers that boreholes found, typed from the soil report and confirmed by the user before they are used. */
 export function Borehole({ form, set, loads }: { form: Form; set: (changes: Form) => void; loads: BuildingLoads | null }) {
-  const list = layersOf(form.layers)
-  const { problems, gaps } = reviewLayers(list)
-  const save = (next: Layer[]) => set({ layers: layersText(next), layersOk: '' })
+  const bores = boresOf(form)
+  const [pick, setPick] = useState(0)
+  const now = Math.min(pick, bores.length - 1), bore = bores[now], list = layersOf(bore.layers)
+  const checked = bores.map((o, k) => ({ name: boreName(o, k), ...reviewLayers(layersOf(o.layers)) }))
+  const say = (what: 'problems' | 'gaps') => checked.flatMap((c) => c[what].map((t) => (bores.length > 1 ? `${c.name}. ${t}` : t)))
+  const problems = [...say('problems'), ...bores.flatMap((o, k) => (k && !o.layers ? [`${boreName(o, k)} has no layers yet.`] : [])), ...(bores.length > 1 && !bores[0].layers ? [`${boreName(bores[0], 0)} has no layers yet.`] : [])]
+  const gaps = say('gaps')
+  const saveBores = (next: Bore[]) => set({ ...boresForm(next), layersOk: '' })
+  const edit = (to: Partial<Bore>) => saveBores(bores.map((o, k) => (k === now ? { ...o, ...to } : o)))
+  const save = (next: Layer[]) => edit({ layers: layersText(next) })
   const change = (k: number, to: Partial<Layer>) => save(list.map((l, n) => (n === k ? { ...l, ...to } : l)))
+  const keys = (e: React.KeyboardEvent) => { if (['-', '+', 'e', 'E', ','].includes(e.key)) e.preventDefault() }
   const box = (k: number, f: Exclude<keyof Layer, 'kind'>, label: string, unit: string) => (
     <label>{label}
       <span className="field-input"><input type="number" inputMode="decimal" step="any" min={0} value={list[k][f]} aria-label={`${label}, layer ${k + 1}`}
-        onKeyDown={(e) => { if (['-', '+', 'e', 'E', ','].includes(e.key)) e.preventDefault() }} onChange={(e) => change(k, { [f]: e.target.value.replace('-', '') })} />{unit && <span className="unit">{unit}</span>}</span>
+        onKeyDown={keys} onChange={(e) => change(k, { [f]: e.target.value.replace('-', '') })} />{unit && <span className="unit">{unit}</span>}</span>
     </label>
   )
-  const used = form.layersOk === 'yes'
+  const any = bores.some((o) => o.layers), used = any && form.layersOk === 'yes'
   const bored = used ? loads?.piles?.bored : undefined
+  const view = loads?.groundView, sink = loads?.settle, derived = used ? view?.derived[now]?.layers : undefined
+  const foot = Number(form.footDepth) || 1.5, water = bores.map((o) => o.water).filter(Boolean).map(Number)
+  const top = water.length ? Math.min(...water) : null
+  const level = used ? 'Detailed: soil layers from a borehole.' : form.water || form.settlement ? 'Some detail: soil strength, with water or settlement from a report.' : 'Basic: the kind of soil and its strength.'
   return (
-    <details className="ground" open={list.length > 0 || undefined}>
-      <summary>Layers from a borehole {list.length > 0 && `(${list.length}, ${used ? 'in use' : 'not used yet'})`}</summary>
-      <p className="row-note">Copy the layers from the soil report, from the top down. Leave a box empty if the report does not give it. The app never fills in a value for you; a layer without a strength carries nothing.</p>
+    <details className="ground" open={any || undefined}>
+      <summary>Layers from a borehole {any && `(${bores.length > 1 ? `${bores.length} boreholes` : list.length}, ${used ? 'in use' : 'not used yet'})`}</summary>
+      <p className="row-note"><strong>What the app knows about your ground.</strong> {level} {!used && (view?.lines[0] ?? '')}</p>
+      <p className="row-note">This part is optional. Copy the layers from the soil report, from the top down. Leave a box empty if the report does not give it. The app never fills in a value for you; a layer without a strength carries nothing.</p>
+      {(any || bores.length > 1) && (
+        <div className="bore-tabs" role="group" aria-label="Boreholes">
+          {bores.map((o, k) => <button key={k} type="button" className={k === now ? 'on' : ''} aria-pressed={k === now} onClick={() => setPick(k)}>{boreName(o, k)}</button>)}
+          {bores.length < 10 && <button type="button" onClick={() => { saveBores([...bores, { name: '', place: '', date: '', water: '', layers: '' }]); setPick(bores.length) }}>+ Another borehole</button>}
+        </div>
+      )}
+      {(any || bores.length > 1) && (
+        <div className="layer-boxes">
+          <label>Name <input value={bore.name} maxLength={40} placeholder={`Borehole ${now + 1}`} onChange={(e) => edit({ name: e.target.value })} /></label>
+          <label>Where on the plan <select value={bore.place} onChange={(e) => edit({ place: e.target.value })}><option value="">Not given</option>{Object.entries(PLACES).map(([v, name]) => <option key={v} value={v}>{name}</option>)}</select></label>
+          <label>Date <input type="date" value={bore.date} onChange={(e) => edit({ date: e.target.value })} /></label>
+          <label>Ground water at <span className="field-input"><input type="number" inputMode="decimal" step="any" min={0} value={bore.water} aria-label="Ground water in this borehole" onKeyDown={keys} onChange={(e) => edit({ water: e.target.value.replace('-', '') })} /><span className="unit">m</span></span></label>
+        </div>
+      )}
       {list.map((l, k) => (
         <div key={k} className="layer">
           <div className="layer-head"><strong>Layer {k + 1}</strong><button type="button" className="link" onClick={() => save(list.filter((_, n) => n !== k))}>Remove</button></div>
           <div className="layer-boxes">
-            <label>Soil <select value={l.kind} aria-label={`Soil, layer ${k + 1}`} onChange={(e) => change(k, { kind: e.target.value, cu: isClay(e.target.value) ? l.cu : '', phi: isSand(e.target.value) ? l.phi : '' })}>{Object.entries(LAYER_KINDS).map(([v, name]) => <option key={v} value={v}>{name}</option>)}</select></label>
+            <label>Soil <select value={l.kind} aria-label={`Soil, layer ${k + 1}`} onChange={(e) => change(k, { kind: e.target.value, cu: isClay(e.target.value) ? l.cu : '', mv: isClay(e.target.value) ? l.mv : '', phi: isSand(e.target.value) ? l.phi : '' })}>{Object.entries(LAYER_KINDS).map(([v, name]) => <option key={v} value={v}>{name}</option>)}</select></label>
             {box(k, 'bottom', 'Down to', 'm')}
             {l.kind !== 'rock' && box(k, 'n', 'N-value (SPT)', '')}
             {isClay(l.kind) && box(k, 'cu', 'Shear strength', 'kN/m²')}
             {isSand(l.kind) && box(k, 'phi', 'Friction angle', '°')}
             {l.kind !== 'rock' && box(k, 'unit', 'Unit weight', 'kN/m³')}
+            {isClay(l.kind) && box(k, 'mv', 'Squeeze, mv', 'm²/MN')}
           </div>
         </div>
       ))}
-      <button type="button" className="secondary add-layer" disabled={list.length >= 20} onClick={() => save([...list, { bottom: '', kind: 'clay', n: '', cu: '', phi: '', unit: '' }])}>{list.length ? 'Add the next layer' : 'Add the first layer'}</button>
+      <button type="button" className="secondary add-layer" disabled={list.length >= 20} onClick={() => save([...list, { bottom: '', kind: 'clay', n: '', cu: '', phi: '', unit: '', mv: '' }])}>{list.length ? 'Add the next layer' : 'Add the first layer'}</button>
+      {now > 0 && <button type="button" className="link" onClick={() => { saveBores(bores.filter((_, k) => k !== now)); setPick(now - 1) }}>Remove this borehole</button>}
       {list.length > 0 && (
         <>
-          <Section list={list} footDepth={Number(form.footDepth) || 1.5} water={form.water === '' ? null : Number(form.water)} piles={loads?.piles ?? null} />
-          {problems.length > 0 ? <ul className="notes small too-small">{problems.map((t) => <li key={t}>{t}</li>)}</ul>
-            : <label className="check"><input type="checkbox" checked={used} onChange={(e) => set({ layersOk: e.target.checked ? 'yes' : '' })} /><span>I have checked these against the soil report. Use them.</span></label>}
-          {!bored && gaps.length > 0 && <ul className="notes small">{gaps.map((t) => <li key={t}>{t}</li>)}</ul>}
-          {bored && loads?.piles && (
-            <>
-              <p className="row-note">One pile, {loads.piles.dia} mm wide and {fmt(loads.piles.length, 1)} m long, {loads.piles.given ? 'carries what you typed from the report' : `may carry ${fmt(loads.piles.safe, 0)} kN`}. At failure these layers would give:</p>
+          <div className="bore-pictures">
+            <Section list={list} footDepth={foot} water={bore.water === '' ? null : Number(bore.water)} piles={loads?.piles ?? null} />
+            <Places bores={bores} now={now} />
+          </div>
+          <dl className="levels">
+            <div><dt>Ground</dt><dd>0 m</dd></div>
+            <div><dt>Ground water</dt><dd>{top === null ? 'not given' : `${fmt(top, 2)} m down${water.length > 1 ? ', the highest found' : ''}`}</dd></div>
+            <div><dt>{loads?.piles ? 'Underside of the caps, where the piles are cut off' : 'Underside of the footings'}</dt><dd>{fmt(foot, 2)} m down</dd></div>
+            {loads?.piles && <><div><dt>Pile below the cap</dt><dd>{fmt(loads.piles.length, 1)} m long</dd></div><div><dt>Toe of the piles</dt><dd>{fmt(foot + loads.piles.length, 1)} m down</dd></div></>}
+          </dl>
+        </>
+      )}
+      {any && (problems.length > 0 ? <ul className="notes small too-small">{problems.map((t) => <li key={t}>{t}</li>)}</ul>
+        : <label className="check"><input type="checkbox" checked={used} onChange={(e) => set({ layersOk: e.target.checked ? 'yes' : '' })} /><span>I have checked these against the soil report. Use them.</span></label>)}
+      {any && !bored && gaps.length > 0 && <ul className="notes small">{gaps.map((t) => <li key={t}>{t}</li>)}</ul>}
+      {used && view && (
+        <div className="bore-says">
+          <h4>What this means</h4>
+          <ul className="notes small">
+            {[...view.lines, ...view.differ].map((t) => <li key={t}>{t}</li>)}
+            {sink && <li className={sink.state === 'over' ? 'too-small' : ''}><strong>Sinking.</strong> {sink.text}{sink.missing.map((t) => ` ${t}`)}</li>}
+            {view.site.why && <li>{view.site.why}</li>}
+          </ul>
+          <p className="row-note">The footings still use the safe bearing capacity typed above, which the report must give. See <a href="#foundations">Compare kinds of foundation</a> for the ones worth a look on this soil.</p>
+          {derived && derived.some((d) => d.n !== null || d.nq !== null) && (
+            <details>
+              <summary>Values the app worked out from yours</summary>
               <div className="table-wrap"><table>
-                <thead><tr><th>Depth</th><th>Soil</th><th className="num">From</th><th className="num">On its side</th></tr></thead>
-                <tbody>
-                  {bored.layers.map((x) => <tr key={x.top}><td>{fmt(x.top, 1)} to {fmt(x.bottom, 1)} m</td><td>{LAYER_KINDS[x.kind]}</td><td className="num">{x.by ? BY[x.by] : 'nothing given'}</td><td className="num">{fmt(x.skin, 0)} kN</td></tr>)}
-                  <tr><td colSpan={3}>Under its end</td><td className="num">{fmt(bored.end, 0)} kN</td></tr>
-                </tbody>
+                <thead><tr><th>Layer</th><th className="num">N typed</th><th className="num">N corrected</th><th className="num">Nq</th><th className="num">Nγ</th></tr></thead>
+                <tbody>{list.map((l, k) => <tr key={k}><td>{k + 1}. {LAYER_KINDS[l.kind]}</td><td className="num">{l.n || '–'}</td>{(['n', 'nq', 'ny'] as const).map((f) => <td key={f} className="num">{derived[k]?.[f] ?? '–'}</td>)}</tr>)}</tbody>
               </table></div>
-              <ul className="notes small">{bored.missing.map((t) => <li key={t}>{t}</li>)}</ul>
-            </>
+              <p className="row-note">N corrected for depth and water (IS 2131), only where the unit weights and the water depth are given; if your report already gives corrected values, compare with those. Nq and Nγ come from the friction angle and are used for piles. Sinking uses a stiffness estimated from the N you typed.</p>
+            </details>
           )}
-          {used && !loads?.piles && <p className="row-note">Footings use the safe bearing capacity above, which the report must give. The layers are used for piles, and to warn about weak soil at or under the footings.</p>}
+        </div>
+      )}
+      {bored && loads?.piles && (
+        <>
+          <p className="row-note">One pile, {loads.piles.dia} mm wide and {fmt(loads.piles.length, 1)} m long, {loads.piles.given ? 'carries what you typed from the report' : `may carry ${fmt(loads.piles.safe, 0)} kN`}. At failure {bored.of > 1 ? `the layers in ${bored.name}, the weakest for piles,` : 'these layers'} would give:</p>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Depth</th><th>Soil</th><th className="num">From</th><th className="num">On its side</th></tr></thead>
+            <tbody>
+              {bored.layers.map((x) => <tr key={x.top}><td>{fmt(x.top, 1)} to {fmt(x.bottom, 1)} m</td><td>{LAYER_KINDS[x.kind]}</td><td className="num">{x.by ? BY[x.by] : 'nothing given'}</td><td className="num">{fmt(x.skin, 0)} kN</td></tr>)}
+              <tr><td colSpan={3}>Under its end</td><td className="num">{fmt(bored.end, 0)} kN</td></tr>
+            </tbody>
+          </table></div>
+          <ul className="notes small">{bored.missing.map((t) => <li key={t}>{t}</li>)}</ul>
         </>
       )}
     </details>

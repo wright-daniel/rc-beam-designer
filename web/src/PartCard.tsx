@@ -493,6 +493,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
   const [low, high] = cutRange(whole, false)
   const part = parts.get(slab ? partKey('slab', slab.id) : beam ? partKey('beam', beam.id) : partKey('column', column!.id))
   const footing = column && parts.get(partKey('footing', `${column.id}/f`))
+  const sinks = footing && loads.settle?.feet.find((f) => f.id === footing.id)
   const shared = (footing?.columns?.length ?? 0) > 1
   const over = (n: number, roof: boolean) => `Over ${floorName(n).toLowerCase()} floor${roof ? ', roof' : ''}`
   const mark = (n: number) => (n === level ? 'now' : undefined)
@@ -521,6 +522,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
       {(beam || column) && <PartBars part={part} loads={loads} />}
       {column && footing && <Result part={footing} title={footing.shape ? `One slab under the whole building${footing.piles ? `, on ${footing.piles.length} piles` : ' (raft)'}` : shared ? `Its footing, shared by ${footing.columns!.join(', ')}` : footing.piles ? `Its ${footing.piles.length} piles and their cap` : 'Its footing'} />}
       {column && footing && !shared && !footing.piles && <FootingPlace part={footing} />}
+      {column && sinks && <p className={`row-note${sinks.high > sinks.limit ? ' too-small' : ''}`}>Estimated to sink {loads.settle!.short && 'at least '}{sinks.low < sinks.high && `${sinks.low} to `}{sinks.high} mm, from the layers in {sinks.bore}. About {sinks.limit} mm is allowed. A soil engineer must confirm it.</p>}
       {column && footing?.pile && loads.piles && (
         <p className="row-note">The pile that carries most holds {fmt(footing.pile.most, 0)} kN{loads.piles.aim ? `. A pile test has to prove ${fmt(loads.piles.aim, 0)} kN, as the soil known now gives about ${fmt(loads.piles.known ?? 0, 0)} kN` : `, and ${fmt(loads.piles.safe, 0)} kN is allowed${loads.piles.given ? ' by your soil report' : ', worked out from the soil near the surface'}`}.
           {' '}Before building, have the soil bored to well below the piles and test-load one pile.</p>

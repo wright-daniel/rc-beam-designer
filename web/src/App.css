@@ -604,6 +604,24 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .bore-part { fill: #6b7787; stroke: #fff; stroke-width: 0.8; }
 .bore-water { stroke: #2f7bff; stroke-width: 1.6; stroke-dasharray: 5 3; }
 .bore .bore-water-text { fill: #1d4ed8; }
+.bore-facts { opacity: 0.75; font-size: 10px; }
+.bore .bore-toe { fill: #1f2937; font-weight: 600; }
+.bore-lead { stroke: currentColor; opacity: 0.4; fill: none; }
+.bore-pictures { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: flex-start; }
+.bore-pictures .bore { flex: 1 1 300px; }
+.bore-places { width: 130px; margin-top: 12px; font-size: 8px; }
+.bore-places rect { fill: none; stroke: currentColor; stroke-width: 1.2; }
+.bore-places circle { fill: #6b7787; }
+.bore-places .now circle { fill: var(--accent); }
+.bore-places text { fill: #fff; font-weight: 600; }
+.bore-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.bore-tabs button { width: auto; flex: 0 1 auto; padding: 7px 12px; font: inherit; font-size: 0.86rem; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.bore-tabs button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.levels { margin: 0 0 10px; font-size: 0.86rem; }
+.levels div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.levels dt { opacity: 0.75; }
+.levels dd { margin: 0; text-align: right; }
+.bore-says h4 { margin: 12px 0 4px; }
 
 /* Kinds of foundation side by side */
 .kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; margin: 12px 0; padding: 0; list-style: none; }

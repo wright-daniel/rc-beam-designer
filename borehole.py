@@ -4,10 +4,15 @@ borehole.py
 The layers of soil that a borehole found, as the soil report gives them, and
 what one bored pile carries in them. IS 2911 (Part 1/Sec 2):2010 Annex B.
 
-A layer is [bottom, kind, n, cu, phi, unit]: the depth of its underside below
+A layer is [bottom, kind, n, cu, phi, unit, mv]: the depth of its underside below
 the ground (m), the kind of soil (KINDS), and what the report gives, or None:
 the count of the standard penetration test, the undrained shear strength
-(kN/m2), the angle of friction (degrees) and the unit weight (kN/m3).
+(kN/m2), the angle of friction (degrees), the unit weight (kN/m3), and for
+clay how much it squeezes, mv of the consolidation test (m2/MN).
+
+There can be more boreholes: b["layers"] is the first, b["bores"] the others,
+each {name, place, layers}. A pile must pass in all of them. The highest water
+found in any of them counts for all.
 
 Nothing is made up. A layer without a strength of its own carries nothing:
 - clay needs cu: skin alpha cu, end 9 cu (Annex B-2);
@@ -33,8 +38,8 @@ CLAY = ("softClay", "clay", "stiffClay", "blackCotton")
 SAND = ("silt", "looseSand", "sand", "gravel")
 KINDS = {"fill": "Filled ground", "softClay": "Soft clay", "clay": "Clay", "stiffClay": "Stiff clay", "blackCotton": "Black cotton soil",
          "silt": "Silt or very fine sand", "looseSand": "Loose sand", "sand": "Sand", "gravel": "Gravel", "rock": "Rock"}
-LIMITS = {"bottom": (0.2, 80, "m"), "n": (0, 200, ""), "cu": (5, 500, "kN/m²"), "phi": (20, 45, "°"), "unit": (13, 24, "kN/m³")}
-FIELDS = ("bottom", "kind", "n", "cu", "phi", "unit")
+LIMITS = {"bottom": (0.2, 80, "m"), "n": (0, 200, ""), "cu": (5, 500, "kN/m²"), "phi": (20, 45, "°"), "unit": (13, 24, "kN/m³"), "mv": (0.01, 5, "m²/MN")}
+FIELDS = ("bottom", "kind", "n", "cu", "phi", "unit", "mv")
 WEAK = ("fill", "softClay", "looseSand", "blackCotton")
 SAFETY_STATIC, SAFETY_COUNT = 2.5, 4.0
 BELOW = 3.0  # widths of soil that must be known under the tip
@@ -56,12 +61,14 @@ def problems(layers: list[list[Any]]) -> list[str]:
             if v is None and name != "bottom":
                 continue
             if v is None or not math.isfinite(v) or not low <= v <= high:
-                out.append(f"Layer {k}: {dict(bottom='its underside', n='the N-value', cu='the shear strength', phi='the friction angle', unit='the unit weight')[name]} must be {low:g} to {high:g} {unit}".rstrip())
+                out.append(f"Layer {k}: {dict(bottom='its underside', n='the N-value', cu='the shear strength', phi='the friction angle', unit='the unit weight', mv='the squeeze mv')[name]} must be {low:g} to {high:g} {unit}".rstrip())
         if one.get("bottom") is not None and one["bottom"] <= last:
             out.append(f"Layer {k} must end deeper than the one above it")
         last = one.get("bottom") or last
         if one.get("cu") is not None and one["kind"] not in CLAY:
             out.append(f"Layer {k}: the shear strength cu is for clay only")
+        if one.get("mv") is not None and one["kind"] not in CLAY:
+            out.append(f"Layer {k}: the squeeze mv is for clay only")
         if one.get("phi") is not None and one["kind"] not in SAND:
             out.append(f"Layer {k}: the friction angle is for sand, gravel and silt only")
     return out
@@ -70,11 +77,27 @@ def problems(layers: list[list[Any]]) -> list[str]:
 def rows(layers: list[list[Any]]) -> list[dict[str, Any]]:
     out, top = [], 0.0
     for row in layers:
-        one = dict(zip(FIELDS, row))
+        one = {**dict.fromkeys(FIELDS), **dict(zip(FIELDS, row))}
         one["top"], top = top, one["bottom"]
         one["by"] = "cu" if one["kind"] in CLAY and one["cu"] is not None else "phi" if one["kind"] in SAND and one["phi"] is not None else "n" if one["kind"] in SAND and one["n"] is not None else None
         out.append(one)
     return out
+
+
+def every(b: dict[str, Any]) -> list[dict[str, Any]]:
+    """All boreholes of a building: {name, place, rows}."""
+    first = [{"name": b.get("boreName") or "Borehole 1", "place": b.get("borePlace"), "rows": rows(b["layers"])}] if b.get("layers") else []
+    return first + [{"name": o.get("name") or f"Borehole {k}", "place": o.get("place"), "rows": rows(o["layers"])} for k, o in enumerate(b.get("bores") or [], 2) if o.get("layers")]
+
+
+def highest(b: dict[str, Any]) -> float | None:
+    """The highest ground water found, m below the ground."""
+    return min((w for w in (b.get("water"), *(o.get("water") for o in b.get("bores") or [])) if w is not None), default=None)
+
+
+def weakest(bores: list[list[dict[str, Any]]], water: float | None, wide: float, top: float, length: float) -> tuple[int, dict[str, Any]]:
+    """The borehole in which one pile carries least, and what it carries there."""
+    return min(enumerate(one_pile(known, water, wide, top, length) for known in bores), key=lambda x: x[1]["safe"])
 
 
 def at(known: list[dict[str, Any]], z: float) -> dict[str, Any] | None:
@@ -184,7 +207,6 @@ def missing(known: list[dict[str, Any]], top: float, tip: float | None = None) -
             out.append(f"{name} has no unit weight, so {USUAL:g} kN/m³ is taken.")
     if any(r["kind"] in ("fill", "softClay") and r["bottom"] > top for r in known if r["top"] < down):
         out.append("Fill or soft clay beside a pile can sink and hang on it, which adds load (negative skin friction). That is not worked out. A soil engineer must judge it.")
-    out.append("How much the piles or footings settle is not worked out from these layers.")
     return out
 
 

@@ -108,8 +108,8 @@ def lengths(s: dict[str, Any], dia: float, top: float, asked: float | None) -> l
         return [asked]
     if s["type"] != "layers":
         return list(LENGTHS)
-    rock = next((r["top"] for r in s["rows"] if r["kind"] == "rock"), None)
-    deepest = math.floor(10 * (rock - top if rock is not None else s["rows"][-1]["bottom"] - borehole.BELOW * dia / 1000 - top) + 1e-6) / 10
+    ends = [next((r["top"] for r in known if r["kind"] == "rock"), known[-1]["bottom"] - borehole.BELOW * dia / 1000) for known in s["bores"]]
+    deepest = math.floor(10 * (min(ends) - top) + 1e-6) / 10
     return [n for n in LENGTHS if n < deepest] + ([deepest] if deepest >= 4 else []) or [LENGTHS[0]]
 
 
@@ -130,9 +130,9 @@ def capacity(s: dict[str, Any], dia: float, length: float, top: float) -> dict[s
     D = dia / 1000
     tip, side = math.pi / 4 * D * D, math.pi * D
     if s["type"] == "layers":
-        got = borehole.one_pile(s["rows"], s["water"], D, top, length)
+        _, got = borehole.weakest(s["bores"], s["water"], D, top, length)
         weight = (CONCRETE_UNIT - WATER) * tip * length
-        return {"skin": got["skin"], "end": got["end"], "safe": got["safe"], "pull": s.get("pull") or got["skin"] / SAFETY_PULL + weight, "weight": weight}
+        return {"skin": got["skin"], "end": got["end"], "safe": got["safe"], "pull": s.get("pull") or min(borehole.one_pile(known, s["water"], D, top, length)["skin"] for known in s["bores"]) / SAFETY_PULL + weight, "weight": weight}
     if s["type"] == "clay":
         skin, end = s["alpha"] * s["cu"] * side * length, 9 * s["cu"] * tip
     else:
@@ -157,7 +157,7 @@ def mass(s, area: float, around: float, top: float, length: float) -> float | No
     if s.get("aim"):
         return None
     if s["type"] == "layers":
-        return borehole.mass(s["rows"], s["water"], area, around, top, length)
+        return min((m for known in s["bores"] if (m := borehole.mass(known, s["water"], area, around, top, length)) is not None), default=None)
     return s["cu"] * (9 * area + s["alpha"] * around * length) / SAFETY if s["type"] == "clay" else None
 
 

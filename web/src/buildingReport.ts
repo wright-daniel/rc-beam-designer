@@ -238,7 +238,9 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     ['Soil', `${ground.kind ? SOIL_KINDS[ground.kind] ?? ground.name : 'Kind not given'}. Safe pressure ${num(ground.sbc, 0)} kN/m2, ${{ report: 'from a soil report', own: 'entered without a report', assumed: 'ASSUMED, no value was given' }[ground.source]}`],
     ['Footing depth', `${num(loads.footDepth)} m, from the ground to the underside of the footings`],
     ...(soil.soilRef ? [['Soil report', soil.soilRef] as [string, string]] : []),
-    ...(input.layers.length ? [['Borehole', input.layers.map(([bottom, kind, n, cu, phi]) => `${LAYER_KINDS[kind]} to ${bottom} m${n !== null ? `, N ${n}` : ''}${cu !== null ? `, cu ${cu} kN/m2` : ''}${phi !== null ? `, friction angle ${phi} degrees` : ''}`).join('; ')] as [string, string]] : []),
+    ...[{ name: input.boreName || 'Borehole 1', layers: input.layers }, ...input.bores].filter((o) => o.layers.length).map((o): [string, string] => [o.name!, o.layers.map(([bottom, kind, n, cu, phi, unit, mv]) => `${LAYER_KINDS[kind]} to ${bottom} m${n !== null ? `, N ${n}` : ''}${cu !== null ? `, cu ${cu} kN/m2` : ''}${phi !== null ? `, friction angle ${phi} degrees` : ''}${unit !== null ? `, ${unit} kN/m3` : ''}${mv ? `, mv ${mv} m2/MN` : ''}`).join('; ')]),
+    ...(loads.groundView ? [['The ground', [...loads.groundView.lines, ...loads.groundView.differ, loads.groundView.site.why].filter(Boolean).join(' ')] as [string, string]] : []),
+    ...(loads.settle ? [['Sinking', [loads.settle.text, ...loads.settle.missing].join(' ')] as [string, string]] : []),
     ...(soil.soilNotes ? [['Soil notes', soil.soilNotes] as [string, string]] : []),
   ])
 

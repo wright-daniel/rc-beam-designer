@@ -1,6 +1,6 @@
 /** Layers of soil from a borehole, as typed. The engine's rules are in borehole.py. Kept apart from the boxes, so that a file can fill them later. */
-export interface Layer { bottom: string; kind: string; n: string; cu: string; phi: string; unit: string }
-export type LayerInput = [number | null, string, number | null, number | null, number | null, number | null]
+export interface Layer { bottom: string; kind: string; n: string; cu: string; phi: string; unit: string; mv: string }
+export type LayerInput = [number | null, string, number | null, number | null, number | null, number | null, (number | null)?]
 
 export const LAYER_KINDS: Record<string, string> = {
   fill: 'Filled ground', softClay: 'Soft clay', clay: 'Clay', stiffClay: 'Stiff clay', blackCotton: 'Black cotton soil',
@@ -8,17 +8,19 @@ export const LAYER_KINDS: Record<string, string> = {
 }
 export const isClay = (kind: string) => ['softClay', 'clay', 'stiffClay', 'blackCotton'].includes(kind)
 export const isSand = (kind: string) => ['silt', 'looseSand', 'sand', 'gravel'].includes(kind)
-const FIELDS = ['bottom', 'kind', 'n', 'cu', 'phi', 'unit'] as const
+const FIELDS = ['bottom', 'kind', 'n', 'cu', 'phi', 'unit', 'mv'] as const
 
 export const layersOf = (text: string): Layer[] => (text || '').split(';').filter(Boolean).map((row) => {
   const cells = row.split(',')
   return Object.fromEntries(FIELDS.map((f, k) => [f, cells[k] ?? ''])) as unknown as Layer
 })
-export const layersText = (list: Layer[]) => list.map((l) => FIELDS.map((f) => l[f]).join(',')).join(';')
+export const layersText = (list: Layer[]) => list.map((l) => FIELDS.map((f) => l[f]).join(',').replace(/,$/, l.mv ? ',' : '')).join(';')
 /** For the engine. A strength that does not belong to the kind of soil is left out. */
 export const layersInput = (text: string): LayerInput[] => layersOf(text).map((l) => {
   const n = (v: string) => (v === '' ? null : Number(v))
-  return [n(l.bottom), l.kind, n(l.n), isClay(l.kind) ? n(l.cu) : null, isSand(l.kind) ? n(l.phi) : null, n(l.unit)]
+  const row: LayerInput = [n(l.bottom), l.kind, n(l.n), isClay(l.kind) ? n(l.cu) : null, isSand(l.kind) ? n(l.phi) : null, n(l.unit)]
+  if (isClay(l.kind) && l.mv) row[6] = n(l.mv)
+  return row
 })
 
 /** What is wrong with the layers, or not known, in plain words. problems stop them from being used; gaps do not. */
@@ -35,6 +37,8 @@ export function reviewLayers(list: Layer[]): { problems: string[]; gaps: string[
     if (isClay(l.kind)) range(l.cu, 5, 500, 'the shear strength')
     if (isSand(l.kind)) range(l.phi, 20, 45, 'the friction angle')
     range(l.unit, 13, 24, 'the unit weight')
+    if (isClay(l.kind)) range(l.mv, 0.01, 5, 'the squeeze mv')
+    if (isClay(l.kind) && !l.mv) gaps.push(`${name} has no squeeze value mv, so its slow sinking is not counted.`)
     if (isClay(l.kind) && !l.cu) gaps.push(`${name} has no shear strength, so piles get nothing from it.`)
     if (isSand(l.kind) && !l.phi && !l.n) gaps.push(`${name} has no N-value or friction angle, so piles get nothing from it.`)
     if (l.kind === 'fill') gaps.push(`${name} is fill, which carries nothing and can drag on piles.`)
@@ -42,3 +46,25 @@ export function reviewLayers(list: Layer[]): { problems: string[]; gaps: string[
   })
   return { problems, gaps }
 }
+
+/** Where a borehole stands on the plan, as the user sees it. */
+export const PLACES: Record<string, string> = { tl: 'Top left', t: 'Top middle', tr: 'Top right', l: 'Middle left', m: 'Middle', r: 'Middle right', bl: 'Bottom left', b: 'Bottom middle', br: 'Bottom right' }
+
+/** One borehole as typed. The first one lives in the old boxes `layers` and `water`, so that saved buildings keep working. */
+export interface Bore { name: string; place: string; date: string; water: string; layers: string }
+export type BoreInput = { name: string | null; place: string | null; water: number | null; layers: LayerInput[] }
+type Boxes = Record<string, string>
+
+export function boresOf(f: Boxes): Bore[] {
+  let more: Partial<Bore>[] = []
+  try { const got: unknown = JSON.parse(f.bores || '[]'); if (Array.isArray(got)) more = got } catch { /* not ours */ }
+  const text = (v: unknown) => (typeof v === 'string' ? v : '')
+  return [{ name: f.boreName || '', place: f.borePlace || '', date: f.boreDate || '', water: f.water || '', layers: f.layers || '' },
+    ...more.slice(0, 9).map((o) => ({ name: text(o.name), place: text(o.place), date: text(o.date), water: text(o.water), layers: text(o.layers) }))]
+}
+export const boresForm = ([first, ...more]: Bore[]): Boxes => ({
+  boreName: first.name, borePlace: first.place, boreDate: first.date, water: first.water, layers: first.layers, bores: more.length ? JSON.stringify(more) : '',
+})
+export const boreName = (o: Bore, k: number) => o.name || `Borehole ${k + 1}`
+/** For the engine: the boreholes after the first. */
+export const boresInput = (f: Boxes): BoreInput[] => boresOf(f).map((o, k) => ({ name: boreName(o, k), place: o.place || null, water: o.water ? Number(o.water) : null, layers: layersInput(o.layers) })).slice(1).filter((o) => o.layers.length)

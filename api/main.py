@@ -396,6 +396,18 @@ def wall_bbs(req: WallExportRequest) -> Response:
     return _schedule(wall_service.wall_xlsx, req.wall.model_dump(exclude_none=True), req.meta)
 
 
+Layer = Union[tuple[float, str, Optional[float], Optional[float], Optional[float], Optional[float]],
+              tuple[float, str, Optional[float], Optional[float], Optional[float], Optional[float], Optional[float]]]
+
+
+class Bore(BaseModel):
+    """One more borehole, in the same words as `layers`."""
+    name: Optional[str] = Field(None, max_length=40)
+    place: Optional[str] = Field(None, max_length=10)
+    water: Optional[float] = Field(None, description="Ground water in it, m below the ground")
+    layers: list[Layer]
+
+
 class BuildingInput(BaseModel):
     """A regular building on a column grid (building.py). Gaps in m."""
 
@@ -422,7 +434,10 @@ class BuildingInput(BaseModel):
     pileSafe: Optional[float] = Field(None, description="Safe load of one such pile from the soil report, kN")
     pilePull: Optional[float] = Field(None, description="Safe pull on one such pile from the soil report, kN")
     pilePush: Optional[float] = Field(None, description="Safe sideways push on one such pile from the soil report, kN")
-    layers: list[tuple[float, str, Optional[float], Optional[float], Optional[float], Optional[float]]] = Field(default_factory=list, description="Layers of a borehole from the top: [underside m, kind, N, cu kN/m², friction angle, unit weight kN/m³] (borehole.py)")
+    layers: list[Layer] = Field(default_factory=list, description="Layers of a borehole from the top: [underside m, kind, N, cu kN/m², friction angle, unit weight kN/m³, mv m²/MN] (borehole.py)")
+    boreName: Optional[str] = Field(None, max_length=40)
+    borePlace: Optional[str] = Field(None, max_length=10)
+    bores: list[Bore] = Field(default_factory=list, max_length=9, description="More boreholes")
     soil: str = "medium"
     sbc: Optional[float] = Field(None, description="kN/m². Left out: a careful value for soilKind is assumed")
     sbcSource: Optional[str] = Field(None, description="report or own")

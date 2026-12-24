@@ -47,3 +47,14 @@ test('layers that make no sense are refused', () => {
   assert.equal(bad('6,sand,900,,,'), 1)
   assert.equal(bad('6,sand,,,60,'), 1)
 })
+
+test('more boreholes are kept beside the first, and old buildings still open', () => {
+  const old = layers.boresOf({ layers: '5,sand,9,,,', water: '2' })
+  assert.equal(old.length, 1)
+  assert.equal(old[0].water, '2')
+  const form = layers.boresForm([...old, { name: 'BH-2', place: 'tl', date: '2026-01-05', water: '', layers: '6,clay,4,30,,18,0.4' }])
+  assert.equal(form.layers, '5,sand,9,,,')
+  assert.deepEqual(layers.boresOf(form)[1].name, 'BH-2')
+  assert.deepEqual(layers.boresInput(form), [{ name: 'BH-2', place: 'tl', water: null, layers: [[6, 'clay', 4, 30, null, 18, 0.4]] }])
+  assert.equal(layers.boresOf({ bores: 'not json' }).length, 1)
+})

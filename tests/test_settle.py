@@ -1,0 +1,124 @@
+"""How much a building sinks, and what the boreholes say, against sums done by hand."""
+
+import math
+
+import pytest
+
+import borehole
+import building
+import building_design
+import ground_view
+import settle
+from api.main import BuildingInput
+
+BASE = dict(xs=[4, 5], ys=[4, 4], off=[], floors=3, storeyHeight=3, use="home", walls="brick", zone="III", soil="auto", sbc=150, footDepth=1.5, fck=25)
+SANDS = [[7, "looseSand", 7, None, 28, 17.1], [14, "sand", 15, None, 31, 18.5], [22, "silt", 36, None, 34, 19.2]]
+CLAYS = [[12, "clay", 6, 40, None, 18, 0.3], [31, "stiffClay", 25, 120, None, 19, 0.08]]
+
+
+def run(**more):
+    return building_design.design({**BASE, **more})
+
+
+def test_sand_by_hand():
+    got = settle.squeeze(borehole.rows([[30, "sand", 15, None, None, None]]), 1.5, (2, 2), 600)
+    # The sum of 600 / (2 + z)^2 over 3 m is 600 (1/2 - 1/5) = 180 kN/m; E = 500 x 30 kN/m2.
+    assert got["low"] == pytest.approx(1000 * 180 / 15000, rel=0.01)
+    assert got["high"] == pytest.approx(1.5 * 150 * 2 ** 0.7 * 1.71 / 15 ** 1.4, rel=0.01) and got["missing"] == []
+
+
+def test_clay_by_hand():
+    got = settle.squeeze(borehole.rows([[30, "clay", None, 50, None, None, 0.2]]), 1.5, (2, 2), 600)
+    assert got["high"] == pytest.approx(180 * 0.2 + 1000 * 180 / (300 * 50), rel=0.01) and got["low"] == got["high"] and got["plastic"]
+
+
+def test_what_is_missing_is_said_and_never_filled_in():
+    no_mv = settle.squeeze(borehole.rows([[30, "clay", None, 50, None, None]]), 1.5, (2, 2), 600)
+    assert no_mv["missing"] == [("mv", 0.0, "clay")]
+    short = settle.squeeze(borehole.rows([[3, "sand", 15, None, None, None]]), 1.5, (2, 2), 600)
+    assert short["missing"][0][0] == "deep" and short["high"] < 12
+    assert settle.squeeze(borehole.rows([[30, "sand", None, None, 30, 18]]), 1.5, (2, 2), 600)["missing"][0][0] == "n"
+
+
+def test_neighbours_and_rock():
+    known = borehole.rows([[3, "sand", 15, None, None, None], [9, "rock", None, None, None, None]])
+    alone = settle.squeeze(known, 1.5, (2, 2), 600)
+    assert alone["low"] == pytest.approx(1000 * 600 * (1 / 2 - 1 / 3.5) / 15000, rel=0.01) and not alone["missing"]
+    assert settle.squeeze(known, 1.5, (2, 2), 600, [(3, 600)])["low"] > alone["low"]
+
+
+def test_a_building_without_layers_works_and_says_so():
+    loads = run()["loads"]
+    assert loads["settle"]["state"] == "none" and "Not worked out" in loads["settle"]["text"]
+    assert "not known" in loads["groundView"]["lines"][0] and len(loads["groundView"]["options"]) == 4
+
+
+def test_a_building_on_sand():
+    got = run(layers=SANDS, water=2, foot="single")
+    s = got["loads"]["settle"]
+    assert s["state"] in ("ok", "open") and not s["short"] and 0 < s["low"] < s["high"] < s["limit"] == 50 and len(s["feet"]) == 9
+    assert s["apart"]["limit"] in (6, 7.5)
+    raft = run(layers=SANDS, water=2, foot="raft")["loads"]["settle"]
+    assert raft["limit"] == 75 and raft["high"] < s["high"]
+    assert run(layers=SANDS, water=2, foot="pile")["loads"]["settle"]["high"] < s["high"]
+    # Never ticked off by an estimate.
+    assert not next(t for t in got["todo"] if t["name"] == "How much it sinks")["done"]
+
+
+def test_soft_clay_sinks_too_much():
+    got = run(layers=[[20, "softClay", 2, 15, None, 16, 1.2], [40, "sand", 40, None, None, 19]], sbc=80)["loads"]
+    assert got["settle"]["state"] == "over"
+    assert next(o for o in got["groundView"]["options"] if o["kind"] == "pile")["look"]
+
+
+def test_the_worst_borehole_counts():
+    two = [{"name": "BH-02", "place": "tl", "water": 1.0, "layers": CLAYS}]
+    b = {**BASE, "layers": SANDS, "water": 2, "bores": two}
+    assert borehole.highest(b) == 1.0 and [o["name"] for o in borehole.every(b)] == ["Borehole 1", "BH-02"]
+    one, both, other = (run(foot="pile", pileDia=450, pileLength=12, water=1, **k)["loads"]["piles"] for k in ({"layers": SANDS}, {"layers": SANDS, "bores": two}, {"layers": CLAYS}))
+    assert both["safe"] == min(one["safe"], other["safe"])
+    view = run(layers=SANDS, water=2, bores=two)["loads"]["groundView"]
+    assert "not the same everywhere" in view["differ"][0] and len(view["derived"]) == 2
+
+
+def test_bad_layers_in_any_borehole_are_refused():
+    bad = {"name": "BH-02", "place": None, "water": None, "layers": [[5, "clay", 6, 40, None, 18], [4, "sand", 9, None, None, None]]}
+    assert any("BH-02" in e["message"] for e in building.validate({**BASE, "bores": [bad]}))
+    assert borehole.problems([[5, "sand", 6, None, None, 18, 0.3]]) == ["Layer 1: the squeeze mv is for clay only"]
+
+
+def test_corrected_n():
+    n = ground_view.corrected(borehole.rows(SANDS), 2)
+    press = 17.1 * 3.5 - 9.81 * 1.5
+    assert n[0] == pytest.approx(7 * 0.77 * math.log10(2000 / press), abs=0.05)
+    deep = 17.1 * 7 + 18.5 * 7 + 19.2 * 4 - 9.81 * 16  # silt under water: half of what is over 15
+    assert n[2] == pytest.approx(15 + (36 * 0.77 * math.log10(2000 / deep) - 15) / 2, abs=0.05)
+    assert ground_view.corrected(borehole.rows(SANDS), None) == [None] * 3
+    assert ground_view.corrected(borehole.rows([[5, "sand", 9, None, None, None], [9, "sand", 9, None, None, 18]]), 1) == [None, None]
+
+
+def test_soil_class_only_from_enough_data():
+    short = ground_view.site({**BASE, "layers": SANDS, "water": 2})
+    assert short["soil"] is None and "30 m" in short["why"]
+    assert run(layers=SANDS, water=2)["loads"]["ground"]["soil"] == run()["loads"]["ground"]["soil"]
+    full = {**BASE, "layers": CLAYS, "water": 2}
+    assert ground_view.site(full)["n"] == pytest.approx((12 * 6 + 18 * 25) / 30, abs=0.05) and building.ground(full)["soil"] == "medium"
+    assert building.ground({**full, "soil": "soft"})["soil"] == "soft"  # what the user chose stays
+
+
+def test_sand_that_can_turn_liquid():
+    assert len(ground_view.liquid({**BASE, "layers": SANDS, "water": 2})) >= 2
+    assert ground_view.liquid({**BASE, "layers": SANDS, "water": None}) == [] and ground_view.liquid({**BASE, "layers": CLAYS, "water": 1}) == []
+
+
+def test_the_reasons_follow_the_soil():
+    look = lambda b: {o["kind"]: o["look"] for o in run(**b)["loads"]["groundView"]["options"]}  # noqa: E731
+    assert look({"layers": [[4, "fill", None, None, None, None], [30, "sand", 40, None, None, None]]}) == {"single": False, "shared": False, "raft": False, "pile": True}
+    good = look({"layers": [[30, "sand", 40, None, None, None]], "sbc": 250})
+    assert good["single"] and not good["raft"] and not good["pile"]
+    assert not look({"soilKind": "rock", "sbc": 400})["pile"]
+
+
+def test_the_api_takes_old_and_new_layers():
+    got = BuildingInput(**{**BASE, "layers": SANDS, "bores": [{"name": "B", "layers": CLAYS}]}).model_dump()
+    assert len(got["layers"][0]) == 6 and len(got["bores"][0]["layers"][0]) == 7

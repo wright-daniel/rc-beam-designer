@@ -50,7 +50,8 @@ are lists of what differs from a plain building, with s the storey from 1:
   saved before this existed) puts a wall on every inner beam line.
 - soilKind, water (m below ground), sbcSource: see ground(). sbc may be left
   out if soilKind is known. soil may be "auto".
-- layers: what a borehole found (borehole.py), used for piles and warnings.
+- layers, bores: what boreholes found (borehole.py), used for piles, the
+  estimate of settlement (settle.py), the soil class and warnings.
   pilePull, pilePush: safe loads of one pile from the soil report, like pileSafe.
 - ties: beams in the ground (tie_beams.py). "auto" puts one wherever a wall, the
   earthquake zone or the soil asks for it, "all" between all neighbours, "own"
@@ -102,6 +103,7 @@ import re
 from typing import Any
 
 import borehole
+import ground_view
 import earthquake as quake
 import core_wall
 import lift
@@ -170,6 +172,13 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     if b.get("layers"):
         for message in borehole.problems(b["layers"]):
             err("layers", message)
+    if len(b.get("bores") or []) > 9:
+        err("layers", "Use at most 10 boreholes")
+    for k, o in enumerate(b.get("bores") or [], 2):
+        for message in borehole.problems(o["layers"]):
+            err("layers", f"{o.get('name') or f'Borehole {k}'}: {message}")
+        if o.get("water") is not None and not 0 <= o["water"] <= 50:
+            err("layers", f"{o.get('name') or f'Borehole {k}'}: the ground water must be 0 to 50 m down")
     for o in b.get("stairs") or []:
         if o[3] not in stairs.KINDS or o[4] not in _ENDS or not (o[6] == 0 or 0.6 <= o[6] <= 4) or not (o[7] == 0 or 0.6 <= o[7] <= 4):
             err("stairs", "A stair can be 0.6 to 4 m wide, with a landing of 0.6 to 4 m")
@@ -220,8 +229,10 @@ def ground(b) -> dict[str, Any]:
     kind = b.get("soilKind")
     name, usual, shakes = GROUND[kind or "unknown"]
     out = {"kind": kind, "name": name, "sbc": b.get("sbc"), "source": b.get("sbcSource") or "own", "soil": shakes if b["soil"] == "auto" else b["soil"], "why": ""}
+    if b["soil"] == "auto" and (found := ground_view.site(b))["soil"]:
+        out["soil"] = found["soil"]
     if out["sbc"] is None:
-        deep, water = b.get("footDepth") or 1.5, b.get("water")
+        deep, water = b.get("footDepth") or 1.5, borehole.highest(b)
         # IS 6403 Cl. 5.1.2.4: half at the footing or above it, no effect one footing width (about 2 m) below.
         part = 1.0 if water is None or kind not in SAND else min(max(0.5 + 0.25 * (water - deep), 0.5), 1.0)
         out.update(sbc=max(round(usual * part), 50), source="assumed", why=f"{name}: {usual} kN/m² is a careful value from IS 1904"
@@ -234,7 +245,7 @@ def _settle(b) -> dict[str, Any]:
     other = {int(s): h for s, h in b.get("heights") or []}
     b = {**b, "footDepth": b.get("footDepth") or 1.5, "fck": b.get("fck") or FCK, "fy": b.get("fy") or FY, "inner": b.get("inner") or "beams"}
     base = ground(b)
-    return {**b, "ground": base, "sbc": base["sbc"], "soil": base["soil"], "wall": wall_weights(b), "least": b.get("least") or {},
+    return {**b, "water": borehole.highest(b), "ground": base, "sbc": base["sbc"], "soil": base["soil"], "wall": wall_weights(b), "least": b.get("least") or {},
             "tall": [other.get(s, b["storeyHeight"]) for s in range(1, int(b["floors"]) + 1)]}
 
 
@@ -1727,8 +1738,10 @@ def _warnings(b, shape, columns, slab, beams, balconies, untied) -> list[str]:
         out.append("Salts or chemicals in the soil attack concrete. Use the cement and concrete grade that IS 456 Table 4 gives for the amount found.")
     if b.get("slope") == "yes":
         out.append("On a slope or beside a deep cut the ground can slide. A soil engineer must check the slope before the footings are placed.")
-    if b.get("layers"):
-        out += borehole.warnings(borehole.rows(b["layers"]), b["footDepth"])
+    bores = borehole.every(b)
+    for one in bores:
+        out += [(f"{one['name']}: " if len(bores) > 1 else "") + t for t in borehole.warnings(one["rows"], b["footDepth"])]
+    out += ground_view.liquid(b)
     for x in balconies:
         if x["out"] > x["limit"] + 1e-9:
             out.append(f"The {'part that sticks out' if x['bump'] else 'balcony'} at {x['id'].replace('/b', '')} sticks out {x['out']:g} m. The room behind can hold at most {x['limit']:g} m.")
