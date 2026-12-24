@@ -46,7 +46,7 @@ function Shaking({ frame }: { frame: FrameAnalysis }) {
       <summary>How it shakes in an earthquake</summary>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>What it does</th><th className="num">One sway takes</th><th className="num">Weight it moves</th></tr></thead>
+          <thead><tr><th>What it does</th><th className="num">Time</th><th className="num">Weight</th></tr></thead>
           <tbody>
             {rows.map((m, k) => (
               <tr key={k}><td>{shakes(m.share, m.down, m.turns)}</td><td className="num">{fmt(m.period, 2)} s</td><td className="num">{fmt(100 * Math.max(m.share, m.down), 0)}%</td></tr>
@@ -54,7 +54,7 @@ function Shaking({ frame }: { frame: FrameAnalysis }) {
           </tbody>
         </table>
       </div>
-      <p className="row-note">Every building has its own ways of swaying and twisting. The app works out the force of each and puts them together, which the code asks for in all but low, regular buildings in zone II (IS 1893 Cl. 7.7). The total push is never less than the simple method gives.</p>
+      <p className="row-note">Time is how long one sway takes, and weight is how much of the building moves with it. The app works out the force of each way of shaking and puts them together, which the code asks for in all but low, regular buildings in zone II (IS 1893 Cl. 7.7). The total push is never less than the simple method gives.</p>
     </details>
   )
 }
