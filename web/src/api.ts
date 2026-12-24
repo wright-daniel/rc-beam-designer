@@ -180,6 +180,8 @@ export interface ReportMeta {
   project?: string
   member?: string
   preparedBy?: string
+  /** Buildings: the versions kept so far (versions.ts). */
+  versions?: string
 }
 
 export type Member = 'beam' | 'slab' | 'column' | 'footing' | 'wall'
