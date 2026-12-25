@@ -450,6 +450,17 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .fix-option { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .fix-option p { margin: 4px 0 8px; font-size: 0.9rem; }
 .fix-option button { width: auto; padding: 8px 18px; }
+.previews { margin: 12px 0; }
+.previews table { width: 100%; border-collapse: collapse; font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+.previews :is(th, td) { padding: 6px 4px; text-align: right; border-bottom: 1px solid var(--line); font-weight: 400; }
+.previews tbody th { text-align: left; color: var(--muted); }
+.previews .seen { background: var(--muted-bg); }
+.previews .link { width: auto; padding: 4px 0; }
+.previews .link[aria-pressed="true"] { color: inherit; font-weight: 600; text-decoration: none; }
+.previews .keys { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; font-size: 0.82rem; color: var(--muted); }
+.previews .keys span::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 3px; background: var(--c); vertical-align: -1px; }
+.previews .keys .outline::before { background: none; border: 1px solid var(--muted); }
+.picks button.use { color: var(--on-accent); background: var(--accent); }
 .layouts tr.now td { background: var(--muted-bg); }
 @media (max-width: 640px) {
   .view-switch.small button { padding: 6px 4px; font-size: 0.78rem; }
