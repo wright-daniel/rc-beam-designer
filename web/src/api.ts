@@ -654,8 +654,8 @@ export interface Sway {
   raised?: number
   /** move: mm further than its foot; far: mm from where the floor stood. */
   storeys: { level: number; shear: number; move: number; ratio: number; stability: number; far: number }[]
-  /** The bent shape under the calculated push (frame.py). floors: moves along x and y of the corner of the plan, m, and the turn. joints: [level, move, turn] of each column. at: where each push acts. */
-  picture?: { floors: [number, number, number][]; joints: Record<string, { x?: [number, number, number][]; y?: [number, number, number][] }>; at: [number, number][]; scale: number }
+  /** The bent shape under the calculated push (frame.py). floors: moves along x and y of the corner of the plan, m, and the turn. joints: [level, move, turn] of each column. at: where each push acts. feet: how far each footing moves up and turns, on soil that gives way. */
+  picture?: { floors: [number, number, number][]; joints: Record<string, { x?: [number, number, number][]; y?: [number, number, number][] }>; at: [number, number][]; scale: number; feet?: Record<string, { x?: [number, number]; y?: [number, number] }> }
 }
 /** The wind one way (wind.py). total, push: kN; sway: movement of the top over the height; worse: it pushes harder than the earthquake. */
 export interface WindWay { push: number[]; total: number; cf: number; ka: number; kd: number; sway: number; worse: boolean; storeys: { level: number; k2: number; speed: number; pressure: number }[] }
@@ -681,7 +681,11 @@ export interface Impacts { parts: Impact[]; left: { id: string; kind: Part['kind
 export interface FootCase { times: number | null; drift: number; stability: number; roof: number; period?: { x: number; y: number } }
 export interface FootPart { id: string; kind: 'beam' | 'column' | 'footing'; state: Part['state']; storey: number; governs: string; held: number; soft: number; over: boolean }
 /** soft_soil.py. why: the reason if it is not worked out. left: what was not checked again. */
-export interface SoftSoil { why: string | null; designed?: boolean; limit?: number; stiff?: number; cases?: FootCase[]; over?: FootPart[]; most?: FootPart[]; count?: number; left?: string[] }
+export interface SoftSoil { why: string | null; designed?: boolean; limit?: number; stiff?: number; cases?: FootCase[]; over?: FootPart[]; most?: FootPart[]; count?: number; left?: string[]
+  /** The bent shape with feet held firmly and on the softer soil. */
+  picture?: Record<'held' | 'soft', Record<'x' | 'y', NonNullable<Sway['picture']>>>
+  /** By "kind id": the use on soil that gives way, and on each storey. */
+  uses?: Record<string, { use: number; over: boolean; state: Part['state']; levels: Record<string, number> | null }> }
 
 export interface Described { changes: Partial<BuildingInput>; understood: string[] }
 

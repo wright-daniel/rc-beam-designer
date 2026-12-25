@@ -1,6 +1,4 @@
-import { useEffect, useState } from 'react'
-import { softSoil } from './api'
-import type { BuildingDesign, BuildingInput, FootPart, SoftSoil } from './api'
+import type { FootPart, SoftSoil } from './api'
 import { floorName } from './grid'
 import type { Pick } from './grid'
 import { fmt } from './shared'
@@ -10,21 +8,12 @@ const NAMES = { beam: 'Beam', column: 'Column', footing: 'Footing' }
 const percent = (use: number) => `${use > 1 ? Math.ceil(100 * use - 0.05) : Math.floor(100 * use + 0.5)}%`
 
 /** What changes in an earthquake when the footings turn and sink a little. */
-export default function SoftGround({ design, input, onFeet, onShow }: {
-  design: BuildingDesign; input: () => BuildingInput; onFeet: (feet: 'held' | 'soil') => void; onShow: (p: Pick, level: number) => void
+export default function SoftGround({ look, onFeet, onShow }: {
+  look: SoftSoil | null | undefined; onFeet: (feet: 'held' | 'soil') => void; onShow: (p: Pick, level: number) => void
 }) {
-  const [got, setGot] = useState<{ of: BuildingDesign; look: SoftSoil | null } | null>(null)
-  useEffect(() => {
-    let live = true
-    softSoil(input(), () => live).then((look) => { if (live && look) setGot({ of: design, look }) }).catch(() => { if (live) setGot({ of: design, look: null }) })
-    return () => { live = false }
-  // The form belongs to the design that is shown.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [design])
-  if (got?.of !== design) return <p className="row-note" role="status">Letting the footings turn and sink a little…</p>
-  const look = got.look
+  if (look === undefined) return <p className="row-note" role="status">Letting the footings turn and sink a little…</p>
   if (!look) return <p className="row-note" role="status">This could not be worked out. Tap another view and come back to try again.</p>
-  if (look.why) return <p>{look.why}</p>
+  if (look.why) return <p>{look.why} The picture shows the same movement as before.</p>
   const [held, soft, stiff] = look.cases!, over = look.over!
   const worst = Math.max(soft.drift, stiff.drift), far = worst > look.limit!
   const row = (name: string, tell: (c: typeof held) => string) => <tr key={name}><td>{name}</td>{[held, stiff, soft].map((c) => <td key={String(c.times)}>{tell(c)}</td>)}</tr>
@@ -38,7 +27,7 @@ export default function SoftGround({ design, input, onFeet, onShow }: {
   )
   return (
     <div className="soft-ground">
-      <p>The design holds the foot of each column firmly. Real soil lets a footing turn and sink a little, so the building moves more and the beams get more to carry.</p>
+      <p><strong>On softer soil the roof moves {fmt(soft.roof, 0)} mm to each side, instead of {fmt(held.roof, 0)} mm with feet held firmly.</strong> The blue outline is the building with its feet held firmly. The coloured one stands on softer soil: its footings turn and sink a little, so it leans further and the beams get more to carry.</p>
       <p className={over.length || far ? 'too-small' : ''} role="status"><strong>
         {over.length ? `${over.length} of ${look.count} parts would be asked for more than their strength.` : look.designed ? 'This building is designed for both, and every part checked here is strong enough.' : `All ${look.count} parts checked here stay within their strength.`}
         {far ? ' The building would also move too far sideways.' : ''}

@@ -43,6 +43,16 @@ test('a beam meets its columns and leaves them at their turn', () => {
   near(move(of, 0.001, 3, 0)[1] / 0.001, -0.002, 1e-5) // clockwise: down on the right of the joint
   near(move(of, 0, 3, 0)[0], 0.01)
 })
+test('a footing on soft soil turns and sinks with its column', () => {
+  const p = { floors: [[0.01, 0, 0]], joints: { A: { x: [[1, 0.01, 0.002]] }, B: { x: [[1, 0.01, 0.002]] } }, at: [[0, 0]], scale: 1, feet: { A: { x: [0.004, 0.003] }, B: { x: [-0.004, 0.003] } } }
+  const move = bend.bender(p, [0, 3], 1, new Map([['A', [0, 0]], ['B', [4, 0]]]))
+  assert.deepEqual(move({ kind: 'fixed' }, 0, -1, 0).map((v) => v + 0), [0, 0.004, 0])
+  near(move({ kind: 'fixed' }, 1, -1, 0)[1], 0.001) // down on the right as it turns clockwise
+  near(move({ kind: 'column', id: 'A' }, 0, -1, 0)[1], 0.004); near(move({ kind: 'column', id: 'A' }, 0, -0.999, 0)[0] / 0.001, 0.003, 1e-4)
+  const beam = { kind: 'beam', along: 'x', from: 'A', to: 'B', level: 1, start: 0, end: 4 }
+  near(move(beam, 0, 3, 0)[1], 0.004); near(move(beam, 4, 3, 0)[1], -0.004)
+  near(move({ kind: 'floor' }, 4, 3, 0)[1], -0.004, 1e-5)
+})
 test('the picture is enlarged by a round number', () => { assert.equal(bend.enlarge(0.01, 9), 50); assert.equal(bend.enlarge(5, 9), 1) })
 test('it swings from side to side, and stops when paused', () => {
   const m = new bend.Motion()
