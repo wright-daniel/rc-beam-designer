@@ -1,4 +1,5 @@
 import { LAYER_KINDS } from './layers'
+import { SOURCES, STATUS as CODE_STATUS } from './basis'
 // One PDF for the whole building: plans, loads, the frame analysis, and the
 // size, bars and result of every part. Made in the page from the design that
 // is on the screen. It never calls the building as a whole safe.
@@ -317,6 +318,12 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
   table(['Column', 'Size (mm)', 'Storey', 'Dead / live (kN)', 'EQ (kN.m)', 'Bars', 'Ties', 'Used', 'Result'], columns.map((p) => [p.id, p.size.replace(' mm', ''), floorName(n(p, 'storey')),
     `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`, `${num(n(p, 'eqMx'), 0)}, ${num(n(p, 'eqMy'), 0)}`, barsOf(p, 'Bars'), barsOf(p, 'Ties'), used(p), STATE[p.state][0]]), [3, 7], columns)
 
+  if (loads.joints?.length) {
+    const counted = loads.joints.filter((x) => x.level !== null), full = loads.joints.filter((x) => x.crowded.length)
+    if (counted.length) table(['Joint at column', 'Worst at', 'Push in an earthquake (kN)', 'Holds (kN)', 'Used'], counted.map((x) => [x.id, x.level ? `top of ${floorName(x.level).toLowerCase()} floor` : 'ground level', num(x.need, 0), num(x.can, 0), `${num(100 * x.use, 0)}%${x.use > 1.0005 ? ' TOO WEAK' : ''}`]), [2, 3, 4])
+    if (full.length) table(['Crowded bars at column', 'What has no room', 'What helps'], full.map((x) => [x.id, x.crowded.join(' '), x.roomy ? `${x.roomy.join(' x ')} mm` : 'A wider column or a deeper beam']))
+  }
+
   const footings = kind('footing')
   heading('8. Footings', `Heights are from the ground, which is 0. The underside is at ${level(-1000 * loads.footDepth)}, on 100 mm of plain levelling concrete. A footing under two names, such as A1-C1, is shared by all columns between them on that line.${footings.some((p) => p.shape) ? ' Here one slab, a raft, lies under the whole building. It is worked out as a stiff slab, strip by strip (IS 2950), and an engineer should confirm it with a plate analysis.' : ''}${loads.piles ? ` Every column stands on bored piles, ${loads.piles.dia} mm wide and ${loads.piles.length} m long below their cap, ${loads.piles.count} in all. One may carry ${loads.piles.safe} kN, ${loads.piles.given ? 'from the soil report' : 'worked out from the soil near the surface (IS 2911-1-2 Annex B, divided by 2.5)'}. Bore the soil to well below the piles and test-load one before building. Settlement is not worked out.` : ''}${footings.some((p) => p.line === 'strap') ? ' Footings at the plot line are held level by a strap beam, listed with the beams in the ground.' : ''}`)
   table(['Under', 'Size', 'Top at', 'Dead / live (kN)', 'Bars', loads.piles ? 'Pile load used' : 'Soil used', 'Result'], footings.map((p) => [p.shape ? 'All columns' : p.id.split('/')[0], barsOf(p, 'Size'), p.levels ? level(1000 * p.levels.top) : '-', `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`,
@@ -427,6 +434,16 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
   }
   heading(`${next}. What this is based on`)
   list(loads.assumptions)
+  if (loads.basis) {
+    doc.addPage()
+    y = M
+    const { rows, codes } = loads.basis, clean = (t: string) => t.replaceAll('m²', 'm2').replaceAll('m³', 'm3')
+    heading(`${next + 1}. Every value and where it came from`, `${rows.filter((x) => x.ask).length} of these ${rows.length} values must be confirmed before building. "Your input" includes choices left as the app offered them.`)
+    for (const group of new Set(rows.map((x) => x.group)))
+      table([group, 'Value', 'From', 'Note', 'To confirm by'], rows.filter((x) => x.group === group).map((x) => [x.what, clean(x.value), SOURCES[x.from], clean(x.note), x.ask ?? '-']))
+    heading(`${next + 2}. Standards used`)
+    table(['For', 'Standard and edition', 'Status', 'Note'], codes.map((x) => [x.what, x.code, CODE_STATUS[x.status], x.note]))
+  }
   if (loads.warnings.length) { heading('Look out for'); list(loads.warnings) }
   footer(doc)
   return { filename: `${memberName(meta)}-building-report.pdf`, bytes: new Uint8Array(doc.output('arraybuffer')) as Uint8Array<ArrayBuffer> }

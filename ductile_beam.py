@@ -43,10 +43,10 @@ def min_steel_ratio(fck: float, fy: float) -> float:
 
 
 def select_ductile_bars(area: float, b: float, D: float, cover: float, stirrup_dia: float,
-                        max_clear_gap: float | None = None) -> dict[str, Any]:
+                        max_clear_gap: float | None = None, max_dia: float | None = None) -> dict[str, Any]:
     """Bar selection with at least two bars of 12 mm or more."""
     target = max(area, 2 * math.pi / 4 * MIN_LONG_DIA ** 2)
-    sel = select_beam_bars_with_layers(target, b, D, cover, stirrup_dia, max_clear_gap=max_clear_gap)
+    sel = select_beam_bars_with_layers(target, b, D, cover, stirrup_dia, max_clear_gap=max_clear_gap, max_dia=max_dia)
     if sel.get("fits") and sel.get("layerCount") == 1 and sel["diameter"] < MIN_LONG_DIA:
         for alt in sel.get("alternatives") or []:
             if alt["diameter"] >= MIN_LONG_DIA and alt["totalArea"] >= target:
@@ -107,10 +107,10 @@ def apply_is13920_beam(inputs: dict[str, Any], result: dict[str, Any]) -> dict[s
         top = result.get("compressionBars")
         top_area_req = max(result.get("asc", 0), top_select)
         if top and top.get("fits") and top["totalArea"] < top_area_req:
-            top = select_ductile_bars(top_area_req, b, D, cover, stirrup_dia)
+            top = select_ductile_bars(top_area_req, b, D, cover, stirrup_dia, max_dia=inputs.get("maxBarDia"))
             result["compressionBars"] = top
     else:
-        top = select_ductile_bars(top_select, b, D, cover, stirrup_dia)
+        top = select_ductile_bars(top_select, b, D, cover, stirrup_dia, max_dia=inputs.get("maxBarDia"))
         top["role"] = "Torsion and IS 13920 minimum" if result.get("torsion") else "IS 13920 minimum steel"
         result["topBars"] = top
     bottom = result.get("tensionBars")

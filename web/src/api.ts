@@ -15,6 +15,8 @@ export interface BeamInput {
   tu?: number
   stirrupDia?: number
   stirrupLegs?: number
+  /** Largest main bar to choose, mm. */
+  maxBarDia?: number
   stirrupFy?: number
   dPrime?: number
   span?: number
@@ -599,6 +601,8 @@ export interface BuildingLoads {
   groundView?: GroundView
   bearing?: Bearing
   whole?: WholeCheck[]
+  joints?: Joint[]
+  basis?: Basis
 }
 
 /** How much every footing sinks, estimated from the layers (settle.py), in mm. */
@@ -610,6 +614,15 @@ export interface Settle {
   /** Columns beside each other, the most uneven first. gap: m; mm: how much more one sinks; part: one in so many of the gap. */
   pairs: { a: string; b: string; gap: number; mm: number; limit: number; part: number | null; state: 'ok' | 'open' | 'over' }[]
   apart: { a: string; b: string; mm: number; limit: number; ok: boolean; sure: boolean } | null
+}
+
+/** Where the beams meet one column (joints.py). use: push through the joint over its strength, at its worst floor; 0 where no check is needed. crowded: which bars have no room.
+ *  roomy: the least size, across and down the plan, that gives room. open: the column itself does not pass yet. */
+export interface Joint { id: string; level: number | null; way: 'x' | 'y' | null; faces: number; need: number; can: number; use: number; crowded: string[]; roomy?: [number, number]; open: boolean }
+/** What the design rests on (basis.py). ask: who must confirm it. */
+export interface Basis {
+  rows: { group: string; what: string; value: string; from: 'report' | 'input' | 'worked' | 'code' | 'assumed'; note: string; ask: string | null }[]
+  codes: { what: string; code: string; status: 'checked' | 'confirm'; note: string }[]
 }
 
 /** One check of the building as a whole (whole.py). look: met by one edition of the code, not by the other, or open. do: what helps. */

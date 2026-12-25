@@ -318,7 +318,7 @@ def _bar_cost(c, ast_required):
 
 
 def select_beam_bars(ast_required, b, cover, stirrup_dia=8, agg_size=20, min_bars=2, max_bars=8,
-                     max_clear_gap=None):
+                     max_clear_gap=None, max_dia=None):
     """Select a practical single-diameter, SINGLE-LAYER bar combination for
     beam tension or compression steel.
 
@@ -351,6 +351,8 @@ def select_beam_bars(ast_required, b, cover, stirrup_dia=8, agg_size=20, min_bar
     candidates = []
 
     for diameter in VALID_BAR_DIAMETERS:
+        if max_dia and diameter > max_dia:
+            continue
         area_bar = (math.pi / 4) * diameter**2
         min_clear_spacing = max(diameter, 25, agg_size + 5)
 
@@ -413,7 +415,8 @@ def select_beam_bars(ast_required, b, cover, stirrup_dia=8, agg_size=20, min_bar
 
 
 def select_beam_bars_with_layers(ast_required, b, D, cover, stirrup_dia=8, agg_size=20,
-                                  max_layers=3, max_bars_per_layer=8, max_clear_gap=None):
+                                  max_layers=3, max_bars_per_layer=8, max_clear_gap=None,
+                                  max_dia=None):
     """Phase D engine: try a single layer first (reusing select_beam_bars()
     unchanged), and if nothing fits, automatically try 2 and then 3 layers
     before giving up. This is what replaces most "DETAILING REQUIRED"
@@ -435,7 +438,7 @@ def select_beam_bars_with_layers(ast_required, b, D, cover, stirrup_dia=8, agg_s
       multi-layer combinations are tried here.
     """
     single = select_beam_bars(ast_required, b, cover, stirrup_dia, agg_size, max_bars=max_bars_per_layer,
-                              max_clear_gap=max_clear_gap)
+                              max_clear_gap=max_clear_gap, max_dia=max_dia)
     if single["fits"]:
         rec = single["recommended"]
         return {
@@ -454,6 +457,8 @@ def select_beam_bars_with_layers(ast_required, b, D, cover, stirrup_dia=8, agg_s
     best = None
 
     for diameter in VALID_BAR_DIAMETERS:
+        if max_dia and diameter > max_dia:
+            continue
         area_bar = (math.pi / 4) * diameter**2
         min_clear_h = max(diameter, 25, agg_size + 5)
         bars_per_layer_max = int((available_width + min_clear_h) // (diameter + min_clear_h))

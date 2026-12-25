@@ -81,7 +81,8 @@ def add_opposite_steel(inputs: dict[str, Any], result: dict[str, Any], xu_ratio:
         area = max(area, 0.85 * b * d / fy, 2 * math.pi / 4 * CORNER_BAR_DIA ** 2,
                    sel["totalArea"] if sel and sel.get("fits") else 0)
         for _ in range(8):
-            sel = select_beam_bars_with_layers(area, b, D, cover, stirrup_dia, max_clear_gap=75000 / fy)
+            sel = select_beam_bars_with_layers(area, b, D, cover, stirrup_dia, max_clear_gap=75000 / fy,
+                                               max_dia=inputs.get("maxBarDia"))
             if not sel.get("fits") or strength(sel) >= tor["me2"]:
                 break
             area = max(area * 1.05, sel["totalArea"] * 1.01)

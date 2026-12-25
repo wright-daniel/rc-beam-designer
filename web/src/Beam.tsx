@@ -16,7 +16,7 @@ import { Badge, BbsTable, ChecksTable, Exports, Notes, NumberField, SelectField,
 
 const DEFAULTS: Form = {
   b: '230', D: '450', cover: '30', exposure: 'moderate', mainBarDia: '16', fck: '25', fy: '500', mu: '95',
-  vu: '80', tu: '', torsion: '', stirrupDia: '8', stirrupLegs: '2', stirrupFy: '',
+  vu: '80', tu: '', torsion: '', stirrupDia: '8', stirrupLegs: '2', stirrupFy: '', maxBarDia: '',
   span: '5', supportType: 'simply_supported', supportWidth: '230', dPrime: '',
   ductile: '', sectionType: 'rectangular', Df: '125', bf: '',
   from: 'loads', dead: '12', live: '8', selfWeight: 'yes', spanPosition: 'end',
@@ -35,7 +35,7 @@ function toInput(f: Form): BeamInput {
   const input: BeamInput = {
     b: Number(f.b), D: Number(f.D), cover: Number(f.cover), mainBarDia: Number(f.mainBarDia),
     fck: Number(f.fck), fy: Number(f.fy),
-    stirrupDia: num('stirrupDia'), stirrupLegs: num('stirrupLegs'), stirrupFy: num('stirrupFy'),
+    stirrupDia: num('stirrupDia'), stirrupLegs: num('stirrupLegs'), stirrupFy: num('stirrupFy'), maxBarDia: num('maxBarDia'),
     span: num('span'), supportWidth: num('supportWidth'), dPrime: num('dPrime'),
   }
   if (input.span !== undefined) input.supportType = f.supportType as BeamInput['supportType']
@@ -319,6 +319,7 @@ export function BeamPage({ saved, onChange, loadingEngine, active, note, onSave,
             <NumberField name="D" label="Overall depth D" unit="mm" error={errors.D} {...fieldProps} />
             <NumberField name="cover" label="Nominal cover" unit="mm" hint="To the stirrup" error={errors.cover} {...fieldProps} />
             <SelectField name="mainBarDia" label="Main bar (assumed)" options={BARS} unit="mm" error={errors.mainBarDia} {...fieldProps} />
+            <SelectField name="maxBarDia" label="Largest bar allowed" options={BARS.filter((b) => b >= 12)} unit="mm" allowBlank="Any" error={errors.maxBarDia} {...fieldProps} />
             {form.sectionType !== 'rectangular' && (
               <>
                 <NumberField name="Df" label="Slab thickness Df" unit="mm" error={errors.Df} {...fieldProps} />

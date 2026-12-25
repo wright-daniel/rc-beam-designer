@@ -177,6 +177,9 @@ def validate_beam_input(input_dict):
             f"Stirrup diameter must be one of: {', '.join(map(str, VALID_BAR_DIAMETERS))} mm",
         ))
 
+    if input_dict.get("maxBarDia") is not None and input_dict["maxBarDia"] not in (12, 16, 20, 25, 32):
+        errors.append(ValidationError("maxBarDia", "The largest bar must be 12, 16, 20, 25 or 32 mm"))
+
     if stirrup_legs is not None and stirrup_legs not in (2, 4, 6):
         errors.append(ValidationError("stirrupLegs", "Stirrup legs must be 2, 4, or 6"))
 

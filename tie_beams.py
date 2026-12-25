@@ -71,13 +71,16 @@ def _strength(area: float, b: float, d: float, fck: float, fy: float) -> float:
 
 def design(i: dict[str, Any]) -> dict[str, Any]:
     """
-    i: kind, b, D, span and clear (m), column (mm, side of the narrower column),
+    i: kind, b, D, span and clear (m), column (mm, side of the narrower column that
+    the beam ends on), slim (mm, the thinner side of these columns, if it is another),
     ends (how many ends have no beam going on behind the column), sag and hog
     (kN.m) and shear (kN) with load factors, hang (kN, shear of the weights alone
     with factor 1.2), axial (kN with load factor), fck, fy, ductile.
     """
     first = None
     choices = _choices(i)
+    if i["ductile"]:  # a column must be 20 beam bars across (IS 13920 Cl. 7.1): thinner bars first
+        choices.sort(key=lambda x: 20 * x[1] > i.get("slim", i["column"]))
     # Look at bars that are too weak in bending only if none passes, to show the nearest.
     for n, dia in _strong_enough(i, choices) or choices:
         for legs, link in LINKS:

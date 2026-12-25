@@ -941,7 +941,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               toast(`${v.name} is open again.`, { label: 'Undo', go: () => back.current() })
             }} />
           <div id="review">
-          {loads && <Checks design={design} pro={pro} onPick={show} onReport={async () => {
+          {loads && <Checks design={design} pro={pro} onPick={show} onSize={(id, size) => { onSize(id, size); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }} onReport={async () => {
             if (!design) return
             const [{ buildBuildingPdf }, { saveFile }] = await Promise.all([import('./buildingReport'), import('./engine')])
             const file = await buildBuildingPdf(design, toInput(shape), meta, { soilRef: form.soilRef, soilNotes: form.soilNotes }, estimate(design.loads.quantities!, form, todayText()))
