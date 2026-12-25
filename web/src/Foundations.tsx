@@ -19,12 +19,15 @@ export function Foundations({ now, chosen, design, cost, onChoose, settlement }:
   const walls = !!now?.loads.lifts.some((l) => l.core)
   async function go() {
     const found: Row[] = [], out: string[] = []
+    const same = (a: Row, b: Row) => a.units === b.units && Math.abs(a.concrete - b.concrete) < 0.05 && Math.abs(a.steel - b.steel) < 1
     const run = async (kind: Kind) => {
       setBusy(kind)
       const d = await design(kind, () => true).catch(() => null)
       if (!d?.loads.quantities) return null
       const row = rowOf(kind, d, cost(d))
       if (kind === 'raft' && !d.parts.some((p) => p.shape)) { out.push('A raft cannot be worked out for this plan.'); return null }
+      if (kind === 'auto' && d.parts.some((p) => p.shape)) return null // the raft, which has its own row
+      if (found.some((r) => same(r, row))) return row
       found.push(row)
       setRows([...found])
       return row
@@ -32,7 +35,7 @@ export function Foundations({ now, chosen, design, cost, onChoose, settlement }:
     setRows([])
     if (!walls) {
       const single = await run('single')
-      if (single?.bad) { await run('x'); await run('y') } else out.push('Shared footings are not needed: separate ones do not touch.')
+      if (single && !passes(single)) { await run('auto'); await run('x'); await run('y') } else out.push('Shared footings are not needed: separate ones pass and do not touch.')
     } else out.push('Separate and shared footings are left out: the concrete lift walls need one slab to stand on.')
     await run('raft')
     const pile = view?.options.find((o) => o.kind === 'pile')
@@ -55,7 +58,7 @@ export function Foundations({ now, chosen, design, cost, onChoose, settlement }:
   const best = !busy && fine.length ? fine.reduce((a, b) => (b.cost < a.cost ? b : a)) : null
   const base = best?.cost ?? 0
   const single = rows.find((r) => r.kind === 'single')
-  const why = [single?.touch ? `${single.touch} separate footings would touch or overlap` : '', single?.soft ? `${single.soft} would press too hard on the soil` : '', walls ? 'the concrete lift walls need one slab to stand on' : ''].filter(Boolean)
+  const why = [single?.touch ? `${single.touch} separate footings would touch or overlap` : '', single?.soft ? `${single.soft} would press too hard on the soil` : '', single?.settle === 'over' ? 'they would sink more than is allowed' : '', walls ? 'the concrete lift walls need one slab to stand on' : ''].filter(Boolean)
   return (
     <>
       {worth}

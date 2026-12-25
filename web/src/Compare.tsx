@@ -1,4 +1,5 @@
 import type { Outcome } from './api'
+import { costChanges, type Estimate } from './cost'
 
 /** What a change does to the sizes: now, and then. */
 export function Compare({ rows }: { rows: [string, string, string][] }) {
@@ -20,6 +21,19 @@ export function CompareBuilding({ rows, open }: { rows: [string, string, string]
       {sizes.length > 0 && <details open={open}><summary>Sizes now and then</summary><Compare rows={sizes} /></details>}
       <Compare rows={rows.filter(total)} />
     </>
+  )
+}
+
+/** Where the money goes, now and then. */
+export function CompareCost({ now, then }: { now: Estimate; then: Estimate }) {
+  const lakh = (v: number) => (v / 1e5).toFixed(2)
+  const less = (d: number) => (Math.abs(d) < 500 ? '0' : `${d < 0 ? '−' : '+'}${lakh(Math.abs(d))}`)
+  return (
+    <table className="compare money">
+      <thead><tr><th scope="col">₹ lakh</th><th scope="col">Now</th><th scope="col">Then</th><th scope="col">Change</th></tr></thead>
+      <tbody>{costChanges(now, then).map((r) => <tr key={r.name}><th scope="row">{r.name}</th><td>{lakh(r.now)}</td><td>{lakh(r.then)}</td><td>{less(r.then - r.now)}</td></tr>)}</tbody>
+      <tfoot><tr><th scope="row">Total</th><td>{lakh(now.total)}</td><td>{lakh(then.total)}</td><td>{less(then.total - now.total)}</td></tr></tfoot>
+    </table>
   )
 }
 

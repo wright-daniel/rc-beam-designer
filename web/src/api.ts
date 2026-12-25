@@ -435,7 +435,7 @@ export interface BuildingInput {
   xs: number[]; ys: number[]; off: number[][]; footDepth: number; pileDia: number | null; pileLength: number | null; pileSafe: number | null; pilePull: number | null; pilePush: number | null; layers: LayerInput[]; boreName: string | null; borePlace: string | null; bores: BoreInput[]
   open: number[][]; splits: (number | string)[][]; partitions: number[][]; balconies: (number | string)[][]; bumps: (number | string)[][]; slants: (number | string)[][]
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
-  sbcSource: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
+  sbcSource: string | null; sbcNet: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
   heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
   stairs: (number | string)[][]; lifts: (number | string)[][]; tanks: (number | string)[][]; ties: string; feet?: 'soil' | null; tieSet: (number | string)[][]
   wallOut: number | null; wallIn: number | null; inner: string; fck: number; fy: number; foot: string
@@ -564,7 +564,7 @@ export interface EconomyData {
   options: { title: string; changes: Changes; cost: number; saving: number; use: number | null; why: string; caution: string | null }[]
 }
 
-export interface Ground { kind: string | null; name: string; sbc: number; source: 'report' | 'own' | 'assumed' | 'layers'; soil: string; why: string }
+export interface Ground { kind: string | null; name: string; sbc: number; source: 'report' | 'own' | 'assumed' | 'layers'; soil: string; why: string; /** What was typed, if that is net */ typed?: number }
 
 export interface BuildingLoads {
   slab: number; slabAuto: number; slabMine: boolean

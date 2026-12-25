@@ -2,7 +2,7 @@ import type { BuildingDesign } from './api'
 import { fmt } from './shared'
 
 export type Kind = 'auto' | 'single' | 'x' | 'y' | 'raft' | 'pile'
-export const NAMES: Record<Kind, string> = { auto: 'Automatic', single: 'One footing under each column', x: 'Shared footings across the plan', y: 'Shared footings down the plan', raft: 'Raft, one slab under everything', pile: 'Piles' }
+export const NAMES: Record<Kind, string> = { auto: 'Shared footings only where they touch', single: 'One footing under each column', x: 'Shared footings across the plan', y: 'Shared footings down the plan', raft: 'Raft, one slab under everything', pile: 'Piles' }
 
 /** One kind of foundation, summed up from the design of the whole building with it. */
 export interface Row { kind: Kind; units: string; size: string; concrete: number; steel: number; press: string; count: number; bad: number; touch: number; soft: number; cost: number; estimate: boolean; limits: string[]; open: string[]; sinks: string; settle: 'none' | 'over' | 'open' | 'ok' }

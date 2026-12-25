@@ -14,7 +14,8 @@ needs. The search walks down from them one step at a time:
    them do not pass, the others are tried without them.
 A step stays only if it saves money, every part passes all its own checks, with
 the full safety factors of the codes, and nothing in the list of the whole
-building gets worse, nor are bars more crowded where beams meet columns.
+building gets worse. Bars may become crowded at two more columns at most, and
+the version then says so.
 
 The same is done for the best other layout of the columns or beams, so there
 are up to two choices: the columns stay where they are, or they move.
@@ -43,6 +44,7 @@ THIN = 110  # mm, the thinnest slab: under this, bars at the top and the bottom 
 NARROW = 300  # mm, the smallest column (IS 13920 Cl. 7.1); thicker beam bars ask for more, and that is checked
 GRADE = 25
 WORTH = 0.002  # a step that saves less is not taken
+MORE_CROWDED = 2  # columns with crowded bars that a version may add; it then says so
 OFFER = 0.01  # a version that saves less is not shown
 SHAPES = ((0, -50), (-70, 0), (0, 50), (-70, 50), (-70, 100), (-100, 0), (0, -100))  # mm on the width and depth of a beam
 
@@ -59,8 +61,12 @@ def _worse(now, then) -> bool:
     a, z = now["design"], then["design"]
     fine = {t["name"] for t in a["todo"] if t["done"]}
     bad = {x["name"] for x in a["loads"]["whole"] if x["state"] != "ok"}
-    crowd = lambda d: sum(bool(j["crowded"]) for j in d["loads"].get("joints") or [])  # noqa: E731
-    return any(t["name"] in fine and not t["done"] for t in z["todo"]) or any(x["state"] != "ok" and x["name"] not in bad for x in z["loads"]["whole"]) or crowd(z) > crowd(a)
+    return any(t["name"] in fine and not t["done"] for t in z["todo"]) or any(x["state"] != "ok" and x["name"] not in bad for x in z["loads"]["whole"]) or _crowded(z) > _crowded(a) + MORE_CROWDED
+
+
+def _crowded(d) -> int:
+    """Columns where the beam bars are hard to place. A warning, not a failure."""
+    return sum(bool(j["crowded"]) for j in d["loads"].get("joints") or [])
 
 
 def _steps(b: dict[str, Any], r: dict[str, Any]) -> list[tuple[str, dict[str, list[int]]]]:
@@ -192,7 +198,35 @@ class _Search:
             yield {"foot": "auto"}, "foot"
 
 
-NAMES = {"grade": f"M{GRADE} concrete", "foot": "The cheapest kind of footing that passes", "slab": "Thinner slabs", "column": "Smaller columns", "beam": "Smaller beams", "tie": "Smaller beams in the ground"}
+THINGS = (("column", "columns"), ("beam", "beams"), ("tie", "beams in the ground"))
+FEET = {"needed": "a raft", "asked": "a raft", "walls": "a raft", "piles": "a slab on piles"}
+
+
+def _names(a: dict[str, Any], z: dict[str, Any], moved: bool) -> list[str]:
+    """What is really different between two designs, from their sizes. Automatic sizes move too when something else changes."""
+    out = []
+    one, two = a["loads"], z["loads"]
+    grades = one["quantities"]["fck"], two["quantities"]["fck"]
+    if grades[0] != grades[1]:
+        out.append(f"M{grades[1]:g} concrete instead of M{grades[0]:g}")
+    stands = [FEET.get(r["raft"]) or ("piles" if r["piles"] else "footings") for r in (one, two)]
+    if stands[0] != stands[1]:
+        out.append(f"{stands[1][0].upper()}{stands[1][1:]} instead of {stands[0]}")
+    if one["slab"] != two["slab"]:
+        out.append(f"{'Thinner' if two['slab'] < one['slab'] else 'Thicker'} slabs, {two['slab']} mm instead of {one['slab']} mm")
+    if moved:
+        for key, name in (("columns", "columns"), ("beams", "beams")):
+            if len(one[key]) != len(two[key]):
+                out.append(f"{len(two[key])} {name} instead of {len(one[key])}")
+        return out
+    for key, name in THINGS:
+        size = lambda r: {m["id"]: m["b"] * m["D"] for m in r[key + "s"]}  # noqa: B023, E731
+        was, now = size(one), size(two)
+        less = sum(now[k] < was[k] for k in was if k in now)
+        more = sum(now[k] > was[k] for k in was if k in now)
+        if less or more:
+            out.append(f"{less} smaller and {more} larger {name}" if less and more else f"{'Smaller' if less else 'Larger'} {name} ({less or more} of {len(now)})")
+    return out
 
 
 def _version(now, one) -> dict[str, Any] | None:
@@ -200,15 +234,17 @@ def _version(now, one) -> dict[str, Any] | None:
     if z["cost"] > (1 - OFFER) * a["cost"]:
         return None
     got = fixes._option("", "", now, one["then"])
-    names = [NAMES[k] for k in NAMES if k in one["kinds"]]
+    names = _names(now["design"], one["then"]["design"], "xs" in one["then"]["set"] or "splits" in one["then"]["set"])
     still = [x for x in got["open"] if not x.startswith("All concrete must then")]
     later: list[str] = []
     if any(k in one["kinds"] for k in ("slab", "column", "beam", "tie")):
         later = ["The sizes then stay as they are. If you change the plan or the loads later, the app checks them again but does not enlarge them by itself: \"Fix recommended issues\" does."]
+    if (more := _crowded(one["then"]["design"]) - _crowded(now["design"])) > 0:
+        still.insert(0, f"The beam bars are crowded at {more} more column{'s' if more > 1 else ''}, so concrete is harder to place there. They pass, but tell the builder.")
     if "xs" in one["then"]["set"]:
         still.insert(0, "The columns move. Look on the plan that none of them stands in the middle of a room or a doorway.")
     return {**{k: got[k] for k in ("set", "left", "change", "cost", "more", "rows", "estimate")}, "open": still, "steps": [*([one["title"]] if one["title"] else []), *names],
-            "whys": [*([one["why"]] if one["why"] else []), *(["The automatic sizes start from rules of thumb. The full design shows that less is enough: every part still passes every check, with the full safety factors of the codes."] if names else []), *later],
+            "whys": [*([one["why"]] if one["why"] else []), *(["The automatic sizes start from rules of thumb. The full design shows that this is enough: every part still passes every check, with the full safety factors of the codes."] if set(one["kinds"]) - {"grade", "foot"} else []), *later],
             "still": [], "saved": 1 - z["cost"] / a["cost"], "quantities": z["quantities"]}
 
 

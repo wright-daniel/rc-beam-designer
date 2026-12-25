@@ -130,6 +130,12 @@ def _over(known, deep: float) -> float:
     return sum((r["unit"] or borehole.USUAL) * max(min(r["bottom"], deep) - r["top"], 0.0) for r in known)
 
 
+def dug_out(b: dict[str, Any]) -> float:
+    """Weight of the earth over the underside of the footings, kN/m2: the least of the boreholes, or usual soil."""
+    deep = b.get("footDepth") or 1.5
+    return min((_over(o["rows"], deep) for o in borehole.every(b) if o["rows"][-1]["bottom"] >= deep), default=borehole.USUAL * deep)
+
+
 def one(known, water, deep, size, raft: bool = False) -> dict[str, Any]:
     """Everything about one footing over one borehole, kN/m2."""
     got = strength(known, water, deep, size)

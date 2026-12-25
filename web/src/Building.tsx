@@ -44,7 +44,7 @@ const DEFAULTS: Form = {
   text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', bumps: '', slants: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
   heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', feet: 'held', tieSet: '', foot: 'auto', pileDia: '', pileLength: '', pileSafe: '', pilePull: '', pilePush: '', layers: '', bores: '', boreName: '', borePlace: '', boreDate: '', layersOk: '', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   edgeLeft: '', edgeTop: '', edgeRight: '', edgeBottom: '',
-  soilKind: 'unknown', sbcSource: 'report', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
+  soilKind: 'unknown', sbcSource: 'report', sbcNet: '', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
   rateConcrete: '', rateSteel: '', rateForm: '', rateSpill: '', rateLaps: '',
   quotes: '', city: '', town: '', nearCity: '', mix: '', delivery: '', overhead: '', tax: '', contingency: '',
 }
@@ -57,6 +57,7 @@ const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own 
 /** Free ground up to the plot line, in the order the engine wants. */
 const EDGES = [['edgeLeft', 'Left side'], ['edgeTop', 'Top side'], ['edgeRight', 'Right side'], ['edgeBottom', 'Bottom side']] as const
 const FEET_HELD: Record<string, string> = { held: 'Held firmly', soil: 'Also on soil that gives way' }
+const NETS: Record<string, string> = { yes: 'Net: on top of the soil’s own weight', no: 'Gross: everything together' }
 const FEET: Record<string, string> = { auto: 'Automatic: join them, or a raft if needed', raft: 'Raft: one slab under everything', pile: 'Piles: deep posts, for very weak soil', aim: 'Piles to firmer ground: an estimate to prove', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
 const TIES: Record<string, string> = { auto: 'Where they are needed', all: 'Between all columns', own: 'Only the ones I place' }
 const WINDS = [33, 39, 44, 47, 50, 55].map(String)
@@ -75,7 +76,7 @@ function toInput(f: Form): BuildingInput {
   return {
     xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'), bumps: listOf(t, 'bumps'), slants: listOf(t, 'slants'),
     footDepth: n('footDepth'), floors: n('floors'), storeyHeight: n('storeyHeight'), use: f.use, walls: f.walls, zone: f.zone, soil: f.soil,
-    sbc: maybe('sbc'), sbcSource: f.sbcSource || null, soilKind: f.soilKind || null, water: maybe('water'), settlement: maybe('settlement'), salts: f.salts || null, slope: f.slope || null,
+    sbc: maybe('sbc'), sbcSource: f.sbcSource || null, sbcNet: f.sbcNet || null, soilKind: f.soilKind || null, water: maybe('water'), settlement: maybe('settlement'), salts: f.salts || null, slope: f.slope || null,
     heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), lifts: listOf(t, 'lifts'), tanks: listOf(t, 'tanks'), wind: maybe('wind'), site: f.site || null, cyclone: f.cyclone || null, ties: f.ties || 'auto', feet: f.feet === 'soil' ? 'soil' : null, tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', pileDia: maybe('pileDia'), pileLength: maybe('pileLength'), pileSafe: maybe('pileSafe'), pilePull: maybe('pilePull'), pilePush: maybe('pilePush'), layers: f.layersOk === 'yes' ? layersInput(f.layers) : [], boreName: f.layersOk === 'yes' ? f.boreName || null : null, borePlace: f.layersOk === 'yes' ? f.borePlace || null : null, bores: f.layersOk === 'yes' ? boresInput(f) : [], edges: EDGES.map(([k]) => maybe(k)),
   }
 }
@@ -111,7 +112,7 @@ const REACH: Record<Exclude<Tool, 'loads'>, string> = { rooms: 'With floors belo
 
 const FIELD: Record<string, string> = {
   storeyHeight: 'Usual floor height', footDepth: 'Footing depth', sbc: 'Safe bearing capacity', use: 'Used as', walls: 'Walls', zone: 'Earthquake zone', wind: 'Wind speed', site: 'Around the building', cyclone: 'Cyclone coast', soil: 'Soil for earthquakes',
-  wallOut: 'Outer walls', wallIn: 'Inner walls', inner: 'Inner walls', fck: 'Concrete', fy: 'Steel', mode: 'Way of working', soilKind: 'Kind of soil', sbcSource: 'Soil strength from', water: 'Ground water',
+  wallOut: 'Outer walls', wallIn: 'Inner walls', inner: 'Inner walls', fck: 'Concrete', fy: 'Steel', mode: 'Way of working', soilKind: 'Kind of soil', sbcSource: 'Soil strength from', sbcNet: 'What the soil strength counts', water: 'Ground water',
   settlement: 'Settlement', foot: 'Kind of footings', pileDia: 'Pile width', pileLength: 'Pile length', pileSafe: 'Safe load of a pile', pilePull: 'Safe pull on a pile', pilePush: 'Safe sideways push on a pile', layersOk: 'Borehole layers used', ties: 'Beams in the ground', feet: 'Column feet in an earthquake', ...Object.fromEntries(EDGES.map(([k, name]) => [k, `Room outside, ${name.toLowerCase()}`])), salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
   ...Object.fromEntries([...Object.values(ALL_IN), ...Object.values(PERCENTS)].map((r) => [r.field, r.label])),
   quotes: 'My prices', city: 'Where you build', town: 'Your town', nearCity: 'Nearest price list', mix: 'How concrete is made', delivery: 'Delivery',
@@ -126,7 +127,7 @@ function says(k: string, v: string): [string, string] | null {
   if (LISTS[k]) return [LISTS[k], v ? `${v.split(';').filter(Boolean).length}` : 'none']
   return FIELD[k] && !NO_SAY.includes(k) ? [FIELD[k], SHOWN[k]?.[v] ?? v] : null
 }
-const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, foot: FEET, ties: TIES, feet: FEET_HELD, mode: MODES }
+const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, sbcNet: NETS, foot: FEET, ties: TIES, feet: FEET_HELD, mode: MODES }
 
 /** Everything done so far, newest first. Tapping one goes back, or forward again, to just after it. */
 function Steps({ steps, at, go }: { steps: Step[]; at: number; go: (k: number) => void }) {
@@ -872,6 +873,10 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 </>}
               </>}
               <SelectField name="sbcSource" label="That figure is from" options={Object.keys(SOURCES)} render={(o) => SOURCES[o]} {...p} />
+              {form.sbc && form.sbcSource !== 'layers' && <>
+                <SelectField name="sbcNet" label="Net or gross value" options={Object.keys(NETS)} render={(o) => NETS[o]} allowBlank="Not known (counted as gross)" {...p} />
+                <p className="wide row-note">{loads?.ground.typed && loads.ground.source === 'report' ? loads.ground.why : 'Soil reports often give a net value. It allows smaller footings, because the weight of the soil dug out is not counted against it. The report says which it is. If you do not know, leave this as it is: that is the careful way.'}</p>
+              </>}
               {loads && loads.ground.source !== 'report' && (
                 <p className="wide assumed" role="status">
                   <strong>{loads.ground.source === 'assumed' ? `Assumed: ${fmt(loads.ground.sbc, 0)} kN/m². ` : loads.ground.source === 'layers' ? `Estimated: ${fmt(loads.ground.sbc, 0)} kN/m². ` : 'Not from a soil report. '}</strong>
@@ -969,7 +974,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
           {loads && (
             <section className="card ideas" id="suggestions">
               <h2>Suggestions</h2>
-              <Cheaper key={`cheaper ${key}`} input={() => toInput(form)} now={design ? priced(design) : null} price={(q) => estimate(q, form, todayText()).total} bad={bad}
+              <Cheaper key={`cheaper ${key}`} input={() => toInput(form)} amounts={design?.loads.quantities ?? null} cost={(q) => estimate(q, form, todayText())} bad={bad}
                 onApply={(set, label) => { commit(label, fromEngine(set)); setPicked(null); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }} />
               <div className="idea" id="compare">
                 <h3>Compare other column layouts</h3>
