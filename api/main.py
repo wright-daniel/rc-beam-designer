@@ -442,7 +442,7 @@ class BuildingInput(BaseModel):
     bores: list[Bore] = Field(default_factory=list, max_length=9, description="More boreholes")
     soil: str = "medium"
     sbc: Optional[float] = Field(None, description="kN/m². Left out: a careful value for soilKind is assumed")
-    sbcSource: Optional[str] = Field(None, description="report or own")
+    sbcSource: Optional[str] = Field(None, description="report, own, or layers: worked out from the soil layers")
     soilKind: Optional[str] = None
     water: Optional[float] = Field(None, description="Ground water, m below the ground")
     settlement: Optional[float] = Field(None, description="Expected settlement from the soil report, mm")

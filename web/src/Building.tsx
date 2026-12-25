@@ -51,7 +51,7 @@ const BEFORE: Form = { inner: 'beams', soilKind: '', sbcSource: 'own', soil: 'me
 
 const USUAL_WALLS: Record<string, [number, number]> = { brick: [230, 115], block: [200, 100] }
 const INNER: Record<string, string> = { usual: 'Not decided yet (usual amount)', many: 'Many small rooms', none: 'None, open floor', beams: 'One on every inner beam' }
-const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own figure' }
+const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own figure', layers: 'Worked out from the soil layers' }
 /** Free ground up to the plot line, in the order the engine wants. */
 const EDGES = [['edgeLeft', 'Left side'], ['edgeTop', 'Top side'], ['edgeRight', 'Right side'], ['edgeBottom', 'Bottom side']] as const
 const FEET_HELD: Record<string, string> = { held: 'Held firmly', soil: 'Also on soil that gives way' }
@@ -800,7 +800,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <SelectField name="site" label="Around the building" options={Object.keys(SITES)} render={(o) => SITES[o]} {...p} />
               <SelectField name="cyclone" label="Within 60 km of a cyclone coast" options={['no', 'yes']} render={(o) => (o === 'yes' ? 'Yes' : 'No')} {...p} />
               <SelectField name="soilKind" label="Kind of soil" options={Object.keys(SOIL_KINDS)} render={(o) => SOIL_KINDS[o]} {...p} {...(form.soilKind ? {} : { allowBlank: 'Not given' })} />
-              <NumberField name="sbc" label="Safe bearing capacity" unit="kN/m²" optional hint="Empty: a careful value is assumed" error={errors.sbc} {...p} />
+              <NumberField name="sbc" label="Safe bearing capacity" unit="kN/m²" optional hint={form.sbcSource === 'layers' ? 'Kept, but not used now' : 'Empty: a careful value is assumed'} error={errors.sbc} {...p} />
               <SelectField name="foot" label="Footings" options={Object.keys(FEET)} render={(o) => FEET[o]} {...p} />
               {(form.foot === 'pile' || form.foot === 'aim') && <>
                 <NumberField name="pileDia" label="Pile width" unit="mm" optional hint="Empty: chosen for you" error={errors.pileDia} {...p} />
@@ -814,8 +814,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <SelectField name="sbcSource" label="That figure is from" options={Object.keys(SOURCES)} render={(o) => SOURCES[o]} {...p} />
               {loads && loads.ground.source !== 'report' && (
                 <p className="wide assumed" role="status">
-                  <strong>{loads.ground.source === 'assumed' ? `Assumed: ${fmt(loads.ground.sbc, 0)} kN/m². ` : 'Not from a soil report. '}</strong>
-                  {loads.ground.why} The footings are only a first estimate until a soil report gives the real value.
+                  <strong>{loads.ground.source === 'assumed' ? `Assumed: ${fmt(loads.ground.sbc, 0)} kN/m². ` : loads.ground.source === 'layers' ? `Estimated: ${fmt(loads.ground.sbc, 0)} kN/m². ` : 'Not from a soil report. '}</strong>
+                  {loads.ground.why} The footings are only a first estimate until a soil {loads.ground.source === 'layers' ? 'engineer confirms this value' : 'report gives the real value'}.
                 </p>
               )}
             </fieldset>

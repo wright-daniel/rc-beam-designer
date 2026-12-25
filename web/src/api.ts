@@ -559,7 +559,7 @@ export interface EconomyData {
   options: { title: string; changes: Changes; cost: number; saving: number; use: number | null; why: string; caution: string | null }[]
 }
 
-export interface Ground { kind: string | null; name: string; sbc: number; source: 'report' | 'own' | 'assumed'; soil: string; why: string }
+export interface Ground { kind: string | null; name: string; sbc: number; source: 'report' | 'own' | 'assumed' | 'layers'; soil: string; why: string }
 
 export interface BuildingLoads {
   slab: number; slabAuto: number; slabMine: boolean
@@ -597,14 +597,29 @@ export interface BuildingLoads {
     bored?: { name: string; of: number; layers: { kind: string; top: number; bottom: number; by: 'cu' | 'phi' | 'n' | null; skin: number }[]; end: number; stop: 'rock' | 'depth' | null; missing: string[] } } | null
   settle?: Settle
   groundView?: GroundView
+  bearing?: Bearing
+  whole?: WholeCheck[]
 }
 
 /** How much every footing sinks, estimated from the layers (settle.py), in mm. */
 export interface Settle {
   state: 'none' | 'over' | 'open' | 'ok'; text: string; given: number | null; missing: string[]; /** Part of the ground is not counted. */ short: boolean
   low?: number; high?: number; limit?: number; bore?: string; worst?: string
-  feet: { id: string; low: number; high: number; limit: number; bore: string }[]
+  /** later: the part of high that comes in the years after, in clay. */
+  feet: { id: string; low: number; high: number; limit: number; bore: string; later: number }[]
+  /** Columns beside each other, the most uneven first. gap: m; mm: how much more one sinks; part: one in so many of the gap. */
+  pairs: { a: string; b: string; gap: number; mm: number; limit: number; part: number | null; state: 'ok' | 'open' | 'over' }[]
   apart: { a: string; b: string; mm: number; limit: number; ok: boolean; sure: boolean } | null
+}
+
+/** One check of the building as a whole (whole.py). look: met by one edition of the code, not by the other, or open. do: what helps. */
+export interface WholeCheck { name: string; state: 'ok' | 'look' | 'bad'; text: string; clause: string; do: string }
+
+/** The safe pressure that the layers allow under every footing (bearing.py), in kN/m². value: one figure to design all of them with. */
+export interface Bearing {
+  state: 'none' | 'ok' | 'open' | 'low'; used: number; value: number | null; by?: 'strength' | 'sinking'; text: string; over: string[]; notes: string[]
+  /** size in m. atFailure, strength and sinking are net: over the weight of the earth dug out. safe and press are whole. */
+  rows: { id: string; size: [number, number]; atFailure: number; strength: number; sinking: number | null; safe: number; press: number; by: 'strength' | 'sinking'; layer: number; bore: string; over: boolean; open: boolean }[]
 }
 
 /** What the boreholes say (ground_view.py). n: corrected N. */

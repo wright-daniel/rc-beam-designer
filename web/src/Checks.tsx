@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { BuildingDesign, FrameAnalysis, Part } from './api'
+import type { BuildingDesign, FrameAnalysis, Part, WholeCheck } from './api'
 import { floorName } from './grid'
 import { fmt } from './shared'
 import { shakes } from './shakes'
@@ -12,6 +12,23 @@ const nameOf = (p: Part) => p.shape ? 'Raft under the whole building' : `${p.id.
 
 export function Legend({ looks }: { looks: Look[] }) {
   return <ul className="legend" aria-label="What the colours mean">{looks.map((l) => <li key={l} className={l}>{LOOK_NAMES[l]}</li>)}</ul>
+}
+
+const MARK: Record<WholeCheck['state'], [string, string]> = { ok: ['ok', 'Met'], look: ['check', 'Look at it'], bad: ['fail', 'Not met'] }
+
+/** Shape and stability of the building as a whole. */
+function Whole({ rows }: { rows: WholeCheck[] }) {
+  const open = rows.filter((x) => x.state !== 'ok')
+  const list = (some: WholeCheck[]) => <ul className="whole-checks">{some.map((x) => <li key={x.name}><span className={`mark ${MARK[x.state][0]}`}>{MARK[x.state][1]}</span><div><strong>{x.name}</strong><p>{x.text} {x.do}</p><small>{x.clause}</small></div></li>)}</ul>
+  return (
+    <section className="shape-checks">
+      <h3>The building as a whole</h3>
+      <p className="row-note" role="status">{open.length ? `${open.length} of ${rows.length} checks need a look. Parts can all pass while the whole shape is still weak.` : `All ${rows.length} checks of shape and stability are met.`}</p>
+      {open.length > 0 && list(open)}
+      <details><summary>{open.length ? `The ${rows.length - open.length} that are met` : 'See them'}</summary>{list(rows.filter((x) => x.state === 'ok'))}
+        <p className="row-note">Limits from the 2002 edition of IS 1893, read from the print, and the stricter ones of 2016, which an engineer should confirm.</p></details>
+    </section>
+  )
 }
 
 /** How far each floor moves in an earthquake. */
@@ -126,6 +143,7 @@ export function Checks({ design, pro, onPick, onAuto, onReport, onDrawing }: {
           {bad.length > 0 && <><h3>Need attention</h3>{chips(bad)}
             {mine.length > 0 && <button type="button" className="secondary small-button" onClick={() => onAuto(mine)}>Let the software size {mine.length === 1 ? 'the one' : `the ${mine.length}`} you sized</button>}</>}
           {big.length > 0 && <><h3>Safe, but bigger than needed</h3>{chips(big)}</>}
+          {design.loads.whole && <Whole rows={design.loads.whole} />}
           <div className="export-buttons">
             <button type="button" disabled={busy !== null} onClick={() => make('report')}>{busy === 'report' ? 'Making the report…' : 'Download the building report (PDF)'}</button>
             <button type="button" className="secondary" disabled={busy !== null} onClick={() => make('drawing')}>{busy === 'drawing' ? 'Making the drawings…' : 'Download the drawings for AutoCAD (DXF)'}</button>
