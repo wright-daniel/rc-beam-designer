@@ -12,6 +12,7 @@ import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, pi
 import type { Dir, Grid, LiftWish, Pick, Room, StairWish, TankWish } from './grid'
 import { Borehole } from './Borehole'
 import { Foundations } from './Foundations'
+import { failing, freshFoundation, ordinary, pitDepth, standsOn, underPits, whyFails, whyPiles } from './fresh'
 import { boresInput, layersInput } from './layers'
 import { Inspector } from './Inspector'
 import { litOf, route } from './loadPath'
@@ -181,6 +182,11 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   /** Follow the load of the chosen part down to the soil. */
   const [follow, setFollow] = useState(false)
   const [heard, setHeard] = useState<string | null>(null)
+  /** Turns left in which the footings may still go deeper by themselves, because a change put them in the way of a lift pit. */
+  const deepen = useRef(0)
+  /** Structures from the drawing that are worked out already, by drawing, choices and spacing. */
+  const ready = useRef(new Map<string, { set: Partial<BuildingInput>; lost: number; design: BuildingDesign }>())
+  const [taking, setTaking] = useState(false)
   const turn = useRef(0)
   useEffect(() => { onChange({ form, meta }) }, [form, meta, onChange])
 
@@ -229,6 +235,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   /** Make a change and add it to the steps. Steps that were undone are dropped. */
   function commit(label: string, change: Form, key?: string, base?: true) {
     const next = { ...form, ...change }
+    deepen.current = 'footDepth' in change ? 0 : 3
     setForm(next)
     setHistory(({ steps, now }) => {
       const kept = steps.slice(0, now + 1)
@@ -239,6 +246,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     })
   }
   function go(k: number) {
+    deepen.current = 0
     setForm((f) => ({ ...steps[k].form, text: f.text }))
     setHistory({ steps, now: k })
     setPicked(null)
@@ -332,7 +340,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   /** The same rooms on other columns, designed in full. */
   async function designSpaced(s: Spacing | number[], live: () => boolean) {
     const set = await rearrangeBuilding(toInput(form), s)
-    return set && designBuilding(toInput({ ...form, ...fromEngine(set) }), live, 'ahead')
+    return set && ((await underPits(toInput(form), set, (b) => designBuilding(b, live, 'ahead')))?.design ?? null)
   }
   async function takeSpaced(s: Spacing | number[]) {
     const set = await rearrangeBuilding(toInput(form), s)
@@ -348,7 +356,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const priced = (d: BuildingDesign) => estimate(d.loads.quantities!, form, todayText()).total
   const drawnPlans = () => Array.from({ length: grid.floors }, (_, k) => wallsOf(planFor(k + 1)))
   // Everything but the layout that decides how the choices compare.
-  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.wind, form.site, form.cyclone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.foot, form.feet, form.pileDia, form.pileLength, form.pileSafe, form.pilePull, form.pilePush, form.layersOk && [form.layers, form.bores], ...EDGES.map(([k]) => form[k])])
+  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.wind, form.site, form.cyclone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.lifts, form.stairs, form.tanks, form.foot, form.feet, form.pileDia, form.pileLength, form.pileSafe, form.pilePull, form.pilePush, form.layersOk && [form.layers, form.bores], ...EDGES.map(([k]) => form[k])])
   async function make(spacing: Spacing) {
     setSpacing(spacing)
     try {
@@ -369,10 +377,33 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     const { set, lost } = await rehouse(toInput(form), changes, shift).catch(() => ({ set: { stairs: [], lifts: [], tanks: [] }, lost: -1 }))
     return { set: { ...changes, ...set }, lost }
   }
+  /** A drawn structure on its own foundation, designed in full. The table and "Use this structure" share the answer. */
+  async function founded(s: Spacing, live: () => boolean) {
+    const of = `${drawings}${basis}${s}`
+    const had = ready.current.get(of)
+    if (had) return had
+    const { set, lost } = await withStairs(await sketchBuilding(drawnPlans(), s))
+    const input = toInput({ ...form, ...fromEngine(set) })
+    const got = await freshFoundation(input, (b) => designBuilding(b, live, 'ahead'))
+    if (!got) return null
+    const all = { set: { ...set, ...got.set }, lost, design: got.design }
+    ready.current.set(of, all)
+    return all
+  }
   async function accept(made: Sketched) {
-    const { set, lost } = await withStairs(made)
+    setTaking(true)
+    const got = await founded(spacing, () => true).catch(() => null)
+    setTaking(false)
+    if (!got) return toast('This could not be worked out. Try again.')
+    const { set, lost } = got
     const origin = made.origin
-    if (lost) toast(lost < 0 ? 'The stairs, lifts and tanks could not be carried over. Put them in again.' : `${lost === 1 ? 'A stair, lift or tank fits' : `${lost} stairs, lifts or tanks fit`} in no room of the new plan. Put ${lost === 1 ? 'it' : 'them'} in again where you want.`)
+    const foot = set.foot ?? form.foot
+    const said = [
+      foot === 'pile' ? whyPiles(got.design) : foot !== form.foot ? `This building has its own foundation now: ${standsOn(got.design).toLowerCase()}.` : '',
+      set.footDepth && set.footDepth !== Number(form.footDepth) ? `The footings are ${set.footDepth} m deep, under the lift pit.` : '',
+      !lost ? '' : lost < 0 ? 'The stairs, lifts and tanks could not be carried over. Put them in again.' : `${lost === 1 ? 'A stair, lift or tank fits' : `${lost} stairs, lifts or tanks fit`} in no room of the new plan. Put ${lost === 1 ? 'it' : 'them'} in again where you want.`,
+    ].filter(Boolean)
+    if (said.length) toast(said.join(' '), { label: 'Undo', go: () => back.current() })
     commit('Structure from the drawing', { ...fromEngine(set), sketchAt: origin.join(','), sketchUsed: drawnMark })
     setOffer(null)
     setPicked(null)
@@ -446,7 +477,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
       setGrid(setLift(grid, r, null), `Removed the lift in ${name}`)
       return say('Lift removed. The floors are whole again.')
     }
-    void tryLift(r, liftWishes(grid, roomAt(grid, r.i, r.j, 1)), `Lift in ${name}`, 'Lift added on every floor. Under Parts, tap it to change it. If its pit meets a footing, it says how deep the footings must go.')
+    void tryLift(r, liftWishes(grid, roomAt(grid, r.i, r.j, 1)), `Lift in ${name}`, 'Lift added on every floor. Under Parts, tap it to change it. If its pit meets a footing, the footings go deeper.')
   }
 
   /** Put a water tank on a roof, or change it, if the engine finds that it fits. Says why if not. */
@@ -537,6 +568,19 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const startCard = useRef<HTMLElement>(null)
   const back = useRef(() => {})
   useEffect(() => { back.current = () => step(-1) })
+  // A change can put the footings in the way of a lift pit. They then go under it, unless their depth was just typed.
+  useEffect(() => {
+    if (!design || !deepen.current) return
+    const deep = pitDepth(design), turns = deepen.current - 1
+    deepen.current = 0
+    if (!deep) return
+    // oxlint-disable-next-line react/set-state-in-effect
+    commit(`Footings ${deep} m deep, under the lift pit`, { footDepth: String(deep) })
+    deepen.current = turns
+    toast(`Footings are now ${deep} m deep, so that they lie under the lift pit.`, { label: 'Undo', go: () => back.current() })
+  // Only a new design can ask for it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [design])
   const paperKeys = way === 'sketch' && onPaper
   useKeys(active, (e) => {
     const way = undoKey(e)
@@ -558,7 +602,14 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
       const same = setFloors(grid, count ?? grid.floors)
       const fresh = { ...gridOf({}), floors: same.floors }
       const next = xs && ys ? { ...fresh, xs, ys, tall: Object.fromEntries((off ?? []).map(([i, j]) => [`${i},${j}`, 0])) } : same
-      if (understood.length) commit(`Described: ${words.slice(0, 40)}`, { ...gridText(next), ...text(rest as Changes), ...(xs ? { sketchAt: '' } : {}) })
+      let change: Form = { ...gridText(next), ...text(rest as Changes), ...(xs ? { sketchAt: '' } : {}) }
+      if (xs) {
+        setHeard('Working out the foundation…')
+        const got = await freshFoundation(toInput({ ...form, ...change }), (b) => designBuilding(b, () => true, 'ahead')).catch(() => null)
+        change = { ...change, ...fromEngine(got ? got.set : ordinary(toInput({ ...form, ...change }))) }
+        if (got?.set.foot === 'pile') toast(whyPiles(got.design))
+      }
+      if (understood.length) commit(`Described: ${words.slice(0, 40)}`, change)
       if (xs) setPicked(null)
       setHeard(understood.length ? `Understood: ${understood.join(', ')}. Everything else stays as it was.`
         : 'Nothing in that was clear. Give the number of floors and the size, such as “2 floor house, 10 by 8 m”.')
@@ -578,8 +629,19 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const levels = Array.from({ length: grid.floors }, (_, k) => k + 1)
   const unseen = useMemo(() => hidden.filter((n) => n <= grid.floors), [hidden, grid.floors])
   const only = (keep: (n: number) => boolean) => setHidden(levels.filter((n) => !keep(n)))
-  const bad = design?.parts.filter((x) => x.state !== 'ok' && !x.estimate).length ?? 0
+  const bad = design ? failing(design).length : 0
   const unproven = design?.parts.find((x) => x.estimate)
+  const chosenFoot = ['raft', 'pile', 'aim'].includes(form.foot) || loads?.raft === 'walls'
+  /** Back to footings under the columns, if they pass here. */
+  async function goOrdinary() {
+    setTaking(true)
+    const got = await underPits(toInput(form), ordinary(toInput(form)), (b) => designBuilding(b, () => true, 'ahead')).catch(() => null)
+    setTaking(false)
+    if (!got) return toast('This could not be worked out. Try again.')
+    if (failing(got.design).length > bad) return toast(`Ordinary footings do not pass here, so nothing was changed. ${whyFails(got.design)}`)
+    commit('Ordinary footings', fromEngine(got.set))
+    toast(`Now on: ${standsOn(got.design).toLowerCase()}.`, { label: 'Undo', go: () => back.current() })
+  }
   const own = Object.keys(grid.sizes).length
   const way3d = useMemo(() => (follow && picked && loads ? route(loads, parts, picked, level) : null), [follow, picked, loads, parts, level])
   const lit = useMemo(() => way3d && litOf(way3d), [way3d])
@@ -656,14 +718,11 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             {offered?.made && (
               <div className="offer" role="status">
                 <h3>Your structure is ready to look at</h3>
-                <p className="row-note">Squares are columns, each on a footing. Blue lines are beams. {levels.some((n) => n in ownPlans) ? 'Choose a floor above to see its part. ' : ''}Nothing has changed yet.</p>
-                <Layouts cost={priced} of={`${drawings}${basis}`} chosen={spacing} onChoose={make} design={async (s, live) => {
-                  const { set } = await withStairs(await sketchBuilding(drawnPlans(), s))
-                  return designBuilding(toInput({ ...form, ...fromEngine(set) }), live, 'ahead')
-                }} />
+                <p className="row-note">Squares are columns. Blue lines are beams. {levels.some((n) => n in ownPlans) ? 'Choose a floor above to see its part. ' : ''}Nothing has changed yet.</p>
+                <Layouts cost={priced} of={`${drawings}${basis}`} chosen={spacing} onChoose={make} design={async (s, live) => (await founded(s, live))?.design ?? null} />
                 <ul className="notes">{offered.made.why.map((w) => <li key={w}>{w}</li>)}</ul>
                 <div className="size-boxes">
-                  <button type="button" onClick={() => void accept(offered.made!)}>Use this structure</button>
+                  <button type="button" disabled={taking} onClick={() => void accept(offered.made!)}>{taking ? 'Working out the foundation…' : 'Use this structure'}</button>
                   <button type="button" className="secondary" onClick={() => setOffer(null)}>Keep drawing</button>
                 </div>
                 <p className="row-note">Using it replaces the floor plan below. Undo brings the old one back.</p>
@@ -743,7 +802,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 {tool === 'balcony' && <NumberBox label="New balconies stick out" value={hangOut} low={BALCONY_RANGE[0]} high={BALCONY_RANGE[1]} onChange={(v) => { if (v) setHangOut(v) }} />}
               </div>
             )}
-            <p className={`plan-status ${!design ? '' : bad ? 'bad' : 'ok'}`} role="status">{!design ? 'Checking every part…' : bad ? `${bad} of ${design.parts.length} parts need attention` : `All ${design.parts.length} parts pass their own checks`}</p>
+            <p className={`plan-status ${!design ? '' : bad ? 'bad' : 'ok'}`} role="status">{!design ? (general || Object.keys(errors).length ? 'Not checked yet: a box marked red needs a value' : 'Checking every part…') : bad ? `${bad} of ${design.parts.length} parts need attention` : `All ${design.parts.length} parts pass their own checks`}</p>
             {outdated && (
               <div className="changed" role="status">
                 <span>Your drawing has changed since this structure was made from it.</span>
@@ -849,6 +908,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
         <div className="output">
           {design && bad > 0 && <div id="improve"><Fixes key={key} bad={bad} find={findFor} onApply={(set, label) => { commit(label, fromEngine(set)); setPicked(null); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }}
             onPick={(kind, id) => show({ kind, id })} /></div>}
+          {design && chosenFoot && (
+            <p className="row-note" role="status">This building stands on {loads?.raft === 'walls' ? 'a raft, because of the concrete lift walls' : `${standsOn(design).toLowerCase()}, as set under “Footings”`}. <button type="button" className="link" disabled={taking} onClick={() => void goOrdinary()}>{taking ? 'Trying ordinary footings…' : 'Use ordinary footings'}</button></p>
+          )}
           {design && unproven && loads?.piles?.aim && (
             <section className="card estimate" role="status">
               <h2>The foundation is an estimate</h2>
