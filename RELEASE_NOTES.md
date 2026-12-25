@@ -2,6 +2,13 @@
 
 ---
 
+## Unreleased: Building page for home owners, students and engineers
+
+- One picture and one panel in four steps (Design, Explore, Improve, Review) instead of one long page. Everything that was there is still there; the deeper parts open when they are wanted.
+- Three views of the same design: Home, Student and Engineer (`web/src/dashboard.ts`). They change what is shown first and how it is said, never a result. Buildings saved as Guided open in Home, Professional in Engineer.
+- A 2-page summary in plain words (`web/src/summaryPdf.ts`), next to the full report and the drawings.
+- The 3D view is made when it is first opened, so the page starts lighter.
+
 ## Unreleased: Phase 1 step 19 (frame analysis and building report)
 
 - `frame.py`: the forces of the whole building. Gravity floor by floor with substitute frames and the worst live-load pattern (IS 456 Cl. 22.4). Earthquake by the static method on the frames of both directions, tied by stiff floors, with design eccentricity, cracked sections and 30% from the other direction (IS 1893). Pure Python, checked against textbook frames, equilibrium and symmetry.

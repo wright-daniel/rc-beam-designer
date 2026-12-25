@@ -56,8 +56,7 @@ export function Fixes({ bad, find, onApply, onPick }: {
   )
   return (
     <section className="card fixes" aria-live="polite">
-      <h2>Your building needs a few changes</h2>
-      <p>{bad} part{bad > 1 ? 's need' : ' needs'} attention. The software can look for changes and test each one on the whole building first.</p>
+
       <div className="size-boxes">
         <button type="button" aria-pressed={want === 'all'} onClick={() => ask('all')}>Fix recommended issues</button>
         <button type="button" className="link" aria-pressed={want === 'each'} onClick={() => ask('each')}>or look at them one by one</button>
