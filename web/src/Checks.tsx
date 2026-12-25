@@ -179,21 +179,11 @@ function WindPush({ frame }: { frame: FrameAnalysis }) {
 }
 
 /** The whole building at a glance: how many parts pass, which need attention, and what is still open. */
-export function Checks({ design, pro, onPick, onSize, onAuto, onReport, onDrawing }: {
+export function Checks({ design, pro, onPick, onSize, onAuto }: {
   design: BuildingDesign | null; pro: boolean; onPick: (p: Part) => void; onSize: (id: string, size: number[]) => void
   /** Let the software size these parts again. */
   onAuto: (parts: Part[]) => void
-  onReport: () => Promise<void>
-  onDrawing: () => Promise<void>
 }) {
-  const [busy, setBusy] = useState<'report' | 'drawing' | null>(null)
-  const [failed, setFailed] = useState<string | null>(null)
-  function make(what: 'report' | 'drawing') {
-    setBusy(what)
-    setFailed(null)
-    const work = what === 'report' ? onReport() : onDrawing()
-    work.catch((e: unknown) => setFailed(e instanceof Error ? e.message : 'The file could not be made. Try again.')).finally(() => setBusy(null))
-  }
   const parts = design?.parts ?? []
   const bad = parts.filter((p) => p.state !== 'ok')
   const mine = bad.filter((p) => p.mine)
@@ -226,12 +216,6 @@ export function Checks({ design, pro, onPick, onSize, onAuto, onReport, onDrawin
           {design.loads.whole && <Whole rows={design.loads.whole} />}
           {design.loads.stand && <Stands stand={design.loads.stand} />}
           {design.loads.joints && design.loads.joints.length > 0 && <Joints rows={design.loads.joints} onSize={onSize} />}
-          <div className="export-buttons">
-            <button type="button" disabled={busy !== null} onClick={() => make('report')}>{busy === 'report' ? 'Making the report…' : 'Download the building report (PDF)'}</button>
-            <button type="button" className="secondary" disabled={busy !== null} onClick={() => make('drawing')}>{busy === 'drawing' ? 'Making the drawings…' : 'Download the drawings for AutoCAD (DXF)'}</button>
-          </div>
-          <p className="row-note">The drawings have the plans, sections and bar schedules, in millimetres. AutoCAD and most free CAD programs open them.</p>
-          {failed && <p className="error-text" role="alert">{failed}</p>}
           {design.loads.frame && <Movement frame={design.loads.frame} />}
           {design.loads.frame && <Shaking frame={design.loads.frame} />}
           {design.loads.frame && <WindPush frame={design.loads.frame} />}

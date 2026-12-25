@@ -32,7 +32,7 @@ const n = (p: Part, k: string) => Number(p.send[k]) || 0
 const barsOf = (p: Part, ...labels: string[]) => p.bars.filter((b) => !labels.length || labels.includes(b.label)).map((b) => pdfText(b.text)).join(', ') || '-'
 
 /** Beams, columns, stairs and gaps of one storey, drawn into a box. Storey 0 is what lies in the ground. */
-function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, storey: number, left: number, top: number, w: number, h: number) {
+export function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInput, storey: number, left: number, top: number, w: number, h: number) {
   const { beams, columns } = design.loads
   const at = gridAt
   const wide = at(input.xs, input.xs.length)
