@@ -12,6 +12,7 @@ from typing import Any
 import building
 import building_design
 import fixes
+import thrift
 import impact
 import soft_soil
 import sketch
@@ -55,6 +56,12 @@ def fixes_response(request: dict[str, Any]) -> dict[str, Any]:
     """What is wrong and how to put it right. {"done": false} means: ask again to carry on."""
     seconds = request.pop("seconds", None)
     return clean(fixes.fixes(_checked(request), seconds))
+
+
+def cheaper_response(request: dict[str, Any]) -> dict[str, Any]:
+    """Versions that cost less and still pass everything. {"done": false} means: ask again to carry on."""
+    seconds = request.pop("seconds", None)
+    return clean(thrift.cheaper(_checked(request), seconds))
 
 
 def rearrange_response(request: dict[str, Any]) -> dict[str, Any]:
