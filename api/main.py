@@ -117,6 +117,7 @@ class BeamInput(BaseModel):
     vu: Optional[float] = Field(None, ge=0, description="Factored shear Vu (kN); omit to skip shear")
     tu: Optional[float] = Field(None, ge=0, description="Factored twisting moment Tu (kN·m), IS 456 Cl. 41; needs Vu")
     stirrupDia: Optional[int] = Field(None, description="Stirrup diameter (mm), default 8")
+    maxBarDia: Optional[int] = Field(None, description="Largest main bar to choose (mm): 12 to 32. A slim column needs thin beam bars, IS 13920 Cl. 7.1")
     stirrupLegs: Optional[int] = Field(None, description="Stirrup legs (2, 4 or 6), default 2")
     stirrupFy: Optional[int] = Field(None, description="Stirrup steel grade (N/mm²); capped at 415 in design")
     dPrime: Optional[float] = Field(None, gt=0, description="Cover to compression steel centroid (mm)")

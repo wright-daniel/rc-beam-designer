@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { BuildingDesign, FrameAnalysis, Part, WholeCheck } from './api'
+import type { Basis, BuildingDesign, FrameAnalysis, Joint, Part, WholeCheck } from './api'
+import { SOURCES, STATUS } from './basis'
 import { floorName } from './grid'
 import { fmt } from './shared'
 import { shakes } from './shakes'
@@ -28,6 +29,42 @@ function Whole({ rows }: { rows: WholeCheck[] }) {
       <details><summary>{open.length ? `The ${rows.length - open.length} that are met` : 'See them'}</summary>{list(rows.filter((x) => x.state === 'ok'))}
         <p className="row-note">Limits from the 2002 edition of IS 1893, read from the print, and the stricter ones of 2016, which an engineer should confirm.</p></details>
     </section>
+  )
+}
+
+/** Where beams and columns cross: strength in an earthquake, and room for the bars. */
+function Joints({ rows, onSize }: { rows: Joint[]; onSize: (id: string, size: number[]) => void }) {
+  const weak = rows.filter((x) => x.use > 1.0005), full = rows.filter((x) => x.crowded.length), open = rows.filter((x) => x.open)
+  const counted = rows.filter((x) => x.level !== null).sort((a, b) => b.use - a.use)
+  return (
+    <section className="shape-checks">
+      <h3>Where beams meet columns</h3>
+      <p className="row-note" role="status">{weak.length ? `${weak.length} of ${rows.length} joints are too weak for an earthquake.` : counted.length ? `All ${counted.length} joints checked are strong enough in an earthquake.` : 'In zone II the joints need no earthquake check.'}
+        {full.length ? ` At ${full.length} the bars are too crowded to cast well.` : open.length ? '' : ' The bars have room to cross.'}{open.length ? ` ${open.length} ${open.length === 1 ? 'column has' : 'columns have'} to pass first.` : ''}</p>
+      {full.length > 0 && <ul className="whole-checks">{full.map((x) => (
+        <li key={x.id}><span className="mark check">Crowded</span><div><strong>Column {x.id}</strong><p>{x.crowded.join(' ')} {x.roomy ? '' : 'Use a wider column, or a deeper beam, which needs fewer bars.'}</p>
+          {x.roomy && <button type="button" className="secondary small-button" onClick={() => onSize(x.id, x.roomy!)}>Make column {x.id} {x.roomy.join(' × ')} mm</button>}</div></li>))}</ul>}
+      {counted.length > 0 && <details><summary>Strength of each joint</summary>
+        <div className="table-wrap"><table><thead><tr><th>Column</th><th>Worst at</th><th className="num">Push (kN)</th><th className="num">Holds (kN)</th><th className="num">Used</th></tr></thead>
+          <tbody>{counted.map((x) => <tr key={x.id}><td>{x.id}</td><td>{x.level ? `Top of ${floorName(x.level).toLowerCase()} floor` : 'Ground level'}</td><td className="num">{fmt(x.need, 0)}</td><td className="num">{fmt(x.can, 0)}</td><td className={`num ${x.use > 1.0005 ? 'too-small' : ''}`}>{fmt(100 * x.use, 0)}%</td></tr>)}</tbody></table></div>
+        <p className="row-note">When the building sways, the bars of the beams pull on one side of the column and push on the other. The concrete between them must hold (IS 13920 Cl. 9.1). An engineer should confirm the clause against the printed 2016 edition.</p></details>}
+    </section>
+  )
+}
+
+/** Every value the design rests on and where it came from. */
+function Rests({ basis }: { basis: Basis }) {
+  const [only, setOnly] = useState(false)
+  const ask = basis.rows.filter((x) => x.ask), shown = only ? ask : basis.rows
+  return (
+    <details>
+      <summary>What this design rests on ({ask.length} to confirm)</summary>
+      <label className="check"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> Only what someone must confirm</label>
+      <ul className="basis">{shown.map((x) => <li key={x.what}><strong>{x.what}</strong>: {x.value} <span className={`from ${x.from}`}>{SOURCES[x.from]}</span>
+        {(x.note || x.ask) && <small>{x.note}{x.ask ? ` To confirm by a ${x.ask}.` : ''}</small>}</li>)}</ul>
+      <h4>Standards used</h4>
+      <ul className="basis">{basis.codes.map((x) => <li key={x.what}><strong>{x.what}</strong>: {x.code} <span className={`from ${x.status === 'confirm' ? 'assumed' : 'code'}`}>{STATUS[x.status]}</span>{x.note && <small>{x.note}</small>}</li>)}</ul>
+    </details>
   )
 }
 
@@ -99,8 +136,8 @@ function WindPush({ frame }: { frame: FrameAnalysis }) {
 }
 
 /** The whole building at a glance: how many parts pass, which need attention, and what is still open. */
-export function Checks({ design, pro, onPick, onAuto, onReport, onDrawing }: {
-  design: BuildingDesign | null; pro: boolean; onPick: (p: Part) => void
+export function Checks({ design, pro, onPick, onSize, onAuto, onReport, onDrawing }: {
+  design: BuildingDesign | null; pro: boolean; onPick: (p: Part) => void; onSize: (id: string, size: number[]) => void
   /** Let the software size these parts again. */
   onAuto: (parts: Part[]) => void
   onReport: () => Promise<void>
@@ -144,6 +181,7 @@ export function Checks({ design, pro, onPick, onAuto, onReport, onDrawing }: {
             {mine.length > 0 && <button type="button" className="secondary small-button" onClick={() => onAuto(mine)}>Let the software size {mine.length === 1 ? 'the one' : `the ${mine.length}`} you sized</button>}</>}
           {big.length > 0 && <><h3>Safe, but bigger than needed</h3>{chips(big)}</>}
           {design.loads.whole && <Whole rows={design.loads.whole} />}
+          {design.loads.joints && design.loads.joints.length > 0 && <Joints rows={design.loads.joints} onSize={onSize} />}
           <div className="export-buttons">
             <button type="button" disabled={busy !== null} onClick={() => make('report')}>{busy === 'report' ? 'Making the report…' : 'Download the building report (PDF)'}</button>
             <button type="button" className="secondary" disabled={busy !== null} onClick={() => make('drawing')}>{busy === 'drawing' ? 'Making the drawings…' : 'Download the drawings for AutoCAD (DXF)'}</button>
@@ -153,6 +191,7 @@ export function Checks({ design, pro, onPick, onAuto, onReport, onDrawing }: {
           {design.loads.frame && <Movement frame={design.loads.frame} />}
           {design.loads.frame && <Shaking frame={design.loads.frame} />}
           {design.loads.frame && <WindPush frame={design.loads.frame} />}
+          {design.loads.basis && <Rests basis={design.loads.basis} />}
           <h3>Still to do before building</h3>
           <ul className="todo">{design.todo.map((t) => <li key={t.name} className={t.done ? 'done' : ''}><strong>{t.name}</strong>: {t.text}</li>)}</ul>
           {pro && (

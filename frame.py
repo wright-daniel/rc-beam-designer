@@ -272,6 +272,13 @@ class Line:
         _, x = self._all_moves(moved)
         return {key: (x[self.at[key[1]]], x[n + 1]) for key, n in self.at.items() if isinstance(key, tuple) and key[0] != "foot"}
 
+    def under(self, moved: list[float]) -> dict[Any, tuple[float, float]]:
+        """How far each foot on springs moves up, m, and how much it turns, clockwise."""
+        if not self.feet:
+            return {}
+        _, x = self._all_moves(moved)
+        return {c: (x[self.at[("foot", c)]], x[self.at[("foot", c)] + 1]) for c in self.feet}
+
     def forces(self, moved: list[float]) -> dict[str, Any]:
         """Member forces when level k has moved sideways by moved[k - 1]."""
         push, x = self._all_moves(moved)
@@ -786,10 +793,11 @@ def _picture(d, one, ways, lines, centre, off, cols, floors) -> dict[str, Any]:
     largest value of each movement, not all of them at one moment, so the shape is scaled until
     its top moves as far as that method says ("scale", close to 1).
     floors: moves along x and y of the corner of the plan, m, and the turn. joints: for each
-    column and way, [level, move, turn] from the lowest joint up. at: where each push acts, m."""
+    column and way, [level, move, turn] from the lowest joint up. at: where each push acts, m.
+    feet, on soil that gives way: for each column and way, how far its footing moves up, m, and turns."""
     way, top, best = (0 if d == "x" else 1), floors - 1, None
     far = lambda m, k: max(abs(m[3 * k + way] + (-at if d == "x" else at) * m[3 * k + 2]) for own, at, line in lines if own == d and line.top > k)  # noqa: E731
-    for _, full in ways:
+    for on, full in ways:
         for sign in (1, -1):
             v = [0.0] * (3 * floors)
             for k, f in enumerate(one["push"]):
@@ -798,15 +806,19 @@ def _picture(d, one, ways, lines, centre, off, cols, floors) -> dict[str, Any]:
                 v[3 * k + 2] = f * (-arm if d == "x" else arm)
             m = solve(full, [v])[0]
             if best is None or far(m, top) > far(best, top):
-                best = m
+                best, held_by = m, [x for x in on if isinstance(x[2], Line)]
     scale = one["storeys"][top]["far"] / 1000 / far(best, top)
     m = [scale * v for v in best]
     joints: dict[str, dict[str, list[list[float]]]] = {c["id"]: {} for c in cols.values()}
-    for own, at, line in lines:
+    feet: dict[str, dict[str, list[float]]] = {}
+    for own, at, line in held_by:
         n, arm = (0, -at) if own == "x" else (1, at)
-        for (col, level), (move, turn) in sorted(line.joints([m[3 * k + n] + arm * m[3 * k + 2] for k in range(line.top)]).items(), key=lambda j: j[0][1]):
+        moved = [m[3 * k + n] + arm * m[3 * k + 2] for k in range(line.top)]
+        for (col, level), (move, turn) in sorted(line.joints(moved).items(), key=lambda j: j[0][1]):
             joints[cols[col]["id"]].setdefault(own, []).append([level, round(move, 7), round(turn, 8)])
-    return {"floors": [[round(v, 8) for v in m[3 * k:3 * k + 3]] for k in range(floors)], "joints": joints, "at": [[round(v, 3) for v in c] for c in centre], "scale": round(scale, 3)}
+        for col, (up, turn) in line.under(moved).items():
+            feet.setdefault(cols[col]["id"], {})[own] = [round(up, 8), round(turn, 8)]
+    return {"floors": [[round(v, 8) for v in m[3 * k:3 * k + 3]] for k in range(floors)], "joints": joints, "at": [[round(v, 3) for v in c] for c in centre], "scale": round(scale, 3), **({"feet": feet} if feet else {})}
 
 
 def _forces(m, on) -> dict[Any, float]:

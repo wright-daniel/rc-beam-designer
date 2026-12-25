@@ -112,17 +112,21 @@ def look(b: dict[str, Any], done: dict[str, Any]) -> dict[str, Any]:
         soils = done["loads"]["springs"]
     else:
         soils = springs(b, done)
-    cases, uses = [], []
+    cases, uses, pictures = [], [], []
     for one in (None, *soils):
         got = frame.analyse(b, r, apart=True, feet=[one] if one else None)
         ranked = impact.impact(b, done, got)
         cases.append({"times": one and one["times"], **_moves(got["sway"])})
+        pictures.append({d: way["picture"] for d, way in got["sway"]["directions"].items()})
         uses.append({(p["kind"], p["id"]): p for p in ranked["parts"] if p["kind"] in ("beam", "column") or p.get("form") == "pad"})
     parts = []
     for key, p in uses[0].items():
         worst = max((u[key] for u in uses[1:]), key=lambda x: x["quake"])
-        parts.append({"id": p["id"], "kind": p["kind"], "state": p["state"], "storey": worst["storey"], "governs": worst["governs"], "held": p["quake"], "soft": worst["quake"], "over": worst["quake"] > 1.0005 and p["quake"] <= 1.0005})
+        parts.append({"id": p["id"], "kind": p["kind"], "state": p["state"], "storey": worst["storey"], "governs": worst["governs"], "held": p["quake"], "soft": worst["quake"], "levels": worst.get("levels"), "over": worst["quake"] > 1.0005 and p["quake"] <= 1.0005})
     parts.sort(key=lambda p: -p["soft"])
+    softest = max((1, 2), key=lambda n: cases[n]["roof"])
+    colours = {f"{p['kind']} {p['id'].split('/')[0]}": {"use": p["soft"], "over": p["over"], "state": p["state"], "levels": p.pop("levels")} for p in reversed(parts)}  # the worst of a name comes last
     left = [name for name, there in (("the lift walls", any(p["kind"] == "core" for p in done["parts"])), ("joined footings and rafts", any(p["kind"] == "footing" and p.get("form") != "pad" and len(p["columns"]) > 1 for p in done["parts"]))) if there]
     return {"why": None, "designed": b.get("feet") == "soil", "limit": frame.DRIFT_LIMIT, "stiff": STIFF * r["ground"]["sbc"], "cases": cases,
-            "over": [p for p in parts if p["over"]], "most": sorted(parts, key=lambda p: p["held"] - p["soft"])[:5], "count": len(parts), "left": left}
+            "over": [p for p in parts if p["over"]], "most": sorted(parts, key=lambda p: p["held"] - p["soft"])[:5], "count": len(parts), "left": left,
+            "picture": {"held": pictures[0], "soft": pictures[softest]}, "uses": colours}

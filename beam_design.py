@@ -1110,17 +1110,19 @@ def _design_detailing(input_dict, result):
         # least two bars of 12 mm or more.
         ast_target = max(ast_target, required_bottom_area(input_dict, result["d"]))
         from ductile_beam import select_ductile_bars
-        tension_selection = select_ductile_bars(ast_target, b, D, cover, stirrup_dia, gap)
+        tension_selection = select_ductile_bars(ast_target, b, D, cover, stirrup_dia, gap,
+                                                input_dict.get("maxBarDia"))
     else:
         tension_selection = select_beam_bars_with_layers(ast_target, b, D, cover, stirrup_dia,
-                                                         max_clear_gap=gap)
+                                                         max_clear_gap=gap, max_dia=input_dict.get("maxBarDia"))
     min_dia = 12 if input_dict.get("ductile") else 0
     asc_for_limit = 0.0
     if result["isDoubly"]:
         # Compression bars are chosen independently of the tension bars, so
         # their area can be selected first and credited in the balanced
         # tension-steel limit below.
-        comp_preview = select_beam_bars_with_layers(result["asc"], b, D, cover, stirrup_dia)
+        comp_preview = select_beam_bars_with_layers(result["asc"], b, D, cover, stirrup_dia,
+                                               max_dia=input_dict.get("maxBarDia"))
         if comp_preview.get("fits"):
             asc_for_limit = comp_preview["totalArea"] * (result["fsc"] - result["fcc"])
     tension_selection = _prefer_under_reinforced(input_dict, tension_selection, stirrup_dia, asc_for_limit, min_dia)
@@ -1151,7 +1153,8 @@ def _design_detailing(input_dict, result):
                 if asc_balance > asc_target:
                     asc_target = asc_balance * 1.0001
                     result["ascForBalance"] = asc_balance
-        compression_selection = select_beam_bars_with_layers(asc_target, b, D, cover, stirrup_dia)
+        compression_selection = select_beam_bars_with_layers(asc_target, b, D, cover, stirrup_dia,
+                                               max_dia=input_dict.get("maxBarDia"))
         if asc_target > result["asc"] and compression_selection.get("fits"):
             compression_selection["selectionNote"] = (
                 f"Compression steel increased from {result['asc']:.0f} to {asc_target:.0f} mm\u00b2 "
@@ -1196,7 +1199,8 @@ def _cover_actual_depth(input_dict, result, selection, stirrup_dia, min_dia):
             return selection
         if selection["totalArea"] >= ast_act:
             return selection
-        nxt = select_beam_bars_with_layers(ast_act, b, D, cover, stirrup_dia, max_clear_gap=max_clear_gap(fy))
+        nxt = select_beam_bars_with_layers(ast_act, b, D, cover, stirrup_dia, max_clear_gap=max_clear_gap(fy),
+                                           max_dia=input_dict.get("maxBarDia"))
         nxt = _prefer_under_reinforced(input_dict, nxt, stirrup_dia, 0.0, min_dia)
         if not nxt.get("fits") or nxt["totalArea"] <= selection["totalArea"]:
             return selection
@@ -1229,7 +1233,8 @@ def _balance_singly_with_top_steel(input_dict, result, tension, stirrup_dia):
     if fsc <= fcc:
         return
     asc_balance = excess / (fsc - fcc)
-    comp = select_beam_bars_with_layers(asc_balance * 1.0001, b, D, cover, stirrup_dia)
+    comp = select_beam_bars_with_layers(asc_balance * 1.0001, b, D, cover, stirrup_dia,
+                                               max_dia=input_dict.get("maxBarDia"))
     if not comp.get("fits"):
         return
     comp["selectionNote"] = (

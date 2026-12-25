@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
-import type { BuildingDesign, BuildingInput, Impact, Impacts } from './api'
-import { Motion, enlarge } from './bend'
+import { softSoil } from './api'
+import type { BuildingDesign, BuildingInput, Impact, Impacts, SoftSoil } from './api'
+import { Motion, enlarge, enlargeBoth } from './bend'
 import { floorName } from './grid'
 import { BANDS, FLOW, bandOf, css, flowColour, pushDown, ranked, standOn, titleOf, usedOn } from './impact'
 import type { Band, Order } from './impact'
 import type { Pick } from './grid'
-import Scene from './Scene'
+import Scene, { BESIDE } from './Scene'
 import SoftGround from './SoftGround'
 import { fmt } from './shared'
 
@@ -21,14 +22,34 @@ const ALONG: Record<Way, string> = { x: 'across', y: 'down the plan' }
 export default function ShakeView({ design, impact, onShow, input, onFeet, ...view }: ComponentProps<typeof Scene> & { design: BuildingDesign | null; impact: Impacts | null; onShow: (p: Pick, level: number) => void; input: () => BuildingInput; onFeet: (feet: 'held' | 'soil') => void }) {
   const [motion] = useState(() => new Motion())
   const both = design?.loads.frame!.sway.directions
-  const shake = useMemo(() => (both ? { x: { picture: both.x.picture!, push: both.x.push }, y: { picture: both.y.picture!, push: both.y.push }, motion } : null), [both, motion])
   const [mode, setMode] = useState<Mode>('move')
+  const [got, setGot] = useState<{ of: BuildingDesign; look: SoftSoil | null } | null>(null)
+  const soft = mode === 'soil' && got?.of === design ? got!.look : undefined
+  const shake = useMemo(() => {
+    if (!both) return null
+    const two = soft?.picture
+    return { x: { picture: two?.soft.x ?? both.x.picture!, push: both.x.push }, y: { picture: two?.soft.y ?? both.y.picture!, push: both.y.push }, motion, beside: two?.held }
+  }, [both, motion, soft])
+  const asking = mode === 'soil'
+  useEffect(() => {
+    if (!asking || !design || got?.of === design && got.look) return
+    let live = true
+    softSoil(input(), () => live).then((look) => { if (live && look) setGot({ of: design, look }) }).catch(() => { if (live) setGot({ of: design, look: null }) })
+    return () => { live = false }
+  // The form belongs to the design that is shown.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asking, design])
   const [chosen, setDir] = useState<Way | null>(null)
   const dir = chosen ?? (both && both.y.drift > both.x.drift ? 'y' : 'x')
   const worst = both?.[dir].storeys.reduce((a, b) => (b.ratio > a.ratio ? b : a)).level
   const known = useMemo(() => new Map<string, Impact>(impact?.parts.flatMap((x) => (x.kind === 'footing' ? standOn(x) : [x.id.replace(/\/.*/, '')]).map((id) => [`${x.kind} ${id}`, x] as const))), [impact])
   /** Footings of one column are found by that column, as a tap on them is. */
   const heat = useMemo(() => {
+    const uses = soft?.uses
+    if (uses) return (part: Pick, on: number, footing: boolean) => {
+      const x = uses[`${footing ? 'footing' : part.kind} ${part.id}`]
+      return BANDS[bandOf(x && (x.levels && !footing ? x.levels[on] : x.use), x?.state === 'fail')].colour
+    }
     if (!both || !impact || mode === 'move' || mode === 'soil') return null
     const find = (part: Pick, footing: boolean) => (part.kind === 'lift' ? known.get(`core ${part.id.replace(/e$/, 'w')}`) : known.get(`${footing ? 'footing' : part.kind} ${part.id}`))
     if (mode === 'flow') {
@@ -42,12 +63,12 @@ export default function ShakeView({ design, impact, onShow, input, onFeet, ...vi
       const x = find(part, footing)
       return BANDS[bandOf(x && (footing ? x.quake : usedOn(x, on)), x?.state === 'fail')].colour
     }
-  }, [both, impact, mode, dir, known])
+  }, [both, impact, mode, dir, known, soft])
   const alone = useMemo(() => (mode === 'storey' && worst ? view.heights.map((_, k) => k + 1).filter((n) => n !== worst) : null), [mode, worst, view.heights])
   return (
     <>
       <Scene {...view} hidden={alone ?? view.hidden} heat={heat} shake={shake} />
-      {design && <Panel design={design} impact={impact} mode={mode} onMode={setMode} dir={dir} onDir={setDir} onShow={onShow} picked={view.picked} heights={view.heights} motion={motion} input={input} onFeet={onFeet} />}
+      {design && <Panel design={design} impact={impact} mode={mode} onMode={setMode} dir={dir} onDir={setDir} onShow={onShow} picked={view.picked} heights={view.heights} motion={motion} soft={soft} onFeet={onFeet} />}
     </>
   )
 }
@@ -56,13 +77,14 @@ const Legend = ({ marks }: { marks: [string, string][] }) => <p className="heat-
 const USE_KEY = (Object.keys(BANDS) as Band[]).map((b) => [css(BANDS[b].colour), BANDS[b].name] as [string, string])
 
 /** The buttons and figures of the earthquake. */
-function Panel({ design, impact, mode, onMode, dir, onDir, onShow, picked, heights, motion, input, onFeet }: {
+function Panel({ design, impact, mode, onMode, dir, onDir, onShow, picked, heights, motion, soft, onFeet }: {
   design: BuildingDesign; impact: Impacts | null; mode: Mode; onMode: (m: Mode) => void; dir: Way; onDir: (d: Way) => void
-  onShow: (p: Pick, level: number) => void; picked: Pick | null; heights: number[]; motion: Motion; input: () => BuildingInput; onFeet: (feet: 'held' | 'soil') => void
+  onShow: (p: Pick, level: number) => void; picked: Pick | null; heights: number[]; motion: Motion; soft: SoftSoil | null | undefined; onFeet: (feet: 'held' | 'soil') => void
 }) {
   const { directions, limit } = design.loads.frame!.sway
   const high = heights.reduce((a, b) => a + b, 0)
-  const usual = enlarge(Math.max(...(['x', 'y'] as const).map((d) => directions[d].storeys.at(-1)!.far)) / 1000, high)
+  const roofs = soft?.cases?.map((c) => c.roof / 1000)
+  const usual = roofs ? enlargeBoth(Math.max(...roofs), roofs[0], high) : enlarge(Math.max(...(['x', 'y'] as const).map((d) => directions[d].storeys.at(-1)!.far)) / 1000, high)
   const [playing, setPlaying] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [speed, setSpeed] = useState(0.25)
   const [back, setBack] = useState(false)
@@ -70,7 +92,8 @@ function Panel({ design, impact, mode, onMode, dir, onDir, onShow, picked, heigh
   const slider = useRef<HTMLInputElement>(null)
   const larger = own ?? usual
   const one = directions[dir]
-  useEffect(() => { motion.set({ dir, larger, playing, speed, back, period: one.period }) }, [dir, larger, playing, speed, back, one.period, motion])
+  const period = Math.max(one.period, ...(soft?.cases ?? []).map((c) => c.period?.[dir] ?? 0))
+  useEffect(() => { motion.set({ dir, larger, playing, speed, back, period }) }, [dir, larger, playing, speed, back, period, motion])
   useEffect(() => {
     motion.onAt((at) => { if (slider.current) slider.current.value = String(Math.round(at * 100)) })
     return () => motion.onAt(null)
@@ -127,9 +150,10 @@ function Panel({ design, impact, mode, onMode, dir, onDir, onShow, picked, heigh
           <Legend marks={USE_KEY} />
           <Ranking key={mode === 'storey' ? worst.level : 'all'} impact={impact} storey={mode === 'storey' ? worst.level : undefined} picked={picked} onPick={pick} />
         </> : waiting)}
-        {mode === 'soil' && <SoftGround design={design} input={input} onFeet={onFeet} onShow={(p, on) => { setPlaying(false); onShow(p, on) }} />}
+        {mode === 'soil' && soft?.uses && <Legend marks={[[css(BESIDE), 'Blue outline: feet held firmly'], ...USE_KEY]} />}
+        {mode === 'soil' && <SoftGround look={soft} onFeet={onFeet} onShow={(p, on) => { setPlaying(false); onShow(p, on) }} />}
         {mode === 'flow' && (impact ? <Flow design={design} impact={impact} dir={dir} onPick={pick} /> : waiting)}
-        <p className="row-note">This shows the calculated response to the earthquake push in the Indian code (IS 1893). It is not a recording or a simulation of a real earthquake. The code uses a reduced push and lets the bars stretch, so a strong earthquake can move the building several times as far. Red arrows are the push on each floor. The pale frame is where the building stands.</p>
+        <p className="row-note">This shows the calculated response to the earthquake push in the Indian code (IS 1893). It is not a recording or a simulation of a real earthquake. The code uses a reduced push and lets the bars stretch, so a strong earthquake can move the building several times as far. Red arrows are the push on each floor.{soft?.picture ? '' : ' The pale frame is where the building stands.'}</p>
       </div>
   )
 }

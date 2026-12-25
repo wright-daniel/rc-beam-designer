@@ -264,6 +264,11 @@ main.building { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .whole-checks li { display: grid; grid-template-columns: 6rem 1fr; gap: 0.75rem; align-items: start; }
 .whole-checks p { margin: 0.15rem 0; }
 .whole-checks .mark { font-size: 0.8rem; font-weight: 600; }
+.basis { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.6rem; }
+.basis small { display: block; color: var(--muted); }
+.basis .from { font-size: 0.75rem; font-weight: 600; padding: 1px 7px; border: 1px solid currentColor; border-radius: 999px; white-space: nowrap; }
+.basis .from.assumed { color: var(--warn); }
+.basis .from.report, .basis .from.code { color: var(--ok); }
 .mark.ok { color: var(--ok); }
 .mark.check { color: var(--warn); }
 .mark.fail { color: var(--bad); }

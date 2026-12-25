@@ -44,11 +44,13 @@ import time
 from collections import OrderedDict
 from typing import Any
 
+import basis
 import bearing
 import borehole
 import ground_view
 import settle
 import building
+import column_design_rc
 import core_beams
 import core_wall
 import footing_edge
@@ -58,6 +60,7 @@ import foundations
 import frame
 import quantities
 import raft
+import joints
 import lift
 import pile_raft
 import piles
@@ -194,7 +197,7 @@ def request(kind: str, f: dict[str, Any]) -> dict[str, Any]:
         if int(f["points"]):
             loads["points"] = [{"dead": f[f"p{k}Dead"], "live": f[f"p{k}Live"], "at": f[f"p{k}At"]} for k in range(1, int(f["points"]) + 1)]
         out = {**material, "b": f["b"], "D": f["D"], "cover": 30, "mainBarDia": 16, "span": f["span"], "supportWidth": f["supportWidth"], "supportType": f["supportType"], "loads": loads}
-        out.update({k: int(f[k]) for k in ("stirrupLegs", "stirrupDia") if f.get(k)})
+        out.update({k: int(f[k]) for k in ("stirrupLegs", "stirrupDia", "maxBarDia") if f.get(k)})
         if f["supportType"] == "continuous":
             loads["spanPosition"] = f["spanPosition"]
             if f.get("moments") == "frame":
@@ -206,7 +209,7 @@ def request(kind: str, f: dict[str, Any]) -> dict[str, Any]:
     if kind == "column":
         out = {**material, "shape": "rect", "b": f["b"], "D": f["D"], "height": f["height"], "ends": f["ends"], "cover": 40, "pDead": f["pDead"], "pLive": f["pLive"], **moments}
         if f["ductile"]:
-            out.update(ductile=True, beamStrength=_n(f, "beamStrength"), **_some({k: _n(f, k) for k in ("beamStrengthX", "beamStrengthY")}))
+            out.update(ductile=True, beamStrength=_n(f, "beamStrength"), **_some({k: _n(f, k) for k in ("beamStrengthX", "beamStrengthY", "beamBarDia")}))
         out.update({k: f[k] for k in ("fixed", "moreSteel") if f.get(k)})
         if f.get("eqMode") == "given":
             out["earthquake"] = _some({"mode": "given", "both": True, "ordinary": None if f["ductile"] else True,
@@ -283,6 +286,8 @@ def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
         bars = [("Bottom bars", _bars(r.get("tensionBars"))), ("Top bars in the middle", _bars(r.get("compressionBars")) or _bars(r.get("topBars"))),
                 ("Top bars at the columns", _bars(sup["topBars"]) if sup else None), ("Stirrups", links)]
         out["strengths"] = _strengths(r)
+        rows = lambda sel: [(x["count"], x["diameter"]) for x in (sel or {}).get("layers") or []]  # noqa: E731
+        out["meets"] = {"top": rows((sup or {}).get("topBars")), "bottom": rows(r.get("tensionBars")), "link": (r.get("shear") or {}).get("stirrupDia") or 8}
         out["holds"] = _beam_holds(i, r)
         out["detail"] = beam_detail(i, r)
     elif kind == "slab":
@@ -371,6 +376,49 @@ def _column_design(forms: list[dict[str, Any]], clock: Clock, storeys: list[dict
     return form, {**d, "use": max(x["use"] for _, x in rows)}
 
 
+def _with_joint(b, r, c, near, forms, storeys, clock) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """The column with bars that leave room for those of the beams, and the joint with these beams (joints.py)."""
+    if c["send"]["ductile"] and near:
+        thick = max((dia for m in near for k in ("top", "bottom") for _, dia in m[k]), default=0)
+        forms, storeys = ([{**f, "beamBarDia": thick or ""} for f in some] for some in (forms, storeys))
+    form, d = _column_design(forms, clock, storeys)
+    row = {"id": c["id"], "level": None, "way": None, "faces": 0, "need": 0.0, "can": 0.0, "use": 0.0, "crowded": [], "open": d["verdict"] != "SAFE"}
+    if d["verdict"] == "SAFE" and near:
+        tight = joints.crowd(c, near, d["holds"])
+        if tight:  # other bars, with at most a quarter more steel
+            i = request("column", form)
+            for lay in column_design_rc._layouts(i, d["holds"]["tie"]):
+                if not 0.9 * d["steel"] <= lay["area"] <= 1.25 * d["steel"] or len(joints.crowd(c, near, {**d["holds"], **lay})) >= len(tight):
+                    continue
+                other = {"dia": lay["dia"], "nx": lay["nx"], "ny": lay["ny"]}
+                rows = [_design("column", {**f, "fixed": other}, clock) for f in storeys]
+                if any(x["verdict"] != "SAFE" for x in rows):
+                    continue
+                mine = [{**f, "fixed": other} for f in forms]
+                form2, d2 = _column_design(mine, clock, [{**f, "fixed": other} for f in storeys])
+                if d2["verdict"] == "SAFE" and len(left := joints.crowd(c, near, d2["holds"])) < len(tight):
+                    form, d, tight = {k: v for k, v in form2.items() if k != "fixed"}, d2, left
+                    if not tight:
+                        break
+        row["crowded"] = tight
+        if tight:  # the least larger column in which these bars have room
+            for more in (50, 100, 150, 200):
+                big = {"b": c["b"] + more, "D": c["D"] + more}
+                wider = lambda f: {**f, "b": f["b"] + more, "D": f["D"] + more}  # noqa: B023, E731
+                _, d3 = _column_design([wider(f) for f in forms], clock, [wider(f) for f in storeys])
+                if d3["verdict"] == "SAFE" and not joints.crowd({**c, **big}, near, d3["holds"]):
+                    row["roomy"] = [big["b"], big["D"]]
+                    break
+    if c["send"]["ductile"] and near:
+        got = joints.joint(c, near, r["tall"][:len(c["storeys"])], r["footDepth"], b.get("fck") or building.FCK, b.get("fy") or building.FY)
+        if got:
+            row.update(got)
+            if got["use"] > 1.0005 and d["verdict"] == "SAFE":
+                d = {**d, "verdict": "UNSAFE", "reason": joints.reason(c["id"], got), "fails": [*d["fails"], joints.check(got)]}
+            d = {**d, "use": max(d["use"], got["use"])}
+    return form, d, row
+
+
 def _close_ties(d: dict[str, Any]) -> dict[str, Any]:
     """A column with a landing half-way up: IS 13920 Cl. 8 asks for the close ties over its whole height."""
     pair = d.get("ties")
@@ -398,6 +446,11 @@ def _push_ways(m: dict[str, Any], end: int, strengths: tuple[float, float]) -> l
     """The ways in which a beam bends the column at this end, the side it is on, and how strongly. A slanted one bends it both ways."""
     ways = m.get("slant") or {_way(m): 1.0}
     return [(d, end if share > 0 else 1 - end, tuple(abs(share) * v for v in strengths)) for d, share in ways.items()]
+
+
+def _sides(m: dict[str, Any], end: int) -> list[tuple[str, int, float]]:
+    """(way, side of the column, share) of this end, as in _push_ways."""
+    return [(d, side, share) for d, side, (share, _) in _push_ways(m, end, (1.0, 1.0))]
 
 
 def _beam_strength(c: dict[str, Any], ends: dict[tuple[int, int], list[tuple[str, int, tuple[float, float]]]]) -> tuple[float, float]:
@@ -909,6 +962,24 @@ def _beam_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], di
     return form, first
 
 
+def _thin_bars(form: dict[str, Any], d: dict[str, Any], sides: list[float], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
+    """With thinner bars where a column at an end is slim: its thinner side must be 20 beam bars (IS 13920 Cl. 7.1).
+    Kept as it was if thin bars do not do. The column's own check then says so."""
+    allowed = min(sides, default=1000) / joints.BARS_ACROSS
+    thick = max((dia for k in ("top", "bottom") for _, dia in d["meets"][k]), default=0)
+    if d["verdict"] != "SAFE" or thick <= allowed or allowed < 12:
+        return form, d
+    thin, d2 = _beam_design({**form, "maxBarDia": max(x for x in (12, 16, 20, 25, 32) if x <= allowed)}, clock)
+    return (thin, d2) if d2["verdict"] == "SAFE" else (form, d)
+
+
+def _too_thick(m: dict[str, Any], d: dict[str, Any], at_col: dict[tuple[int, int], dict[str, Any]]) -> bool:
+    """The bars are too thick for a slim column whose size was chosen by hand. A deeper beam then takes thinner bars."""
+    sides = [min(c["b"], c["D"]) for c in (at_col.get(tuple(m[k])) for k in ("from", "to")) if c and c["mine"]]
+    thick = max((dia for k in ("top", "bottom") for _, dia in (d.get("meets") or {}).get(k, [])), default=0)
+    return thick * joints.BARS_ACROSS > min((x for x in sides if x >= 12 * joints.BARS_ACROSS), default=9999)
+
+
 def _tie_design(b: dict[str, Any], r: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
     """A beam in the ground, with the frame's forces if it is part of the frame."""
     cols = {tuple(c["at"]): c for c in r["columns"]}
@@ -931,11 +1002,11 @@ def _tie_design(b: dict[str, Any], r: dict[str, Any], t: dict[str, Any]) -> dict
         axial = 1.5 * tie_beams.tie_force(shares[way]["share"] if way in shares else max(one["share"] for one in shares.values()), most)
     goes_on = {tuple(o[k]) for o in r["ties"] if o is not t and _way(o) == way for k in ("from", "to")}
     d = tie_beams.design({
-        "kind": t["kind"], "b": t["b"], "D": t["D"], "span": t["span"], "clear": clear, "column": min(faces, default=t["b"]),
+        "kind": t["kind"], "b": t["b"], "D": t["D"], "span": t["span"], "clear": clear, "column": min(faces, default=t["b"]), "slim": min((min(c["b"], c["D"]) for c in ends if c), default=t["b"]),
         "ends": sum(tuple(t[k]) not in goes_on for k in ("from", "to")), **forces, "axial": axial,
         "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or building.FY, "ductile": b["zone"] != "II" and t["kind"] == "plinth"})
     return {"verdict": d["verdict"], "reason": d["reason"], "use": d["use"], "bars": [{"label": a, "text": x} for a, x in d["bars"]], "fails": _failing(d["checks"]), "kg": d["kg"], "detail": d["detail"],
-            "strengths": (d["strength"], d["strength"]), "forces": {**{k: round(v, 1) for k, v in forces.items()}, "axial": round(axial, 1)}}
+            "strengths": (d["strength"], d["strength"]), "meets": {"top": [(d["n"], d["dia"])], "bottom": [(d["n"], d["dia"])], "link": 8}, "forces": {**{k: round(v, 1) for k, v in forces.items()}, "axial": round(axial, 1)}}
 
 
 def _stair_design(b: dict[str, Any], one: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], dict[str, list[int]]]:
@@ -1033,7 +1104,7 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
     grow: dict[str, list[int]] = {}
 
     def add(kind, name, mine, d, form, size, **more):
-        parts.append({"id": name, "kind": kind, "mine": mine, "send": form, "size": size, **{k: v for k, v in d.items() if k not in ("strengths", "hand", "steel", "ties")}, **more})
+        parts.append({"id": name, "kind": kind, "mine": mine, "send": form, "size": size, **{k: v for k, v in d.items() if k not in ("strengths", "hand", "steel", "ties", "meets")}, **more})
         return d["verdict"] != "SAFE" and not mine
 
     for s in r["slabs"]:
@@ -1045,17 +1116,23 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         if add("balcony", s["id"], False, d, form, f"{s['D']} mm thick", storey=s["storey"]) and s["D"] < 300:
             grow[s["id"]] = [max(s["D"] + 10, *grow.get(s["id"], [0]))]
     ends: dict[tuple[int, int], list] = {}
+    met_by: dict[tuple[int, int], list[dict[str, Any]]] = {}  # the bars of the beams at each column, for joints.py
     strong: dict[str, tuple[float, float]] = {}
+    at_col = {tuple(c["at"]): c for c in r["columns"]}
     for m in r["beams"]:
         on_columns = "from" in m
         form, d = _beam_design(_beam_form(m, r["frame"]["beams"][m["id"]], b["zone"] != "II") if on_columns else m["send"], clock)
-        if add("beam", m["id"], m["mine"], d, form, f"{m['b']} × {m['D']} mm") and (to := _bigger(b, m["span"], (m["b"], m["D"]), tries)):
+        if on_columns and b["zone"] != "II":
+            form, d = _thin_bars(form, d, [min(at_col[k]["b"], at_col[k]["D"]) for k in (tuple(m["from"]), tuple(m["to"])) if k in at_col], clock)
+        thick = on_columns and b["zone"] != "II" and not m["mine"] and _too_thick(m, d, at_col)
+        if (add("beam", m["id"], m["mine"], d, form, f"{m['b']} × {m['D']} mm") or thick) and (to := _bigger(b, m["span"], (m["b"], m["D"]), tries)):
             grow[m["id"]] = to
         if "from" in m and d.get("strengths"):
             strong[m["id"]] = d["strengths"]
             for end, col in enumerate((m["from"], m["to"])):
                 # A column has the beam's start on its right (or below), and its end on its left.
                 ends.setdefault(tuple(col), []).extend(_push_ways(m, end, d["strengths"]))
+                met_by.setdefault(tuple(col), []).extend(joints.meets(m, [k["level"] for k in m["levels"]], _sides(m, end), d["strengths"], d["meets"]))
     for one in r["stairs"]:
         d, more = _stair_design(b, one, clock)
         add("stair", one["id"], False, d, {}, f"{one['waist']} mm slab", title=stairs.KINDS[one["kind"]] + " stair")
@@ -1080,14 +1157,16 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
     r["ties"] = [t for t in r["ties"] if t["kind"] != "strap"]  # they are found again with the footings
     for t in r["ties"]:
         d = _tie_design(b, r, t)
-        if add("tie", t["id"], t["mine"], d, {}, f"{t['b']} × {t['D']} mm", title=t["name"], why=t["why"]) and (to := _bigger(b, t["span"], (t["b"], t["D"]), tries, building.tie_choices)):
+        thick = b["zone"] != "II" and t["kind"] == "plinth" and not t["mine"] and _too_thick(t, d, at_col)
+        if (add("tie", t["id"], t["mine"], d, {}, f"{t['b']} × {t['D']} mm", title=t["name"], why=t["why"]) or thick) and (to := _bigger(b, t["span"], (t["b"], t["D"]), tries, building.tie_choices)):
             grow[t["id"]] = to
         if t["kind"] == "plinth":
             for end, col in enumerate((t["from"], t["to"])):
                 ground.setdefault(tuple(col), []).extend(_push_ways(t, end, d["strengths"]))
+                met_by.setdefault(tuple(col), []).extend(joints.meets(t, [0], _sides(t, end), d["strengths"], d["meets"]))
     if grow and not last:  # columns depend on the beams, so settle those first
         return r, parts, grow
-    short = _short(r)
+    short, r["joints"] = _short(r), []
     for c in r["columns"]:
         met = [_beam_strength(c, on) for on in ((ends, ground) if len(c["storeys"]) > 1 else (ground,))] if c["send"]["ductile"] else [(0.0, 0.0)]
         strong = [max(v) for v in zip(*met)]
@@ -1095,7 +1174,8 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         if max(strong) and c["b"] != c["D"]:  # each way has its own strength then
             joint |= {f"beamStrength{k}": max(round(v, 1), 1.0) for k, v in zip("XY", strong)}
         forms, storeys = ([{**form, **joint} for form in _column_forms(b, r, c, every)] for every in (False, True))
-        form, d = _column_design(forms, clock, storeys)
+        near = met_by.get(tuple(c["at"]), [])
+        form, d, meet = _with_joint(b, r, c, near, forms, storeys, clock)
         if c["id"] in short and c["send"]["ductile"]:
             d = _close_ties(d)
         if add("column", c["id"], c["mine"], d, form, f"{c['b']} × {c['D']} mm") and c["size"] < 900:
@@ -1108,6 +1188,7 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         size = next((x["text"].split(" mm")[0] + " mm" for x in f["bars"] if x["label"] == "Size"), "")
         parts.append({"id": f"{c['id']}/f", "kind": "footing", "mine": False, "send": foot, "size": size, **f,
                       **({} if hand else {"verdict": "DETAILING REQUIRED", "reason": f"Column {c['id']} must pass first, because its footing takes over the column's forces."})})
+        r["joints"].append(meet)
     if not grow or last:
         parts = _footings(b, r, parts, clock, joins)
     if not grow and (r["frame"]["sway"]["drift"] > frame.DRIFT_LIMIT or r["frame"]["sway"]["wind"]["sway"] > frame.wind.SWAY_LIMIT):  # strong enough, but it moves too far sideways
@@ -1278,6 +1359,7 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
     r["groundView"] = ground_view.view(b, r)
     r["bearing"] = bearing.building(b, r, parts)
     r["whole"] = whole.look(b, r, parts, building._heights(b))
+    r["basis"] = basis.look(b, r)
     r["quantities"]["earth"] = quantities.earth(b, r, parts)
     return {"done": True, "loads": r, "parts": parts, "todo": _todo(b, r, parts)}
 
@@ -1428,6 +1510,7 @@ def _todo(b, r, parts) -> list[dict[str, Any]]:
         _sway_todo(r["frame"]["sway"]),
         _wind_todo(r["frame"]["sway"]),
         whole.todo(r["whole"]),
+        *([joints.todo(r["joints"], b["zone"])] if r["joints"] else []),
         *([] if r["lifts"] or len(r["tall"]) < 2 else [{"name": "Lift", "done": False, "text": "None on the plan. If the building will have one, add it with the Lift tool."}]),
         {"name": "Loads not counted yet", "done": False,
          "text": "Solar panels, a room or garden on the roof, heavy machines, and earth against the walls of a basement. If your building has them, they must be added before it is built."},

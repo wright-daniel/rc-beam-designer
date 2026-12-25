@@ -92,3 +92,20 @@ def test_the_service_answers_in_turns():
     while not building_service.design_response({**BASE, "floors": 5, "feet": "soil", "seconds": 0.05})["done"]:
         turns += 1
         assert turns < 400
+
+
+def test_the_picture_shows_the_feet_that_turn():
+    d = building_design.design(BASE)
+    got = soft_soil.look(BASE, d)
+    held, soft = got["picture"]["held"], got["picture"]["soft"]
+    softest = max(got["cases"], key=lambda c: c["roof"])
+    under = next(s for s in soft_soil.springs(BASE, d) if s["times"] == softest["times"])
+    for way in ("x", "y"):
+        assert "feet" not in held[way] and abs(soft[way]["floors"][-1][way == "y"]) > abs(held[way]["floors"][-1][way == "y"])
+        feet = soft[way]["feet"]
+        assert set(feet) == {c["id"] for c in d["loads"]["columns"]}
+        # The soil takes up what the earthquake lifts and presses: the forces under all feet balance.
+        lifted = [feet[c][way][0] * k for c, (k, _) in under[way].items()]
+        assert max(map(abs, lifted)) > 0.1 and abs(sum(lifted)) < 0.02 * sum(map(abs, lifted))
+    top = max(p["soft"] for p in got["most"] + got["over"])
+    assert max(u["use"] for u in got["uses"].values()) >= top

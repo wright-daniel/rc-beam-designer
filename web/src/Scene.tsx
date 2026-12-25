@@ -17,8 +17,11 @@ const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, extra: 0xc9a13b, balcony: 0x
 /** What the 3D view shows: everything, the frame, what is in the ground, or only what needs attention. */
 export type View3d = 'all' | 'frame' | 'ground' | 'problems'
 
-/** The building in an earthquake: its calculated shape both ways, the push on each floor in kN, and the moving picture. */
-export interface Shake { x: { picture: Picture; push: number[] }; y: { picture: Picture; push: number[] }; motion: Motion }
+/** The outline of the building in the other case. */
+export const BESIDE = 0x3f7fe0
+/** The building in an earthquake: its calculated shape both ways, the push on each floor in kN, and the moving picture.
+ *  beside: another shape for the pale outline, which then moves too; without it the outline stands still. */
+export interface Shake { x: { picture: Picture; push: number[] }; y: { picture: Picture; push: number[] }; motion: Motion; beside?: Record<'x' | 'y', Picture> }
 
 interface View { scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; draw: () => void; model: THREE.Group; size: string; materials: Map<string, THREE.Material>; bending: THREE.Mesh[]; pushes: Record<'x' | 'y', THREE.Group[]> | null }
 
@@ -393,7 +396,8 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
         for (const [a, b, c, d] of st ? floorLeft(st, X, Y) : [[X[i], Y[j], X[p + 1], Y[q + 1]]]) add([c - a, slab, d - b], [(a + c) / 2, tops[on] - slab / 2, (b + d) / 2], parts ? pale(tint(COLOURS.slab, 'slab', s.id)) : on === level ? COLOURS.floor : COLOURS.slab, on, { kind: 'slab', id: s.id }, on === level ? 0.95 : 0.6)
       }
     }
-    const moves = shake ? [bender(shake.x.picture, tops, footDepth), bender(shake.y.picture, tops, footDepth)] : null
+    const where = new Map((loads?.columns ?? []).map((c) => [c.id, [X[c.at[0]], Y[c.at[1]]] as [number, number]]))
+    const moves = shake ? [bender(shake.x.picture, tops, footDepth, where), bender(shake.y.picture, tops, footDepth, where)] : null
     const bending: THREE.Mesh[] = []
     /** Its own size does not count the bending, so nothing may be left out because of it. */
     const free = (mesh: THREE.Mesh) => { mesh.frustumCulled = false; mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4); mesh.geometry.boundingBox = null; bending.push(mesh) }
@@ -407,7 +411,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
         free(mesh)
       }
     }
-    const still: THREE.Matrix4[] = []
+    const still: THREE.Matrix4[] = [], stillBent: Bent[] = []
     for (const { material, at, items, bent } of boxes.values()) {
       if (moves) {
         const { g, owner } = bendable(at, bent, [W / 2, D / 2], moves)
@@ -415,7 +419,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
         mesh.userData = { items, owner, level: 1 }
         free(mesh)
         v.model.add(mesh)
-        at.forEach((m, k) => { if (bent[k].kind === 'column' || bent[k].kind === 'beam') still.push(m) })
+        at.forEach((m, k) => { if (bent[k].kind === 'column' || bent[k].kind === 'beam') { still.push(m); stillBent.push(bent[k]) } })
         continue
       }
       const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, at.length)
@@ -426,10 +430,17 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     v.bending = bending
     v.pushes = null
     if (shake && show !== 'ground') {
-      // The frame where it stands, pale, to see the movement against.
-      const ghost = new THREE.InstancedMesh(new THREE.BoxGeometry(), kept('ghost', () => new THREE.MeshLambertMaterial({ color: COLOURS.ghost, transparent: true, opacity: 0.16, depthWrite: false })), still.length)
-      still.forEach((m, k) => ghost.setMatrixAt(k, m))
-      v.model.add(ghost)
+      // The frame where it stands, or as it moves in the other case, pale, to see the movement against.
+      if (shake.beside) {
+        const look = kept('beside', () => new THREE.MeshLambertMaterial({ color: BESIDE, transparent: true, opacity: 0.45, depthWrite: false }))
+        const other = new THREE.Mesh(bendable(still, stillBent, [W / 2, D / 2], [bender(shake.beside.x, tops, footDepth), bender(shake.beside.y, tops, footDepth)]).g, look)
+        free(other)
+        v.model.add(other)
+      } else {
+        const ghost = new THREE.InstancedMesh(new THREE.BoxGeometry(), kept('ghost', () => new THREE.MeshLambertMaterial({ color: COLOURS.ghost, transparent: true, opacity: 0.16, depthWrite: false })), still.length)
+        still.forEach((m, k) => ghost.setMatrixAt(k, m))
+        v.model.add(ghost)
+      }
       // An arrow for the push on every floor, as long as the push is large.
       const red = kept('push', () => new THREE.MeshBasicMaterial({ color: COLOURS.push, depthTest: false, transparent: true, opacity: 0.85 }))
       v.pushes = { x: [], y: [] }

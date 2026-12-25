@@ -1,0 +1,101 @@
+"""
+basis.py
+
+What a building design rests on: every value that decides it and where it came
+from, and the edition of each standard with what is still to be confirmed.
+Nothing is worked out here; the values are those the design used.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import bearing
+import borehole
+import building
+import earthquake as quake
+import frame
+import foundations
+import joints
+import whole
+import wind
+
+FROM = {"report": "Soil report", "input": "Your input", "worked": "Worked out", "code": "Indian Standard", "assumed": "Assumed by the app"}
+SOIL, STRUCTURE = "soil engineer", "structural engineer"
+ZONES = {"II": "II (low)", "III": "III (moderate)", "IV": "IV (high)", "V": "V (very high)"}
+
+# (what is checked, standard and edition, status, note). Read: the clause was read from the printed standard.
+CODES = [
+    ("Strength, cracks, bars and cover of all concrete parts", "IS 456:2000", "checked", "Compared with worked examples and hand sums in the tests."),
+    ("Earthquake push and movement", "IS 1893 (Part 1):2016", "confirm", "Only the 2002 edition was read from the print. The 2016 limits come from secondary sources."),
+    ("Earthquake detailing", "IS 13920:2016", "confirm", "Only the 1993 edition was read from the print. The joints were compared with a worked example of IIT Gandhinagar."),
+    ("Live loads", "IS 875 (Part 2):1987", "confirm", "The values should be compared with the print."),
+    ("Wind", "IS 875 (Part 3):2015", "confirm", "The tables should be compared with the print."),
+    ("Safe pressure and sinking limits of soil", "IS 6403:1981, IS 1904:1986", "checked", "The safety factor and the values between the tables are for a soil engineer."),
+    ("Sinking", "IS 8009 (Parts 1 and 2)", "confirm", "The figures were read from the print. The stiffness of clay and sand from the N value is an estimate."),
+    ("Piles", "IS 2911 (Part 1/Sec 2):2010", "confirm", "The strength was read from the print. A load test on site must confirm it."),
+]
+STATUS = {"checked": "Compared", "confirm": "To confirm"}
+
+
+def rows(b: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
+    """b: the building as entered. r: the loads of its design."""
+    out: list[dict[str, Any]] = []
+
+    def add(group, what, value, source, note="", ask=None):
+        out.append({"group": group, "what": what, "value": value, "from": source, "note": note, "ask": ask})
+
+    ground, sway = r["ground"], r["frame"]["sway"]
+    typed = lambda *names: "input" if all(b.get(k) is not None for k in names) else "assumed"  # noqa: E731
+
+    name, live = building.USES[b["use"]]
+    add("Loads", "People and furniture on the floors", f"{live:g} kN/m² ({name.lower()})", "code", "IS 875 (Part 2) Table 1, for the use you chose.")
+    add("Loads", "People on the roof", f"{building.ROOF_LIVE:g} kN/m²", "code", "IS 875 (Part 2) Table 2, a roof people can walk on.")
+    add("Loads", "Floor finish, and finish with waterproofing on the roof", f"{building.FINISH:g} and {building.ROOF_FINISH:g} kN/m²", "assumed", "Thick stone, or a garden on the roof, weighs more.", STRUCTURE)
+    add("Loads", "Weight of reinforced concrete", f"{building.CONCRETE:g} kN/m³", "code", "IS 456 Cl. 19.2.1.")
+    kind, density, out_mm, in_mm = building.WALLS[b["walls"]]
+    if density:
+        add("Loads", "Outer walls", f"{kind.lower()}, {b.get('wallOut') or out_mm:g} mm", typed("wallOut"), f"{density:g} kN/m³ and plaster on both faces. Doors and windows are not taken off.")
+        inner = b.get("inner") or "beams"
+        how = {"beams": "on every inner beam", "none": "none, an open hall", "usual": "a usual number, spread over the floors", "many": "many, spread over the floors"}.get(inner) or f"{float(inner):g} m of wall for each m² of floor"
+        add("Loads", "Inner walls", how if inner == "none" else f"{b.get('wallIn') or in_mm:g} mm, {how}", "input" if b.get("inner") else "assumed", "" if inner == "none" else "Weight only. Walls are never counted as strength.")
+    add("Loads", "Wall round the roof", f"{r['parapet']:g} m high", "assumed")
+    if r["balconies"]:
+        add("Loads", "Balconies", f"{building.BALCONY_LIVE:g} kN/m² and a railing of {building.RAILING:g} kN/m", "code", "IS 875 (Part 2) for the people; the railing is assumed.")
+
+    for key, what, usual, mark in (("fck", "Concrete", building.FCK, "M"), ("fy", "Steel", building.FY, "Fe")):
+        add("Materials", what, f"{mark}{b.get(key) or usual:g}", typed(key))
+    add("Materials", "Concrete over the bars", f"slabs 20, beams {joints.BEAM_COVER}, columns {joints.COVER}, footings 50 mm", "assumed", "For ordinary surroundings (IS 456 Table 16). Near the sea or in harsh soil it must be more.", STRUCTURE)
+
+    source = {"report": "report", "own": "input", "layers": "worked", "assumed": "assumed"}[ground["source"]]
+    add("Soil", "Safe soil pressure", f"{ground['sbc']:g} kN/m²", source, ground["why"] or ("Typed as the value of a soil report." if source == "report" else "Entered without a soil report."), None if source == "report" else SOIL)
+    add("Soil", "Kind of soil", ground["name"], "input" if ground["kind"] not in (None, "unknown") else "assumed", "", None if ground["kind"] not in (None, "unknown") else SOIL)
+    wet = borehole.highest(b)
+    add("Soil", "Water in the ground", f"{wet:g} m deep" if wet is not None else "not given", "input" if wet is not None else "assumed", "" if wet is not None else "Taken as below the footings.", None if wet is not None else SOIL)
+    add("Soil", "Underside of the footings", f"{r['footDepth']:g} m below the ground", typed("footDepth"), f"On {foundations.BED * 1000:.0f} mm of plain concrete.")
+    if ground["source"] == "layers":
+        add("Soil", "Safety factor on the strength of the soil", f"{bearing.SAFETY:g}", "assumed", "2.5 to 3 is usual. IS 6403 gives no number.", SOIL)
+    if r.get("piles"):
+        given = b.get("pileSafe") is not None
+        add("Soil", "Load one pile can carry", f"{b['pileSafe']:g} kN" if given else "from the soil values here", "input" if given else "worked", "A load test on site must confirm it.", SOIL)
+    add("Soil", "Feet of the columns", "on soil that gives way a little" if b.get("feet") == "soil" else "held firmly", "input" if b.get("feet") == "soil" else "assumed",
+        f"Springs of {frame.STIFF_SOIL:g} times the safe pressure, once half and once twice as stiff." if b.get("feet") == "soil" else "The view \"If the soil gives way\" shows what changes.", SOIL if b.get("feet") == "soil" else None)
+    add("Soil", "Friction under the footings", f"{whole.FRICTION:g}", "assumed", "Only for sliding of the whole building.", SOIL)
+
+    ductile = b["zone"] != "II"
+    add("Earthquake and wind", "Earthquake zone", ZONES[b["zone"]], "input", f"Zone factor {quake.ZONE_FACTOR[b['zone']]:g}, IS 1893 Table 3.")
+    add("Earthquake and wind", "Soil class in an earthquake", ground["soil"], "worked" if b["soil"] == "auto" else "input", "From the kind of soil or the layers." if b["soil"] == "auto" else "", SOIL if b["soil"] == "auto" else None)
+    add("Earthquake and wind", "Importance", f"{r['importance']:g}", "code", "IS 1893 Table 8, for the use of the building.")
+    add("Earthquake and wind", "Force lowered because the bars can stretch", f"{quake.RESPONSE_REDUCTION if ductile else frame.ORDINARY:g} times", "code",
+        "IS 1893 Table 9, for a frame " + ("built with the close ties and stirrups of IS 13920. Without them on site, this does not hold." if ductile else "without earthquake detailing, which zone II allows."), STRUCTURE)
+    add("Earthquake and wind", "Cracked concrete", f"beams {frame.BEAM_CRACKED:.0%}, columns {frame.COLUMN_CRACKED:.0%} of their full stiffness", "code", "IS 1893 Cl. 6.4.3.")
+    blow = sway["wind"]
+    add("Earthquake and wind", "Wind speed", f"{blow['basic']:g} m/s", "assumed" if blow["assumed"] else "input", "No place was given." if blow["assumed"] else "", STRUCTURE if blow["assumed"] else None)
+    add("Earthquake and wind", "Shape of the land", f"{wind.SITES[blow['site']].lower()}, flat", "input", "On a hill the wind is stronger.")
+    return out
+
+
+def look(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
+    piled = bool(r.get("piles"))
+    codes = [{"what": a, "code": c, "status": s, "note": n} for a, c, s, n in CODES if piled or a != "Piles"]
+    return {"rows": rows(b, r), "codes": codes}
