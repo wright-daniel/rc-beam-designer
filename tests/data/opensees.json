@@ -121,6 +121,82 @@
      "count": 68,
      "low": 5
     }
+   },
+   "steadyFloorByFloor": {
+    "hogging": {
+     "least": 0.9793,
+     "most": 1.0377,
+     "middle": 0.9954,
+     "largestApp": 42.281,
+     "largestOpenSees": 43.079,
+     "count": 68,
+     "low": 0
+    },
+    "sagging": {
+     "least": 0.9576,
+     "most": 1.022,
+     "middle": 0.9934,
+     "largestApp": 37.102,
+     "largestOpenSees": 37.888,
+     "count": 68,
+     "low": 0
+    },
+    "hoggingDesign": {
+     "least": 1.015,
+     "most": 1.4652,
+     "middle": 1.2211,
+     "largestApp": 50.55,
+     "largestOpenSees": 43.079,
+     "count": 68,
+     "low": 0
+    },
+    "saggingDesign": {
+     "least": 0.9576,
+     "most": 1.0271,
+     "middle": 0.9947,
+     "largestApp": 37.18,
+     "largestOpenSees": 37.888,
+     "count": 68,
+     "low": 0
+    }
+   },
+   "steadyLeaning": {
+    "hogging": {
+     "least": 0.9756,
+     "most": 1.0345,
+     "middle": 0.9932,
+     "largestApp": 42.281,
+     "largestOpenSees": 43.142,
+     "count": 68,
+     "low": 0
+    },
+    "sagging": {
+     "least": 0.9576,
+     "most": 1.0212,
+     "middle": 0.9929,
+     "largestApp": 37.102,
+     "largestOpenSees": 37.9,
+     "count": 68,
+     "low": 0
+    },
+    "hoggingDesign": {
+     "least": 1.0135,
+     "most": 1.4607,
+     "middle": 1.2172,
+     "largestApp": 50.55,
+     "largestOpenSees": 43.142,
+     "count": 68,
+     "low": 0
+    },
+    "saggingDesign": {
+     "least": 0.9576,
+     "most": 1.0263,
+     "middle": 0.9938,
+     "largestApp": 37.18,
+     "largestOpenSees": 37.9,
+     "count": 68,
+     "low": 0
+    }
    }
   },
   "Uneven spans, 5 floors, zone V": {
@@ -242,6 +318,82 @@
      "largestOpenSees": 66.763,
      "count": 68,
      "low": 0
+    }
+   },
+   "steadyFloorByFloor": {
+    "hogging": {
+     "least": 0.8974,
+     "most": 1.0711,
+     "middle": 0.9822,
+     "largestApp": 70.805,
+     "largestOpenSees": 71.026,
+     "count": 83,
+     "low": 12
+    },
+    "sagging": {
+     "least": 0.9521,
+     "most": 1.0204,
+     "middle": 0.9866,
+     "largestApp": 68.511,
+     "largestOpenSees": 71.038,
+     "count": 68,
+     "low": 0
+    },
+    "hoggingDesign": {
+     "least": 0.9864,
+     "most": 1.6084,
+     "middle": 1.1913,
+     "largestApp": 70.805,
+     "largestOpenSees": 71.026,
+     "count": 83,
+     "low": 0
+    },
+    "saggingDesign": {
+     "least": 0.9521,
+     "most": 1.0274,
+     "middle": 0.9866,
+     "largestApp": 68.511,
+     "largestOpenSees": 71.038,
+     "count": 68,
+     "low": 0
+    }
+   },
+   "steadyLeaning": {
+    "hogging": {
+     "least": 0.8743,
+     "most": 1.0897,
+     "middle": 0.9854,
+     "largestApp": 70.805,
+     "largestOpenSees": 69.988,
+     "count": 83,
+     "low": 20
+    },
+    "sagging": {
+     "least": 0.9395,
+     "most": 1.0225,
+     "middle": 0.9881,
+     "largestApp": 68.511,
+     "largestOpenSees": 71.197,
+     "count": 68,
+     "low": 2
+    },
+    "hoggingDesign": {
+     "least": 1.001,
+     "most": 1.5711,
+     "middle": 1.172,
+     "largestApp": 70.805,
+     "largestOpenSees": 69.988,
+     "count": 83,
+     "low": 0
+    },
+    "saggingDesign": {
+     "least": 0.9395,
+     "most": 1.0295,
+     "middle": 0.9881,
+     "largestApp": 68.511,
+     "largestOpenSees": 71.197,
+     "count": 68,
+     "low": 2
     }
    }
   },
@@ -373,6 +525,82 @@
      "largestApp": 50.392,
      "largestOpenSees": 49.606,
      "count": 60,
+     "low": 0
+    }
+   },
+   "steadyFloorByFloor": {
+    "hogging": {
+     "least": 0.9371,
+     "most": 1.0354,
+     "middle": 0.9965,
+     "largestApp": 61.026,
+     "largestOpenSees": 61.696,
+     "count": 59,
+     "low": 1
+    },
+    "sagging": {
+     "least": 0.9686,
+     "most": 1.0583,
+     "middle": 0.9959,
+     "largestApp": 50.996,
+     "largestOpenSees": 52.189,
+     "count": 58,
+     "low": 0
+    },
+    "hoggingDesign": {
+     "least": 0.9371,
+     "most": 1.2453,
+     "middle": 1.088,
+     "largestApp": 67.012,
+     "largestOpenSees": 61.696,
+     "count": 59,
+     "low": 1
+    },
+    "saggingDesign": {
+     "least": 0.9686,
+     "most": 1.0583,
+     "middle": 1.0001,
+     "largestApp": 50.996,
+     "largestOpenSees": 52.189,
+     "count": 58,
+     "low": 0
+    }
+   },
+   "steadyLeaning": {
+    "hogging": {
+     "least": 0.9191,
+     "most": 1.0367,
+     "middle": 0.9912,
+     "largestApp": 61.026,
+     "largestOpenSees": 62.042,
+     "count": 59,
+     "low": 1
+    },
+    "sagging": {
+     "least": 0.969,
+     "most": 1.0583,
+     "middle": 0.9959,
+     "largestApp": 50.996,
+     "largestOpenSees": 52.294,
+     "count": 58,
+     "low": 0
+    },
+    "hoggingDesign": {
+     "least": 0.9191,
+     "most": 1.2468,
+     "middle": 1.0859,
+     "largestApp": 67.012,
+     "largestOpenSees": 62.042,
+     "count": 59,
+     "low": 1
+    },
+    "saggingDesign": {
+     "least": 0.969,
+     "most": 1.0583,
+     "middle": 0.9999,
+     "largestApp": 50.996,
+     "largestOpenSees": 52.294,
+     "count": 58,
      "low": 0
     }
    }
@@ -520,6 +748,82 @@
      "count": 48,
      "low": 0
     }
+   },
+   "steadyFloorByFloor": {
+    "hogging": {
+     "least": 0.939,
+     "most": 1.1314,
+     "middle": 0.9964,
+     "largestApp": 83.346,
+     "largestOpenSees": 87.065,
+     "count": 48,
+     "low": 1
+    },
+    "sagging": {
+     "least": 0.9512,
+     "most": 1.0225,
+     "middle": 0.9953,
+     "largestApp": 85.468,
+     "largestOpenSees": 85.949,
+     "count": 47,
+     "low": 0
+    },
+    "hoggingDesign": {
+     "least": 0.9573,
+     "most": 1.7879,
+     "middle": 1.1979,
+     "largestApp": 86.978,
+     "largestOpenSees": 87.065,
+     "count": 48,
+     "low": 0
+    },
+    "saggingDesign": {
+     "least": 0.9512,
+     "most": 1.0686,
+     "middle": 0.9992,
+     "largestApp": 85.468,
+     "largestOpenSees": 85.949,
+     "count": 47,
+     "low": 0
+    }
+   },
+   "steadyLeaning": {
+    "hogging": {
+     "least": 0.7182,
+     "most": 1.2475,
+     "middle": 0.9982,
+     "largestApp": 83.346,
+     "largestOpenSees": 75.805,
+     "count": 48,
+     "low": 14
+    },
+    "sagging": {
+     "least": 0.9238,
+     "most": 1.073,
+     "middle": 0.9948,
+     "largestApp": 85.468,
+     "largestOpenSees": 86.237,
+     "count": 47,
+     "low": 6
+    },
+    "hoggingDesign": {
+     "least": 0.8606,
+     "most": 1.8031,
+     "middle": 1.1992,
+     "largestApp": 86.978,
+     "largestOpenSees": 75.805,
+     "count": 48,
+     "low": 11
+    },
+    "saggingDesign": {
+     "least": 0.9521,
+     "most": 1.073,
+     "middle": 0.995,
+     "largestApp": 85.468,
+     "largestOpenSees": 86.237,
+     "count": 47,
+     "low": 0
+    }
    }
   },
   "Hard soil, 8 floors, zone III": {
@@ -639,6 +943,82 @@
      "middle": 1.0196,
      "largestApp": 67.688,
      "largestOpenSees": 66.829,
+     "count": 136,
+     "low": 0
+    }
+   },
+   "steadyFloorByFloor": {
+    "hogging": {
+     "least": 0.9018,
+     "most": 1.1111,
+     "middle": 0.9933,
+     "largestApp": 89.049,
+     "largestOpenSees": 90.443,
+     "count": 136,
+     "low": 8
+    },
+    "sagging": {
+     "least": 0.9524,
+     "most": 1.0166,
+     "middle": 0.9953,
+     "largestApp": 68.203,
+     "largestOpenSees": 70.229,
+     "count": 136,
+     "low": 0
+    },
+    "hoggingDesign": {
+     "least": 0.9609,
+     "most": 1.497,
+     "middle": 1.0918,
+     "largestApp": 89.049,
+     "largestOpenSees": 90.443,
+     "count": 136,
+     "low": 0
+    },
+    "saggingDesign": {
+     "least": 0.9524,
+     "most": 1.0204,
+     "middle": 0.9975,
+     "largestApp": 68.203,
+     "largestOpenSees": 70.229,
+     "count": 136,
+     "low": 0
+    }
+   },
+   "steadyLeaning": {
+    "hogging": {
+     "least": 0.8719,
+     "most": 1.0986,
+     "middle": 0.9948,
+     "largestApp": 89.049,
+     "largestOpenSees": 86.571,
+     "count": 136,
+     "low": 18
+    },
+    "sagging": {
+     "least": 0.9519,
+     "most": 1.0158,
+     "middle": 0.9924,
+     "largestApp": 68.203,
+     "largestOpenSees": 69.942,
+     "count": 136,
+     "low": 0
+    },
+    "hoggingDesign": {
+     "least": 0.8915,
+     "most": 1.4376,
+     "middle": 1.0536,
+     "largestApp": 89.049,
+     "largestOpenSees": 86.571,
+     "count": 136,
+     "low": 4
+    },
+    "saggingDesign": {
+     "least": 0.9519,
+     "most": 1.0196,
+     "middle": 0.995,
+     "largestApp": 68.203,
+     "largestOpenSees": 69.942,
      "count": 136,
      "low": 0
     }

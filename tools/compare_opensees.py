@@ -39,8 +39,9 @@ FACES = 1e-4  # torsion of the beams and columns is left out in frame.py, so it 
 class Model:
     """The building in OpenSees. Joints: (i, j, level); level -1 is the footing, 0 the plinth beam."""
 
-    def __init__(self, b, r, cracked: bool, stiff_columns: bool = False):
-        self.b, self.r = b, r
+    def __init__(self, b, r, cracked: bool, stiff_columns: bool = False, upto: int = 99, held: int = 0):
+        """upto: only the floors that stand when that floor is made. held: 1 if the floors cannot move sideways."""
+        self.b, self.r, self.held = b, r, held
         self.e = 5000 * math.sqrt(b.get("fck") or 25) * 1000
         self.x = [sum(b["xs"][:i]) for i in range(len(b["xs"]) + 1)]
         self.y = [sum(b["ys"][:j]) for j in range(len(b["ys"]) + 1)]
@@ -49,6 +50,7 @@ class Model:
             self.z.append(self.z[-1] + h)
         self.cols = {tuple(c["at"]): c for c in r["columns"]}
         self.top = {at: len(c["storeys"]) for at, c in self.cols.items()}
+        self.top = {at: min(n, upto) for at, n in self.top.items()}
         self.floors = max(self.top.values())
         self.beams = [m for m in r["beams"] if "from" in m and not m.get("slant")]
         self.plinths = [t for t in r["ties"] if t["kind"] == "plinth"]
@@ -75,6 +77,8 @@ class Model:
         for m in self.beams:
             for load in m["levels"]:
                 k = load["level"]
+                if k > upto:
+                    continue
                 self._add(("beam", m["id"], k), self.node[(*m["from"], k)], self.node[(*m["to"], k)], 1.0, bend, None, 2, m)
         for t in self.plinths:
             self._add(("beam", t["id"], 0), self.node[(*t["from"], 0)], self.node[(*t["to"], 0)], 1000.0, bend, None, 2, t)
@@ -102,19 +106,21 @@ class Model:
             turn = sum(w * ((self.x[at[0]] - cx) ** 2 + (self.y[at[1]] - cy) ** 2) for at, w in rows)
             tag = 100000 + k
             ops.node(tag, cx, cy, self.z[k])
-            ops.fix(tag, 0, 0, 1, 1, 1, 0)
+            ops.fix(tag, self.held, self.held, 1, 1, 1, self.held)
             ops.mass(tag, total / 9.81, total / 9.81, 0.0, 0.0, 0.0, turn / 9.81)
             ops.rigidDiaphragm(3, tag, *(self.node[(*at, k)] for at, _ in rows))
             self.weight.append(total)
             self.centre.append((cx, cy))
             self.master.append(tag)
 
-    def solve(self, floors=None, spans=()):
+    def solve(self, floors=None, spans=(), joints=()):
         """floors: (along x, along y, turning) on the centre of every floor. spans: (part, even load, point loads). Gives moments and movements."""
         ops.timeSeries("Linear", 1)
         ops.pattern("Plain", 1, 1)
         for tag, (fx, fy, m) in zip(self.master, floors or []):
             ops.load(tag, fx, fy, 0.0, 0.0, 0.0, m)
+        for key, w in joints:
+            ops.load(self.node[key], 0.0, 0.0, -w, 0.0, 0.0, 0.0)
         for key, even, points, long in spans:
             ops.eleLoad("-ele", self.part[key], "-type", "-beamUniform", 0.0, -even)
             for p, at in points:
@@ -231,22 +237,65 @@ def compare(b):
             columns.append((c[own], max(mix(key, q) for key in keys for q in spots)))
         axial.append((c["axial"], max(mix(key, 0) for key in keys)))
     out["beamsQuake"], out["columnsQuake"], out["axialQuake"] = pick(beams), pick(columns), pick(axial)
-    out.update(steady(b, r, whole))
+    out.update(steady(b, r))
     return out
 
 
-def steady(b, r, whole):
-    """Dead and live load: hogging at the faces and sagging of every span, live load where it is worst. Full sections."""
+def sum_up(forces):
+    """The end forces of several loadings added up, for the parts that stood each time."""
     out = {}
-    for name, stiff in (("steady", False), ("steadyNoShortening", True)):
-        model = Model(b, r, cracked=False, stiff_columns=stiff)
+    for one in forces:
+        for key, v in one.items():
+            out[key] = [p + q for p, q in zip(out.get(key, [0.0] * 12), v)]
+    return out
+
+
+def floor_by_floor(b, r, beams, held):
+    """The dead load as it comes on a real building: every floor is made level on the floors that already stand, walls and finishes come when the frame is up."""
+    people = lambda row: building.ROOF_LIVE if row["roof"] else building.USES[b["use"]][1]  # noqa: E731
+    finish = lambda row: building.ROOF_FINISH if row["roof"] else building.FINISH  # noqa: E731
+
+    def loads(level, late):
+        spans, own = [], []
+        for m in beams:
+            for row in m["levels"]:
+                if level in (None, row["level"]):
+                    part = min((row["wall"] + row["live"] / m["span"] / people(row) * finish(row)) / (row["dead"] / m["span"]), 1.0)
+                    part = part if late else 1 - part
+                    spans.append((("beam", m["id"], row["level"]), part * (row["plainDead"] + row["own"]), [(part * p["dead"], p["at"]) for p in row["points"]], m["span"]))
+                    # The even load has the moment of the slab's triangles and is a little heavier than they are. The columns only get what is there.
+                    extra = part * ((row["plainDead"] + row["own"]) * m["span"] + sum(p["dead"] for p in row["points"]) - row["dead"]) / 2
+                    own += [((*m[end], row["level"]), -extra) for end in ("from", "to")]
+        own += [((*c["at"], one["level"]), next(x[2] for x in one["src"] if x[0] == "own")) for c in r["columns"] for one in c["storeys"] if level == one["level"]]
+        return {"spans": spans, "joints": own}
+
+    floors = max(len(c["storeys"]) for c in r["columns"])
+    runs = [Model(b, r, cracked=False, upto=k, held=held).solve(**loads(k, False))[1] for k in range(1, floors + 1)]
+    return sum_up([*runs, Model(b, r, cracked=False, held=held).solve(**loads(None, True))[1]])
+
+
+def steady(b, r):
+    """Dead and live load: hogging at the faces and sagging of every span, live load where it is worst. Full sections.
+    Columns that do not shorten, all weight put on the finished frame at once, and floor by floor: with floors that cannot move sideways, as in the
+    app, and with floors that are free to lean, as an uneven building does a little under its own weight."""
+    out = {}
+    shorten, ways = frame._shorten, frame._dead_ways
+    frame._shorten = lambda *a: {name: dict.fromkeys(shorten(*a)["dead"], 0.0) for name in ("dead", "live")}
+    held = frame.analyse(b, r, apart=True)
+    frame._shorten, frame._dead_ways = shorten, lambda s: [{**s, "dead": s["sunk"]}]
+    sunk = frame.analyse(b, r, apart=True)
+    frame._dead_ways = ways
+    for name, stiff in (("steady", False), ("steadyNoShortening", True), ("steadyFloorByFloor", False), ("steadyLeaning", False)):
+        staged, stay = name in ("steadyFloorByFloor", "steadyLeaning"), int(name == "steadyFloorByFloor")
+        model = Model(b, r, cracked=False, stiff_columns=stiff, held=stay)
         load_of = {(m["id"], row["level"]): row for m in model.beams for row in m["levels"]}
         dead = [(("beam", m["id"], row["level"]), row["plainDead"] + row["own"], [(p["dead"], p["at"]) for p in row["points"]], m["span"]) for m in model.beams for row in m["levels"]]
         dead += [(("beam", t["id"], 0), t["even"], [(p["dead"], p["at"]) for p in t["points"]], t["span"]) for t in model.plinths]
-        first = model.solve(spans=dead)[1]
         lives = {key: model.solve(spans=[(("beam", *key), row["plainLive"], [(p["live"], p["at"]) for p in row["points"]], next(m["span"] for m in model.beams if m["id"] == key[0]))])[1]
                  for key, row in load_of.items()}
+        first = floor_by_floor(b, r, model.beams, stay) if staged else model.solve(spans=dead)[1]
         hogs, sags = [], []
+        whole = sunk if staged else held
         for m in model.beams:
             L, n = m["span"], 0 if m["from"][1] == m["to"][1] else 1
             faces = [model.cols[tuple(m[end])]["bD"[n]] / 2000 for end in ("from", "to")]
@@ -262,12 +311,19 @@ def steady(b, r, whole):
                         return f[2] * x + f[4] - w * x * x / 2 - sum(p * (x - a) for p, a in points if a < x)  # noqa: B023
                     g = at(first, row["plainDead"] + row["own"], [(p["dead"], p["at"]) for p in row["points"]])
                     qs = [at(one, row["plainLive"] if k == key[1:] else 0.0, [(p["live"], p["at"]) for p in row["points"]] if k == key[1:] else []) for k, one in lives.items()]
+                    if staged:  # live load where it is worst on this floor, and on all of the other floors or on none
+                        qs = [q for k, q in zip(lives, qs) if k[1] == key[2]] + [sum(q for k, q in zip(lives, qs) if k[1] != key[2])]
                     sag = max(sag, 1.5 * (g + sum(q for q in qs if q > 0)))
                     hog = max(hog, -1.5 * (g + sum(q for q in qs if q < 0)))
                 ours = whole["apart"]["beams"][m["id"]][row["level"]]["steady"]
                 hogs.append((ours["hogging"][0], hog))
                 sags.append((ours["sagging"][0], sag))
         out[name] = {"hogging": pick(hogs), "sagging": pick(sags)}
+        if staged:
+            safe = frame.analyse(b, r, apart=True)["apart"]["beams"]  # what the app designs for, the worse of the two
+            spots = [(m["id"], row["level"]) for m in model.beams for row in m["levels"]]
+            for what, rows in (("hogging", hogs), ("sagging", sags)):
+                out[name][what + "Design"] = pick([(safe[one][level]["steady"][what][0], o) for (one, level), (_, o) in zip(spots, rows)])
     return out
 
 

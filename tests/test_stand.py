@@ -12,7 +12,7 @@ LIGHT = {"xs": [5], "ys": [3], "floors": 1, "storeyHeight": 3, "use": "home", "w
 
 
 def low(**k):
-    return {"dead": 200.0, "live": 40.0, "eqAxial": 30.0, "leanX": 1.0, "leanY": 1.0, "off": {"x": 1.0, "y": 1.0}, **k}
+    return {"dead": 200.0, "live": 40.0, "eqAxial": 30.0, "leanX": 1.0, "leanY": 1.0, "off": {"x": 1.0, "y": 1.0}, "moved": {"dead": 0.0, "live": 0.0}, **k}
 
 
 def push(**k):
@@ -95,3 +95,10 @@ def test_a_short_footing_leans_on_its_neighbours(monkeypatch):
     weak = [{**p, "forces": {**p["forces"], "axial": 0.0}} if p["kind"] == "tie" else dict(p) for p in r["parts"]]
     row = next(x for x in stand.look(HOUSE, loads, weak, big)["rows"] if x["id"] == "A1/f")
     assert row["with"] == 0 and row["state"] == "bad"
+
+
+def test_the_shortening_of_the_columns_never_makes_a_footing_look_heavier():
+    """The design has 200 kN, 30 of it only moved here by the shortening. And a column that gives 30 kN away holds 170."""
+    for moved in (30.0, -30.0):
+        one = low(eqAxial=0.0, moved={"dead": moved, "live": 0.0})
+        assert stand._slides(0.4, [one], [push()], 50.0)["down"] == pytest.approx(220)

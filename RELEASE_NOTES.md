@@ -2,6 +2,14 @@
 
 ---
 
+## Unreleased: columns that shorten under the weight
+
+- Columns get a little shorter under the building's weight, an inner one more than its neighbours, and that moves bending and load between them. `frame.py` now works that out floor by floor, as a building goes up, and every beam, column and footing is designed for the worse of with and without it.
+- Checked beside OpenSees, which built the same 5 buildings one floor after the other (`tools/compare_opensees.py`). Typical bending agrees within 2%; single places differ by -10% to +13%.
+- Shown in the whole-building checks and in the list of assumptions. Concrete and steel change by less than 1% on the buildings tried.
+- Left out: the small lean of an uneven building under its own weight, and plinth beams.
+- A beam whose bars only lack length to grip is tried with thinner bars before it is made bigger.
+
 ## Unreleased: Building page for home owners, students and engineers
 
 - One picture and one panel in four steps (Design, Explore, Improve, Review) instead of one long page. Everything that was there is still there; the deeper parts open when they are wanted.

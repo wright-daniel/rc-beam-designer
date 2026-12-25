@@ -70,13 +70,19 @@ def _cases(lows: list[dict[str, float]], push: list[dict[str, float]]) -> list[t
     own = lambda k, load: abs(sum(math.copysign(row[k + load], low["lean" + k.upper()]) for row, low in zip(push, lows)))  # noqa: E731
     out = []
     for live in (0.0, 1.0):
-        down = add(lows, "dead") + live * add(lows, "live")
+        down = min(add(rows, "dead") + live * add(rows, "live") for rows in _weights(lows))
         rest = {k: own(k, "Dead") + live * own(k, "Live") for k in "xy"}
         out.append(("steady", "x" if rest["x"] >= rest["y"] else "y", down, rest["x"], rest["y"]))
         for way in "xy":
             shake = {way: add(push, way + "Eq"), OTHER[way]: add(push, OTHER[way] + "With")}
             out.append(("push", way, down - _lift(lows, way), rest["x"] + shake["x"], rest["y"] + shake["y"]))
     return out
+
+
+def _weights(lows: list[dict[str, Any]]) -> tuple[list[dict[str, float]], list[dict[str, float]]]:
+    """The load of these columns without what their shortening moves between them, and with it. The design has the larger one of every column."""
+    none = [{k: low[k] - max(low["moved"][k], 0.0) for k in ("dead", "live")} for low in lows]
+    return none, [{k: max(row[k] + low["moved"][k], 0.0) for k in row} for row, low in zip(none, lows)]
 
 
 def _lift(lows: list[dict[str, Any]], way: str) -> float:
@@ -99,7 +105,7 @@ def _tips(p: dict[str, Any], low: dict[str, float], send: dict[str, Any], ground
     g = lambda k: float(send.get(k) or 0.0)  # noqa: E731
     rows = []
     for live in (0.0, 1.0):
-        down = g("pDead") + live * g("pLive") + ground
+        down = g("pDead") - abs(low["moved"]["dead"]) + live * (g("pLive") - abs(low["moved"]["live"])) + ground
         for way in "xy":
             rest = abs(g(f"m{way}Dead") + live * g(f"m{way}Live"))
             for kind, weight, m in (("steady", down, rest), ("push", down - low["eqAxial"], rest + g("eqM" + way))):

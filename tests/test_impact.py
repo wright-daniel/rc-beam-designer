@@ -59,7 +59,10 @@ def test_a_column_storey_by_hand():
     whole = design_column(asked)
     bend = x["actions"][0]
     assert bend["quake"]["use"] == pytest.approx(max(c["use"] for c in whole["cases"] if c["quake"]), rel=0.03)
-    assert bend["steady"]["use"] == pytest.approx(next(c["use"] for c in whole["cases"] if not c["quake"]), rel=0.03)
+    # Without an earthquake another storey can decide.
+    form = building_design._column_forms(BASE, d["loads"], next(c for c in d["loads"]["columns"] if c["id"] == x["id"]), every=True)[bend["steady"]["storey"] - 1]
+    asked = building_design.request("column", {**form, "beamStrength": "", "fixed": {k: p["holds"][k] for k in ("dia", "nx", "ny")}})
+    assert bend["steady"]["use"] == pytest.approx(next(c["use"] for c in design_column(asked)["cases"] if not c["quake"]), rel=0.03)
 
 
 def test_both_directions_and_more_shaking():

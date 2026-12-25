@@ -84,7 +84,7 @@ def test_every_joint_is_in_balance():
 
 
 def test_the_load_is_all_carried():
-    whole = lambda k, r, f: (sum(s[0][k] for s in f["columns"].values()), sum(c["storeys"][0][k] for c in r["columns"]))  # noqa: E731
+    whole = lambda k, r, f: (sum(s[0][k] - max(s[0]["moved"][k], 0) for s in f["columns"].values()), sum(c["storeys"][0][k] for c in r["columns"]))  # noqa: E731
     _, r, f = run(splits=[[0, 0, 2, "x", 0.4]])
     _, r2, f2 = run(goneColumns=[[1, 1, 1]])
     for k in ("dead", "live"):
