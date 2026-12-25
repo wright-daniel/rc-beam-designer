@@ -553,6 +553,9 @@ export interface Fixes {
   plans: FixPlan[]
 }
 
+/** Versions of a building that cost less and pass every check (thrift.py), cheapest first. passes: false if the building needs fixing first. */
+export interface Cheaper { tried: number; passes: boolean; plans: (FixPlan & { saved: number; quantities: Quantities })[] }
+
 export interface BuildingDesign { loads: BuildingLoads; parts: Part[]; todo: { name: string; done: boolean; text: string }[] }
 
 /** Cheaper sections that pass every check (suggestions.py). */
@@ -723,7 +726,7 @@ export class ApiError extends Error {
 /** True when the page runs the engine itself (the in-browser build) instead of calling the API. */
 export const IN_BROWSER = import.meta.env.VITE_ENGINE === 'browser'
 
-export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_design_wall' | 'rc_compare_walls' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_impact' | 'rc_soft_soil' | 'rc_rearrange' | 'rc_rehouse' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
+export type EngineCall = 'rc_design' | 'rc_design_slab' | 'rc_design_column' | 'rc_design_footing' | 'rc_design_wall' | 'rc_compare_walls' | 'rc_building' | 'rc_ideas' | 'rc_fixes' | 'rc_cheaper' | 'rc_impact' | 'rc_soft_soil' | 'rc_rearrange' | 'rc_rehouse' | 'rc_columns' | 'rc_design_building' | 'rc_part_advice' | 'rc_sketch' | 'rc_describe'
 
 async function inBrowser<T>(lane: Lane, fn: EngineCall, ...args: string[]): Promise<T> {
   const { callEngine } = await import('./engine')
@@ -783,6 +786,8 @@ export const isDesigned = (input: BuildingInput) => designs.has(JSON.stringify(i
 export interface FixProgress { tried: number; plan: Fixes['plan'] }
 export const findFixes = (input: BuildingInput, live: () => boolean, onTurn?: (p: FixProgress) => void) =>
   inSlices<Fixes, FixProgress>('building/fixes', 'rc_fixes', input, live, 'ahead', onTurn)
+export const findCheaper = (input: BuildingInput, live: () => boolean, onTurn?: (p: Cheaper) => void) =>
+  inSlices<Cheaper, Cheaper>('building/cheaper', 'rc_cheaper', input, live, 'ahead', onTurn)
 /** The stairs and lifts of one plan, in the nearest rooms of another that they fit; lost counts those that fit nowhere. */
 export const rehouse = (from: BuildingInput, to: Partial<BuildingInput>, shift: [number, number]) => ask<{ set: Partial<BuildingInput>; lost: number }>('building/rehouse', 'rc_rehouse', { from, to, shift })
 /** The same rooms with their columns set out again; null where that cannot be done. */

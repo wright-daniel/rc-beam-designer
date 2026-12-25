@@ -4,6 +4,7 @@ import { ApiError, buildingIdeas, buildingLoads, describeBuilding, designBuildin
 import type { BuildingDesign, BuildingInput, BuildingLoads, Fixes as Fixed, FixProgress, Idea, Impacts, Changes, Member, Part, ReportMeta, Sketched, Spacing } from './api'
 import { Checks, Legend } from './Checks'
 import { Fixes } from './Fixes'
+import { Cheaper } from './Cheaper'
 import { ColumnRange } from './ColumnRange'
 import { Layouts } from './Layouts'
 import { Stages } from './Stages'
@@ -906,6 +907,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
           {loads && (
             <section className="card ideas" id="suggestions">
               <h2>Suggestions</h2>
+              <Cheaper key={`cheaper ${key}`} input={() => toInput(form)} now={design ? priced(design) : null} price={(q) => estimate(q, form, todayText()).total} bad={bad}
+                onApply={(set, label) => { commit(label, fromEngine(set)); setPicked(null); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }} />
               <div className="idea" id="compare">
                 <h3>Compare other column layouts</h3>
                 <p>The same rooms with fewer or more columns, each designed in full. Sizes, extra beams and inner walls you placed by hand are worked out again if you use one.</p>

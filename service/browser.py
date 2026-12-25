@@ -64,6 +64,10 @@ def building_fixes(building_json: str) -> str:
     return _reply(building_service.fixes_response, building_json)
 
 
+def building_cheaper(building_json: str) -> str:
+    return _reply(building_service.cheaper_response, building_json)
+
+
 def rearrange_building(building_json: str) -> str:
     return _reply(building_service.rearrange_response, building_json)
 

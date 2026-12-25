@@ -1,0 +1,648 @@
+{
+ "program": "OpenSees 3.8.0",
+ "buildings": {
+  "Regular, 4 floors, zone IV": {
+   "input": {
+    "storeyHeight": 3,
+    "use": "home",
+    "walls": "brick",
+    "soil": "medium",
+    "sbc": 200,
+    "off": [],
+    "xs": [
+     4,
+     4,
+     4
+    ],
+    "ys": [
+     4,
+     4
+    ],
+    "floors": 4,
+    "zone": "IV"
+   },
+   "periods": [
+    [
+     0.9,
+     0.9
+    ],
+    [
+     0.87155,
+     0.87155
+    ],
+    [
+     0.82958,
+     0.8257
+    ]
+   ],
+   "shear": {
+    "x": [
+     329.429,
+     329.429
+    ],
+    "y": [
+     329.429,
+     329.429
+    ]
+   },
+   "drift": {
+    "x": [
+     0.0016266,
+     0.0016259
+    ],
+    "y": [
+     0.0018105,
+     0.0018093
+    ]
+   },
+   "beamsQuake": {
+    "least": 0.9987,
+    "most": 1.002,
+    "middle": 1.0001,
+    "largestApp": 70.824,
+    "largestOpenSees": 70.809,
+    "count": 102,
+    "low": 0
+   },
+   "columnsQuake": {
+    "least": 0.9945,
+    "most": 1.0012,
+    "middle": 1.0,
+    "largestApp": 70.263,
+    "largestOpenSees": 70.239,
+    "count": 80,
+    "low": 0
+   },
+   "axialQuake": {
+    "least": 1.0001,
+    "most": 1.0016,
+    "middle": 1.0011,
+    "largestApp": 97.726,
+    "largestOpenSees": 97.634,
+    "count": 20,
+    "low": 0
+   },
+   "steady": {
+    "hogging": {
+     "least": 0.9307,
+     "most": 1.5774,
+     "middle": 1.2237,
+     "largestApp": 50.55,
+     "largestOpenSees": 46.981,
+     "count": 68,
+     "low": 2
+    },
+    "sagging": {
+     "least": 0.7215,
+     "most": 1.0359,
+     "middle": 0.9818,
+     "largestApp": 37.18,
+     "largestOpenSees": 37.994,
+     "count": 68,
+     "low": 20
+    }
+   },
+   "steadyNoShortening": {
+    "hogging": {
+     "least": 0.9936,
+     "most": 1.0263,
+     "middle": 1.006,
+     "largestApp": 50.55,
+     "largestOpenSees": 49.917,
+     "count": 68,
+     "low": 0
+    },
+    "sagging": {
+     "least": 0.9406,
+     "most": 1.0443,
+     "middle": 1.0254,
+     "largestApp": 37.18,
+     "largestOpenSees": 36.488,
+     "count": 68,
+     "low": 5
+    }
+   }
+  },
+  "Uneven spans, 5 floors, zone V": {
+   "input": {
+    "storeyHeight": 3,
+    "use": "home",
+    "walls": "brick",
+    "soil": "soft",
+    "sbc": 200,
+    "off": [],
+    "xs": [
+     5,
+     3,
+     4.5
+    ],
+    "ys": [
+     4.5,
+     3.5
+    ],
+    "floors": 5,
+    "zone": "V"
+   },
+   "periods": [
+    [
+     0.80123,
+     0.80122
+    ],
+    [
+     0.76254,
+     0.76178
+    ],
+    [
+     0.73774,
+     0.73108
+    ]
+   ],
+   "shear": {
+    "x": [
+     727.374,
+     727.374
+    ],
+    "y": [
+     727.374,
+     727.374
+    ]
+   },
+   "drift": {
+    "x": [
+     0.0016335,
+     0.0016394
+    ],
+    "y": [
+     0.0018762,
+     0.0018643
+    ]
+   },
+   "beamsQuake": {
+    "least": 0.9872,
+    "most": 1.0109,
+    "middle": 1.0,
+    "largestApp": 182.677,
+    "largestOpenSees": 182.73,
+    "count": 128,
+    "low": 0
+   },
+   "columnsQuake": {
+    "least": 0.9962,
+    "most": 1.0087,
+    "middle": 1.0006,
+    "largestApp": 242.869,
+    "largestOpenSees": 243.427,
+    "count": 73,
+    "low": 0
+   },
+   "axialQuake": {
+    "least": 0.9864,
+    "most": 1.0172,
+    "middle": 1.0009,
+    "largestApp": 322.25,
+    "largestOpenSees": 323.609,
+    "count": 28,
+    "low": 0
+   },
+   "steady": {
+    "hogging": {
+     "least": 0.699,
+     "most": 1.5271,
+     "middle": 0.9864,
+     "largestApp": 65.973,
+     "largestOpenSees": 94.386,
+     "count": 83,
+     "low": 34
+    },
+    "sagging": {
+     "least": 0.6385,
+     "most": 1.051,
+     "middle": 0.9798,
+     "largestApp": 68.022,
+     "largestOpenSees": 68.266,
+     "count": 70,
+     "low": 28
+    }
+   },
+   "steadyNoShortening": {
+    "hogging": {
+     "least": 0.9467,
+     "most": 1.1544,
+     "middle": 0.9864,
+     "largestApp": 65.973,
+     "largestOpenSees": 69.689,
+     "count": 85,
+     "low": 5
+    },
+    "sagging": {
+     "least": 0.9942,
+     "most": 1.0647,
+     "middle": 1.0328,
+     "largestApp": 68.022,
+     "largestOpenSees": 66.763,
+     "count": 68,
+     "low": 0
+    }
+   }
+  },
+  "L shape, 3 floors, zone III": {
+   "input": {
+    "storeyHeight": 3,
+    "use": "home",
+    "walls": "brick",
+    "soil": "medium",
+    "sbc": 200,
+    "off": [
+     [
+      2,
+      1
+     ],
+     [
+      2,
+      2
+     ]
+    ],
+    "xs": [
+     4,
+     4.5,
+     4
+    ],
+    "ys": [
+     4,
+     4,
+     3.5
+    ],
+    "floors": 3,
+    "zone": "III"
+   },
+   "periods": [
+    [
+     0.8542,
+     0.8542
+    ],
+    [
+     0.8378,
+     0.83779
+    ],
+    [
+     0.78236,
+     0.78078
+    ]
+   ],
+   "shear": {
+    "x": [
+     182.26,
+     182.26
+    ],
+    "y": [
+     182.26,
+     182.26
+    ]
+   },
+   "drift": {
+    "x": [
+     0.0012131,
+     0.0012148
+    ],
+    "y": [
+     0.0013065,
+     0.0013061
+    ]
+   },
+   "beamsQuake": {
+    "least": 0.9951,
+    "most": 1.0055,
+    "middle": 1.0007,
+    "largestApp": 34.256,
+    "largestOpenSees": 34.377,
+    "count": 106,
+    "low": 0
+   },
+   "columnsQuake": {
+    "least": 0.995,
+    "most": 1.0051,
+    "middle": 0.9999,
+    "largestApp": 31.177,
+    "largestOpenSees": 31.112,
+    "count": 71,
+    "low": 0
+   },
+   "axialQuake": {
+    "least": 0.9929,
+    "most": 1.0302,
+    "middle": 1.0047,
+    "largestApp": 47.671,
+    "largestOpenSees": 47.456,
+    "count": 19,
+    "low": 0
+   },
+   "steady": {
+    "hogging": {
+     "least": 0.8194,
+     "most": 1.4113,
+     "middle": 1.1483,
+     "largestApp": 67.012,
+     "largestOpenSees": 60.174,
+     "count": 59,
+     "low": 2
+    },
+    "sagging": {
+     "least": 0.811,
+     "most": 1.0941,
+     "middle": 1.0115,
+     "largestApp": 50.392,
+     "largestOpenSees": 50.45,
+     "count": 59,
+     "low": 15
+    }
+   },
+   "steadyNoShortening": {
+    "hogging": {
+     "least": 0.8274,
+     "most": 1.0532,
+     "middle": 1.0085,
+     "largestApp": 67.012,
+     "largestOpenSees": 66.812,
+     "count": 59,
+     "low": 2
+    },
+    "sagging": {
+     "least": 0.9528,
+     "most": 1.0941,
+     "middle": 1.0218,
+     "largestApp": 50.392,
+     "largestOpenSees": 49.606,
+     "count": 60,
+     "low": 0
+    }
+   }
+  },
+  "Columns 230 x 450 and 600 x 300, tall ground floor, zone IV": {
+   "input": {
+    "storeyHeight": 3,
+    "use": "home",
+    "walls": "brick",
+    "soil": "medium",
+    "sbc": 200,
+    "off": [],
+    "xs": [
+     4,
+     5
+    ],
+    "ys": [
+     4,
+     4.5
+    ],
+    "floors": 4,
+    "zone": "IV",
+    "heights": [
+     [
+      1,
+      4.2
+     ]
+    ],
+    "sizes": {
+     "A1": [
+      230,
+      450
+     ],
+     "B1": [
+      230,
+      450
+     ],
+     "C1": [
+      230,
+      450
+     ],
+     "A3": [
+      600,
+      300
+     ]
+    }
+   },
+   "periods": [
+    [
+     1.10985,
+     1.10757
+    ],
+    [
+     0.92227,
+     0.92214
+    ],
+    [
+     0.83358,
+     0.83044
+    ]
+   ],
+   "shear": {
+    "x": [
+     286.345,
+     286.345
+    ],
+    "y": [
+     286.345,
+     286.345
+    ]
+   },
+   "drift": {
+    "x": [
+     0.0030778,
+     0.0030981
+    ],
+    "y": [
+     0.0018558,
+     0.0018544
+    ]
+   },
+   "beamsQuake": {
+    "least": 0.9779,
+    "most": 1.0091,
+    "middle": 0.9998,
+    "largestApp": 144.348,
+    "largestOpenSees": 144.383,
+    "count": 58,
+    "low": 0
+   },
+   "columnsQuake": {
+    "least": 0.9914,
+    "most": 1.0072,
+    "middle": 0.9994,
+    "largestApp": 180.212,
+    "largestOpenSees": 180.845,
+    "count": 33,
+    "low": 0
+   },
+   "axialQuake": {
+    "least": 0.9946,
+    "most": 1.0549,
+    "middle": 1.0049,
+    "largestApp": 154.004,
+    "largestOpenSees": 152.38,
+    "count": 17,
+    "low": 0
+   },
+   "steady": {
+    "hogging": {
+     "least": 0.7295,
+     "most": 2.0883,
+     "middle": 1.0814,
+     "largestApp": 86.978,
+     "largestOpenSees": 86.918,
+     "count": 46,
+     "low": 19
+    },
+    "sagging": {
+     "least": 0.5882,
+     "most": 1.0468,
+     "middle": 0.9973,
+     "largestApp": 76.835,
+     "largestOpenSees": 88.421,
+     "count": 47,
+     "low": 12
+    }
+   },
+   "steadyNoShortening": {
+    "hogging": {
+     "least": 0.911,
+     "most": 1.1365,
+     "middle": 1.0298,
+     "largestApp": 86.978,
+     "largestOpenSees": 87.185,
+     "count": 48,
+     "low": 4
+    },
+    "sagging": {
+     "least": 0.9988,
+     "most": 1.0515,
+     "middle": 1.021,
+     "largestApp": 76.835,
+     "largestOpenSees": 74.4,
+     "count": 48,
+     "low": 0
+    }
+   }
+  },
+  "Hard soil, 8 floors, zone III": {
+   "input": {
+    "storeyHeight": 3,
+    "use": "home",
+    "walls": "brick",
+    "soil": "hard",
+    "sbc": 200,
+    "off": [],
+    "xs": [
+     5,
+     5,
+     5
+    ],
+    "ys": [
+     5,
+     4
+    ],
+    "floors": 8,
+    "zone": "III"
+   },
+   "periods": [
+    [
+     1.60211,
+     1.60209
+    ],
+    [
+     1.522,
+     1.50851
+    ],
+    [
+     1.48191,
+     1.4743
+    ]
+   ],
+   "shear": {
+    "x": [
+     467.316,
+     467.316
+    ],
+    "y": [
+     361.981,
+     361.981
+    ]
+   },
+   "drift": {
+    "x": [
+     0.0013788,
+     0.0013905
+    ],
+    "y": [
+     0.0013116,
+     0.0013063
+    ]
+   },
+   "beamsQuake": {
+    "least": 0.9806,
+    "most": 1.0105,
+    "middle": 1.0019,
+    "largestApp": 82.787,
+    "largestOpenSees": 82.59,
+    "count": 238,
+    "low": 0
+   },
+   "columnsQuake": {
+    "least": 0.9856,
+    "most": 1.0105,
+    "middle": 1.0003,
+    "largestApp": 185.073,
+    "largestOpenSees": 184.842,
+    "count": 78,
+    "low": 0
+   },
+   "axialQuake": {
+    "least": 0.9992,
+    "most": 1.0137,
+    "middle": 1.0082,
+    "largestApp": 200.858,
+    "largestOpenSees": 199.675,
+    "count": 50,
+    "low": 0
+   },
+   "steady": {
+    "hogging": {
+     "least": 0.8316,
+     "most": 1.2863,
+     "middle": 0.9882,
+     "largestApp": 84.531,
+     "largestOpenSees": 91.188,
+     "count": 136,
+     "low": 46
+    },
+    "sagging": {
+     "least": 0.761,
+     "most": 1.0316,
+     "middle": 0.9887,
+     "largestApp": 67.688,
+     "largestOpenSees": 67.818,
+     "count": 136,
+     "low": 41
+    }
+   },
+   "steadyNoShortening": {
+    "hogging": {
+     "least": 0.9826,
+     "most": 1.0863,
+     "middle": 1.0119,
+     "largestApp": 84.531,
+     "largestOpenSees": 83.845,
+     "count": 136,
+     "low": 0
+    },
+    "sagging": {
+     "least": 0.9543,
+     "most": 1.0428,
+     "middle": 1.0196,
+     "largestApp": 67.688,
+     "largestOpenSees": 66.829,
+     "count": 136,
+     "low": 0
+    }
+   }
+  }
+ }
+}

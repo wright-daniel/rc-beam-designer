@@ -503,6 +503,11 @@ def building_fixes(payload: BuildingDesign) -> dict[str, Any]:
     return _call(building_service.fixes_response, payload.model_dump())
 
 
+@app.post("/api/building/cheaper")
+def building_cheaper(payload: BuildingDesign) -> dict[str, Any]:
+    return _call(building_service.cheaper_response, payload.model_dump())
+
+
 @app.post("/api/building/rearrange")
 def building_rearrange(payload: BuildingLayout) -> dict[str, Any]:
     return _call(building_service.rearrange_response, payload.model_dump())
