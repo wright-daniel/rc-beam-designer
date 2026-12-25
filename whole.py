@@ -23,8 +23,8 @@ What lies between the two editions is marked "look", what fails both "bad".
   count as swaying and frame.py raises the sideways forces by 1 / (1 - Q).
   Over 0.2 that sum is no longer good enough.
 - Sliding and falling over: safety 1.5 (IS 1904:1986 Cl. 17.1.1 and 17.2),
-  with a friction of 0.4 on the soil, assumed, and no help from the earth
-  beside the footings.
+  with the friction of stand.py for the kind of soil, assumed, and no help from
+  the earth beside the footings. Each footing by itself is in stand.py.
 
 Not looked at: floors with large holes, walls that make one side stiffer, and
 the building next door, except for the gap to leave to it.
@@ -37,8 +37,8 @@ from typing import Any
 
 import earthquake as quake
 import frame
+import stand
 
-FRICTION = 0.4
 SAFE = 1.5
 TOO_SOFT = 0.2
 WAY = {"x": "across the plan", "y": "down the plan"}
@@ -143,19 +143,19 @@ def _lean(sway) -> dict[str, str]:
     return _row("Leaning under its own weight", "bad" if q > TOO_SOFT else "ok", text, "IS 456 Annex E-2", "The building is too soft sideways. Use bigger columns or deeper beams.")
 
 
-def _stands(r, sway, size, deep) -> list[dict[str, str]]:
+def _stands(r, sway, size, deep, mu) -> list[dict[str, str]]:
     heights = [sum(r["tall"][:k + 1]) + deep for k in range(len(r["tall"]))]
     slide, fall = [], []
     for d, n in (("x", 0), ("y", 1)):
         one = sway["directions"][d]
         gust = sway["wind"]["directions"][d]["push"]
-        slide.append(FRICTION * one["weight"] / max(sum(one["push"]), sum(gust)))
+        slide.append(mu * one["weight"] / max(sum(one["push"]), sum(gust)))
         middle = one["middle"]
         arm = min(middle, size[n] - middle)
         fall.append(one["weight"] * arm / max(sum(f * h for f, h in zip(p, heights)) for p in (one["push"], gust)))
     piled = bool(r.get("piles"))
     first = _row("Sliding", "ok" if min(slide) >= SAFE or piled else "look", "The piles hold it sideways; they are checked one by one." if piled else
-                 f"{min(slide):.1f} times safe with a friction of {FRICTION:g} on the soil (assumed). At least {SAFE:g} is asked.", "IS 1904 Cl. 17.1.1",
+                 f"{min(slide):.1f} times safe with a friction of {mu:g} on the soil (assumed). At least {SAFE:g} is asked.", "IS 1904 Cl. 17.1.1",
                  "Deeper footings or beams in the ground help, because the earth beside them then holds too. That help is not counted here.")
     return [first, _row("Falling over", "ok" if min(fall) >= SAFE else "bad", f"{min(fall):.1f} times safe. At least {SAFE:g} is asked.", "IS 1904 Cl. 17.2", "The building is too narrow for its height. Make the plan wider.")]
 
@@ -174,7 +174,7 @@ def look(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]], heig
         fail = [p["id"] for p in columns if any(f["name"] == "Strong column" for f in p["fails"])]
         out.append(_row("Columns stronger than beams", "bad" if fail else "ok", f"{', '.join(fail[:5])}{' and more' if len(fail) > 5 else ''}: the beams are stronger, so the columns would give way first." if fail else
                         f"At all {len(columns)} columns the beams give way first, which keeps the building standing.", "IS 13920 Cl. 7.2.1", "Use bigger columns there, or smaller beams."))
-    out += _stands(r, sway, size, r["footDepth"])
+    out += _stands(r, sway, size, r["footDepth"], stand.friction(b))
     far = max(one["storeys"][-1]["far"] for one in ways.values())
     times = quake.RESPONSE_REDUCTION if b["zone"] != "II" else frame.ORDINARY
     out.append(_row("Gap to a building next door", "ok", f"Leave at least {math.ceil(times * far / 10) * 10:g} mm for this building, and as much again as the other one moves, so that they do not hit each other.", "IS 1893 Cl. 7.11.3"))

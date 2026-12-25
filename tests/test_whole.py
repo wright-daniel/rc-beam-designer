@@ -87,7 +87,7 @@ def test_sliding_and_falling_by_hand():
     sway = got["frame"]["sway"]
     push = max(max(sum(sway["directions"][d]["push"]), sum(sway["wind"]["directions"][d]["push"])) for d in "xy")
     text = next(x for x in got["whole"] if x["name"] == "Sliding")["text"]
-    assert text.startswith(f"{0.4 * sum(sway['weights']) / push:.1f} times")
+    assert text.startswith(f"{0.45 * sum(sway['weights']) / push:.1f} times")
     assert next(x for x in got["whole"] if x["name"] == "Falling over")["state"] == "ok"
 
 

@@ -17,7 +17,7 @@ import earthquake as quake
 import frame
 import foundations
 import joints
-import whole
+import stand
 import wind
 
 FROM = {"report": "Soil report", "input": "Your input", "worked": "Worked out", "code": "Indian Standard", "assumed": "Assumed by the app"}
@@ -80,7 +80,7 @@ def rows(b: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
         add("Soil", "Load one pile can carry", f"{b['pileSafe']:g} kN" if given else "from the soil values here", "input" if given else "worked", "A load test on site must confirm it.", SOIL)
     add("Soil", "Feet of the columns", "on soil that gives way a little" if b.get("feet") == "soil" else "held firmly", "input" if b.get("feet") == "soil" else "assumed",
         f"Springs of {frame.STIFF_SOIL:g} times the safe pressure, once half and once twice as stiff." if b.get("feet") == "soil" else "The view \"If the soil gives way\" shows what changes.", SOIL if b.get("feet") == "soil" else None)
-    add("Soil", "Friction under the footings", f"{whole.FRICTION:g}", "assumed", "Only for sliding of the whole building.", SOIL)
+    add("Soil", "Friction under the footings", f"{stand.friction(b):g}", "assumed", "For the kind of soil. Used for sliding of the footings and of the whole building.", SOIL)
 
     ductile = b["zone"] != "II"
     add("Earthquake and wind", "Earthquake zone", ZONES[b["zone"]], "input", f"Zone factor {quake.ZONE_FACTOR[b['zone']]:g}, IS 1893 Table 3.")

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import type { Basis, BuildingDesign, FrameAnalysis, Joint, Part, WholeCheck } from './api'
-import { SOURCES, STATUS } from './basis'
+import type { Basis, BuildingDesign, FrameAnalysis, Joint, Part, Standing, WholeCheck } from './api'
+import { SOURCES, STATUS, timesSafe } from './basis'
 import { floorName } from './grid'
 import { fmt } from './shared'
 import { shakes } from './shakes'
@@ -28,6 +28,27 @@ function Whole({ rows }: { rows: WholeCheck[] }) {
       {open.length > 0 && list(open)}
       <details><summary>{open.length ? `The ${rows.length - open.length} that are met` : 'See them'}</summary>{list(rows.filter((x) => x.state === 'ok'))}
         <p className="row-note">Limits from the 2002 edition of IS 1893, read from the print, and the stricter ones of 2016, which an engineer should confirm.</p></details>
+    </section>
+  )
+}
+
+/** Do the footings stay where they are. */
+function Stands({ stand }: { stand: Standing }) {
+  const { rows } = stand, bad = rows.filter((x) => x.state !== 'ok'), held = rows.filter((x) => x.with)
+  return (
+    <section className="shape-checks">
+      <h3>Can a footing slide or tip?</h3>
+      {rows.length === 0 ? <p className="row-note">{stand.by === 'piles' ? 'The piles hold the building sideways. Their push and pull are checked with each pile.' : 'One slab lies under everything, so it slides or tips only as a whole. That is in the list above.'}</p> : (
+        <>
+          <p className="row-note" role="status">{bad.length ? `${bad.length} of ${rows.length} footings can move: ${bad.slice(0, 6).map((x) => x.id.split('/')[0]).join(', ')}${bad.length > 6 ? ' and more' : ''}. Tap "Fix recommended issues" to look for a change that helps.` : `All ${rows.length} footings stay in place in an earthquake and in the wind.`}
+            {held.length > 0 && ` ${held.length} of them ${held.length === 1 ? 'is' : 'are'} held by the beams in the ground.`}</p>
+          <details open={bad.length > 0}><summary>Safety of each footing</summary>
+            <div className="table-wrap"><table><thead><tr><th>Footing</th><th className="num">Push (kN)</th><th className="num">Soil holds (kN)</th><th className="num">Against sliding</th><th className="num">Against tipping</th></tr></thead>
+              <tbody>{rows.map((x) => <tr key={x.id}><td>{x.id.split('/')[0]}</td><td className="num">{fmt(x.push, 0)}</td><td className="num">{fmt(x.holds, 0)}</td>
+                <td className={`num ${x.safe < x.need && !x.with ? 'too-small' : ''}`}>{timesSafe(x.safe)}, asked {x.need}{x.with ? `; ${timesSafe(x.together!)} with its neighbours` : ''}</td>
+                <td className={`num ${x.tip !== null && x.tip < x.tipNeed! ? 'too-small' : ''}`}>{x.tip === null ? 'over 3' : `${timesSafe(x.tip)}, asked ${x.tipNeed}`}</td></tr>)}</tbody></table></div>
+            <p className="row-note">How many times stronger the hold is than the push, and what is asked (IS 1904 Cl. 17). The soil holds by friction, {stand.friction} of the weight on it. That number is assumed for the kind of soil, so a soil engineer must confirm it. The earth beside the footing helps too, but is not counted.{stand.water ? ' Ground water makes the footings lighter, and that is counted.' : ''}{rows.some((x) => x.tip === null) ? ' "Over 3" is for a shared footing: it presses on the soil everywhere, so it is at least that far from tipping.' : ''}</p></details>
+        </>)}
     </section>
   )
 }
@@ -181,6 +202,7 @@ export function Checks({ design, pro, onPick, onSize, onAuto, onReport, onDrawin
             {mine.length > 0 && <button type="button" className="secondary small-button" onClick={() => onAuto(mine)}>Let the software size {mine.length === 1 ? 'the one' : `the ${mine.length}`} you sized</button>}</>}
           {big.length > 0 && <><h3>Safe, but bigger than needed</h3>{chips(big)}</>}
           {design.loads.whole && <Whole rows={design.loads.whole} />}
+          {design.loads.stand && <Stands stand={design.loads.stand} />}
           {design.loads.joints && design.loads.joints.length > 0 && <Joints rows={design.loads.joints} onSize={onSize} />}
           <div className="export-buttons">
             <button type="button" disabled={busy !== null} onClick={() => make('report')}>{busy === 'report' ? 'Making the report…' : 'Download the building report (PDF)'}</button>

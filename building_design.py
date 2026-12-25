@@ -49,6 +49,7 @@ import bearing
 import borehole
 import ground_view
 import settle
+import stand
 import building
 import column_design_rc
 import core_beams
@@ -707,7 +708,7 @@ def _push(r: dict[str, Any], name: str) -> dict[str, float]:
     """The sideways push at the foot of a column, kN: the moments at both ends over the height. The foot takes half of the top's."""
     low, high = r["frame"]["columns"][name][0], r["footDepth"] + r["tall"][0]
     push = {f"{k}{load}": 1.5 * low[f"{k}{load}"] / high for k in "xy" for load in ("Dead", "Live")}
-    push.update({f"{k}Eq": (low[f"eq{k.upper()}"] + low[f"base{k.upper()}"]) / high for k in "xy"})
+    push.update({f"{k}{more}": (low[f"eq{k.upper()}{with_}"] + low[f"base{k.upper()}{with_}"]) / high for k in "xy" for more, with_ in (("Eq", ""), ("With", "With"))})
     return push
 
 
@@ -1342,6 +1343,7 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
     big = {m["id"] for m in r["beams"] if m["mine"] and m["b"] * m["D"] > 1.3 * area(m, "auto")} | {c["id"] for c in r["columns"] if c["mine"] and c["b"] * c["D"] > 1.3 * c["auto"] ** 2}
     if r["slabMine"] and r["slab"] >= r["slabAuto"] + 30:
         big |= {s["id"] for s in r["slabs"]}
+    r["stand"] = stand.look(b, r, parts, lambda name: _push(r, name))
     for p in parts:
         p["state"] = {"SAFE": "ok", "DETAILING REQUIRED": "check"}.get(p["verdict"], "fail")
         p["big"] = p["id"] in big and p["state"] == "ok"
@@ -1510,6 +1512,7 @@ def _todo(b, r, parts) -> list[dict[str, Any]]:
         _sway_todo(r["frame"]["sway"]),
         _wind_todo(r["frame"]["sway"]),
         whole.todo(r["whole"]),
+        *([one] if (one := stand.todo(r["stand"])) else []),
         *([joints.todo(r["joints"], b["zone"])] if r["joints"] else []),
         *([] if r["lifts"] or len(r["tall"]) < 2 else [{"name": "Lift", "done": False, "text": "None on the plan. If the building will have one, add it with the Lift tool."}]),
         {"name": "Loads not counted yet", "done": False,

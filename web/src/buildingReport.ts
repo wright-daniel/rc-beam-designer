@@ -1,5 +1,5 @@
 import { LAYER_KINDS } from './layers'
-import { SOURCES, STATUS as CODE_STATUS } from './basis'
+import { SOURCES, STATUS as CODE_STATUS, timesSafe } from './basis'
 // One PDF for the whole building: plans, loads, the frame analysis, and the
 // size, bars and result of every part. Made in the page from the design that
 // is on the screen. It never calls the building as a whole safe.
@@ -328,6 +328,9 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
   heading('8. Footings', `Heights are from the ground, which is 0. The underside is at ${level(-1000 * loads.footDepth)}, on 100 mm of plain levelling concrete. A footing under two names, such as A1-C1, is shared by all columns between them on that line.${footings.some((p) => p.shape) ? ' Here one slab, a raft, lies under the whole building. It is worked out as a stiff slab, strip by strip (IS 2950), and an engineer should confirm it with a plate analysis.' : ''}${loads.piles ? ` Every column stands on bored piles, ${loads.piles.dia} mm wide and ${loads.piles.length} m long below their cap, ${loads.piles.count} in all. One may carry ${loads.piles.safe} kN, ${loads.piles.given ? 'from the soil report' : 'worked out from the soil near the surface (IS 2911-1-2 Annex B, divided by 2.5)'}. Bore the soil to well below the piles and test-load one before building. Settlement is not worked out.` : ''}${footings.some((p) => p.line === 'strap') ? ' Footings at the plot line are held level by a strap beam, listed with the beams in the ground.' : ''}`)
   table(['Under', 'Size', 'Top at', 'Dead / live (kN)', 'Bars', loads.piles ? 'Pile load used' : 'Soil used', 'Result'], footings.map((p) => [p.shape ? 'All columns' : p.id.split('/')[0], barsOf(p, 'Size'), p.levels ? level(1000 * p.levels.top) : '-', `${num(n(p, 'pDead'), 0)} / ${num(n(p, 'pLive'), 0)}`,
     p.bars.filter((x) => x.label !== 'Size').map((x) => `${x.label}: ${x.text}`).join('\n'), used(p), STATE[p.state][0]]), [3, 5], footings)
+  if (loads.stand?.rows.length)
+    table(['Footing', 'Sideways push (kN)', 'Soil holds (kN)', 'Safe against sliding', 'Safe against tipping', 'Result'], loads.stand.rows.map((x) => [x.id.split('/')[0], num(x.push, 0), num(x.holds, 0), `${timesSafe(x.safe)}, asked ${x.need}${x.with ? `; ${timesSafe(x.together!)} with neighbours` : ''}`, x.tip === null ? 'over 3' : `${timesSafe(x.tip)}, asked ${x.tipNeed}`, x.state === 'ok' ? 'Stays' : 'CAN MOVE']), [1, 2])
+  if (loads.stand?.rows.length) table(['Sliding and tipping'], [[`IS 1904 Cl. 17: at least 1.5 times safe with an earthquake or wind, 1.75 (sliding) and 2 (tipping) without. Friction on the soil ${loads.stand.friction}, assumed: a soil engineer must confirm it. The earth beside the footings is not counted.`]])
   const typical = footings.filter((p) => p.thick).sort((p, q) => q.thick! - p.thick!)[0]
   const cut = typical && cutOf(typical, loads, input.xs, input.ys)
   if (cut) {
