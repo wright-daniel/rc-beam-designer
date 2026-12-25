@@ -46,7 +46,8 @@ push is worked out with the walls held firmly at the foot and with them rocking
 on the soil, and the frames alone also take a quarter of the earthquake
 (IS 1893 Cl. 7.2.7). The larger force counts everywhere.
 
-Slanted beams join two columns of different lines. Their own ends are taken as
+Slanted beams join two columns of different lines. The slab on their one side twists them, and that twist
+bends the columns across the beam (building._slant_twist). Their own ends are taken as
 held firmly, and for the middle as turning freely. In a sway they hold the
 joints of the lines both ways, each by the part of its turn that goes along the
 beam. That the two ways also act on each other through the beam is left out.
@@ -351,6 +352,9 @@ def analyse(b: dict[str, Any], r: dict[str, Any], apart: bool = False, feet: lis
                     on = turns.setdefault((tuple(m[end]), load["level"], d), [0.0, 0.0])
                     for n, w in enumerate((load["evenDead"] + load["own"], load["evenLive"])):
                         on[n] += sign * share * w * m["span"] ** 2 / 12
+                    # The slab hangs on its inner side, which twists the beam and bends the column that way.
+                    for n, w in enumerate((load["twistDead"], load["twistLive"])):
+                        on[n] += m["inner"][d] * w
     for (d, _), members in lines.items():
         n = 0 if d == "x" else 1
         for level in sorted({load["level"] for m in members for load in m["levels"]}):

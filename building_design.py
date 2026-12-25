@@ -68,6 +68,7 @@ import piles
 import stairs
 import tank
 import tie_beams
+import torsion
 import whole
 from code_limits import _check
 from database import get_development_length
@@ -198,6 +199,8 @@ def request(kind: str, f: dict[str, Any]) -> dict[str, Any]:
         if int(f["points"]):
             loads["points"] = [{"dead": f[f"p{k}Dead"], "live": f[f"p{k}Live"], "at": f[f"p{k}At"]} for k in range(1, int(f["points"]) + 1)]
         out = {**material, "b": f["b"], "D": f["D"], "cover": 30, "mainBarDia": 16, "span": f["span"], "supportWidth": f["supportWidth"], "supportType": f["supportType"], "loads": loads}
+        if f.get("torsion"):
+            loads["torsion"] = float(f["torsion"])
         out.update({k: int(f[k]) for k in ("stirrupLegs", "stirrupDia", "maxBarDia") if f.get(k)})
         if f["supportType"] == "continuous":
             loads["spanPosition"] = f["spanPosition"]
@@ -259,8 +262,13 @@ def _beam_holds(i: dict[str, Any], r: dict[str, Any]) -> dict[str, float]:
     pitch = ends.get("endSpacing") or s.get("spacingAdopted")
     links = 0.87 * s["fyv"] * s["asv"] * s["d"] / pitch / 1000 if pitch and s.get("asv") else 0.0
     concrete = (s.get("tauC") or 0.0) * i["b"] * (s.get("d") or 0.0) / 1000
-    # IS 13920 Cl. 6.3.4: an earthquake leaves the shear of a ductile beam to its stirrups.
-    return {"sagging": down, "hogging": up, "steady": links + concrete, "quake": links if ends else links + concrete}
+    steady, quake = links + concrete, links if ends else links + concrete  # IS 13920 Cl. 6.3.4: an earthquake leaves the shear of a ductile beam to its stirrups.
+    if t := r.get("torsion"):  # IS 456 Cl. 41.3 and 41.4: what is left once the twist has taken its share
+        need = torsion.stirrup_requirements(i, r, s["fyv"])
+        left = 2.5 * max(links * need["d1"] / s["d"] - 1000 * t["tu"] / need["b1"], 0.0)
+        down, up = max(down - t["mt"], 0.0), max(up - t["mt"], 0.0)
+        steady, quake = min(max(steady - 1600 * t["tu"] / i["b"], 0.0), left), min(quake, left)
+    return {"sagging": down, "hogging": up, "steady": steady, "quake": quake}
 
 
 def _column_holds(i: dict[str, Any], t: dict[str, Any]) -> dict[str, float]:
@@ -285,7 +293,7 @@ def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
             use = max(use, _moment_use(sup, sup["mu"]))
         links = (r.get("ductile") or {}).get("notation") or (r.get("detailingSummary") or {}).get("stirrups", {}).get("notation")
         bars = [("Bottom bars", _bars(r.get("tensionBars"))), ("Top bars in the middle", _bars(r.get("compressionBars")) or _bars(r.get("topBars"))),
-                ("Top bars at the columns", _bars(sup["topBars"]) if sup else None), ("Stirrups", links)]
+                ("Top bars at the columns", _bars(sup["topBars"]) if sup else None), ("Side bars, on each side", f"{side['perFace']}-{side['dia']} mm" if (side := r.get("sideFaceBars")) else None), ("Stirrups", links)]
         out["strengths"] = _strengths(r)
         rows = lambda sel: [(x["count"], x["diameter"]) for x in (sel or {}).get("layers") or []]  # noqa: E731
         out["meets"] = {"top": rows((sup or {}).get("topBars")), "bottom": rows(r.get("tensionBars")), "link": (r.get("shear") or {}).get("stirrupDia") or 8}

@@ -8,7 +8,7 @@ import { shakes } from './shakes'
 import type { BuildingDesign, BuildingInput, Part, ReportMeta } from './api'
 import { LIBS, footer, g, lastY, loadScript, memberName, num, pdfText, today } from './browserExports'
 import type { AnyLib } from './browserExports'
-import { drawingOf } from './barDrawing'
+import { drawingOf, SIDE } from './barDrawing'
 import { typesOf } from './dxf'
 import { cutOf, draw, level } from './footingSection'
 import type { Ink, Picture } from './footingSection'
@@ -310,7 +310,7 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
   table(['Beam', 'Size', 'Span (m)', 'Mu span / column (kN.m)', 'Vu (kN)', 'Bottom bars', 'Top bars at columns', 'Stirrups', 'Used', 'Result'], beams.map((p) => {
     const framed = p.send.moments === 'frame'
     return [p.id.replace('/s', ' extra').replace('/d', ' slanted'), p.size.replace(' mm', ''), num(n(p, 'span')), framed ? `${num(n(p, 'frSag'), 0)} / ${num(n(p, 'frHog'), 0)}` : '-', framed ? num(n(p, 'frV'), 0) : '-',
-      barsOf(p, 'Bottom bars'), barsOf(p, 'Top bars at the columns'), barsOf(p, 'Stirrups'), used(p), STATE[p.state][0]]
+      barsOf(p, 'Bottom bars'), barsOf(p, 'Top bars at the columns'), [barsOf(p, 'Stirrups'), barsOf(p, SIDE).replace(/^(\d.*)$/, '$1 on each side')].filter((x) => /\d/.test(x)).join('\n'), used(p), STATE[p.state][0]]
   }), [2, 3, 4, 8], beams)
 
   const columns = kind('column')

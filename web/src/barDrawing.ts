@@ -15,8 +15,11 @@ export const barText = (p: Barred, label: string) => p.bars.find((b) => b.label 
 /** "2-16 mm + 2-12 mm" as one [count, diameter] for each layer. */
 export const layersOf = (text: string) => [...text.matchAll(/(\d+)-(\d+)/g)].map((m) => [Number(m[1]), Number(m[2])] as const)
 
+/** The name of the bars along the two sides of a deep or twisted beam. */
+export const SIDE = 'Side bars, on each side'
+
 /** Which bars a dot or a line stands for. */
-export type Role = 'bottom' | 'top' | 'extra'
+export type Role = 'bottom' | 'top' | 'extra' | 'side'
 export interface Cross { b: number; D: number; cover: number; link: number; dots: { x: number; y: number; dia: number; role: Role }[]; links: [number, number, number, number][] }
 
 /** A beam cut through, from its top left corner, y downwards. */
@@ -52,6 +55,7 @@ export function beamCross(p: Barred, atColumn: boolean): Cross {
   }
   stack([...through, ...extra], true)
   stack(many(barText(p, 'Bottom bars'), 'bottom'), false)
+  for (const [n, dia] of layersOf(barText(p, SIDE))) for (let k = 1; k <= n; k++) for (const x of [inner + dia / 2, b - inner - dia / 2]) out.dots.push({ x, y: inner + ((D - 2 * inner) * k) / (n + 1), dia, role: 'side' })
   return out
 }
 
@@ -167,7 +171,7 @@ export function columnSide(p: Barred): Tall | null {
   return { clear, side: parseFloat(p.size), ...spread(0, clear, p.detail.usual, p.detail.close), lap: p.detail.lap ?? null }
 }
 
-const INK: Record<Role, Ink> = { bottom: 'bar', top: 'bar', extra: 'extra' }
+const INK: Record<Role, Ink> = { bottom: 'bar', top: 'bar', extra: 'extra', side: 'bar' }
 const num = (v: number) => String(Math.round(v))
 
 /** A picture and the list that explains its numbers. */
@@ -249,6 +253,11 @@ export function beamDrawing(part: Barred, place: Place): Drawing | null {
   }
   add(`${barText(part, 'Bottom bars')} along the whole bottom`)
   mark(list.length, X(left + (right - left) * 0.62), Y(barsAt('bottom')))
+  const sides = layersOf(barText(part, SIDE))[0]
+  if (sides) {
+    add(`${sides[0]}-${sides[1]} mm along each side, between the top and the bottom bars`)
+    for (let k = 1; k <= sides[0]; k++) line('bar', X(left), Y((s.D * k) / (sides[0] + 1)), X(right), Y((s.D * k) / (sides[0] + 1)))
+  }
   const d = part.detail!
   add(`Stirrups, ${d.link} mm${d.legs && d.legs > 2 ? ` with ${d.legs} legs` : ''}: ${d.close ? `every ${num(d.close[1])} mm for ${num(d.close[0])} mm from each face, every ${num(d.usual!)} mm between` : `every ${num(d.usual!)} mm`}`)
   mark(list.length, X(left + (right - left) * 0.36), Y(s.D * 0.55))
@@ -269,10 +278,11 @@ export function beamDrawing(part: Barred, place: Place): Drawing | null {
       for (const y of [top - 3, Y(s.D) + 3]) line('size', X(cut), y - 5, X(cut), y + 5)
       text(X(cut) + 5, top - 3, letter, 'left')
     }
-    const first = (role: Role) => c.dots.filter((o) => o.role === role).at(-1)
-    const rows: [Role, number][] = [['top', 1], ['extra', 2], ['bottom', extra ? 3 : 2]]
+    const first = (role: Role) => c.dots.filter((o) => o.role === role).at(role === 'side' ? 1 : -1)
+    const rows: [Role, number][] = [['top', 1], ['extra', 2], ['bottom', extra ? 3 : 2], ['side', extra ? 4 : 3]]
     for (const [role, n] of rows) { const o = first(role); if (o && !(role === 'extra' && !extra)) { const [ox, oy] = [x + o.x * sc, y0 + o.y * sc]; const tx = x + c.b * sc + 14, ty = role === 'extra' ? Math.max(oy, y0 + 20) + 4 : oy; line('size', ox, oy, tx - 6, ty); mark(n, tx, ty) } }
-    mark(list.length, x + c.b * sc + 14, y0 + c.D * sc * 0.55); line('size', x + (c.b - c.cover) * sc, y0 + c.D * sc * 0.55, x + c.b * sc + 8, y0 + c.D * sc * 0.55)
+    const low = y0 + c.D * sc * (sides ? 0.72 : 0.55)
+    mark(list.length, x + c.b * sc + 14, low); line('size', x + (c.b - c.cover) * sc, low, x + c.b * sc + 8, low)
   }
   p.h = y0 + end.D * sc + 26
   const bends = s.ends.some((e) => !e.on)
@@ -339,7 +349,7 @@ export function beamPageDrawing({ input: i, result: r, detail }: BeamResponse): 
   const [, second] = i.supportType === 'continuous' ? [false, true] : [false, false]
   const part: Barred = {
     id: '', kind: 'beam', size: `${i.b} × ${i.D} mm`, send: {}, detail, cover: i.cover,
-    bars: [...row('Bottom bars', free ? other : pull), ...row('Top bars in the middle', free ? pull : other), ...(free ? [] : row('Top bars at the columns', r.supportSection?.topBars?.notation))]
+    bars: [...row('Bottom bars', free ? other : pull), ...row('Top bars in the middle', free ? pull : other), ...(free ? [] : row('Top bars at the columns', r.supportSection?.topBars?.notation)), ...row(SIDE, r.sideFaceBars?.notation)]
       .map((b) => ({ ...b, text: b.text.replaceAll('Ø', ' mm').replaceAll('×', '') })),
   }
   const span = i.span * 1000

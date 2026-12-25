@@ -515,7 +515,7 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
       <p className="row-note">
         {slab?.triangle && `A triangle with sides of ${fmt(slab.lx, 2)} and ${fmt(slab.ly, 2)} m, ${loads.slab} mm thick. It rests on the slanted beam and on the two straight beams behind it, and is designed as the square slab with the same circle inside.`}
         {slab && !slab.triangle && `${slab.cut ? 'Larger half ' : ''}${fmt(slab.lx, 2)} × ${fmt(slab.ly, 2)} m, ${loads.slab} mm thick`}
-        {beam && `${fmt(beam.span, 2)} m long${frame?.slant ? ', from column to column, under the slanted outside wall. Not worked out yet: the twist from the slab on its one side, and how it links the two directions of an earthquake. An engineer should look at both.' : inner ? '. It rests on the beams at its ends, not on columns.' : frame?.long ? '. Other beams rest on it.' : ''}`}
+        {beam && `${fmt(beam.span, 2)} m long${frame?.slant ? ', from column to column, under the slanted outside wall. The slab on its one side twists it, and its bars and stirrups are designed for that too. How it links the two directions of an earthquake is not worked out: an engineer should look at that.' : inner ? '. It rests on the beams at its ends, not on columns.' : frame?.long ? '. Other beams rest on it.' : ''}`}
         {column && `${fmt(total(column.footing), 0)} kN on its footing, ${column.storeys.length} storey${column.storeys.length > 1 ? 's' : ''} high`}
       </p>
       <Result part={part} />

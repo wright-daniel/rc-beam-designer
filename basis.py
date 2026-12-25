@@ -88,6 +88,9 @@ def rows(b: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
     add("Earthquake and wind", "Importance", f"{r['importance']:g}", "code", "IS 1893 Table 8, for the use of the building.")
     add("Earthquake and wind", "Force lowered because the bars can stretch", f"{quake.RESPONSE_REDUCTION if ductile else frame.ORDINARY:g} times", "code",
         "IS 1893 Table 9, for a frame " + ("built with the close ties and stirrups of IS 13920. Without them on site, this does not hold." if ductile else "without earthquake detailing, which zone II allows."), STRUCTURE)
+    if any(m.get("slant") for m in r["beams"]):
+        add("Earthquake and wind", "Twist in the slanted beams", "all they can take before they crack" if ductile else "from the slab on one side", "assumed",
+            "IS 456 Cl. 41.1 lets such twist be left out. Here it is designed for. The twist that cracks a beam is by ACI 318.", STRUCTURE)
     add("Earthquake and wind", "Cracked concrete", f"beams {frame.BEAM_CRACKED:.0%}, columns {frame.COLUMN_CRACKED:.0%} of their full stiffness", "code", "IS 1893 Cl. 6.4.3.")
     blow = sway["wind"]
     add("Earthquake and wind", "Wind speed", f"{blow['basic']:g} m/s", "assumed" if blow["assumed"] else "input", "No place was given." if blow["assumed"] else "", STRUCTURE if blow["assumed"] else None)
