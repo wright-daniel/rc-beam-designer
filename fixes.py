@@ -37,6 +37,7 @@ import building
 import building_design
 import layout
 import piles
+import stand
 
 SPACING = {"usual": ("Set the columns out again, balanced", "following the rooms, about 4 m apart"),
            "fewer": ("Set out fewer columns, with larger beams", "about 5.5 m apart"),
@@ -349,6 +350,8 @@ def _whole(b, now, base: dict[str, Any], stuck: list[dict[str, Any]]) -> list[tu
     if b.get("walls") == "brick":
         out.append(({"walls": "block", "wallOut": None, "wallIn": None}, "Build the walls of light blocks instead of brick",
                     "Brick walls are a large part of the weight. Light blocks weigh less than half as much, so every beam, column and footing carries less."))
+    if any(f["name"] == stand.NAME for p in ground for f in p["fails"]) and b.get("ties") != "all":
+        out.insert(0, ({"ties": "all"}, "Put beams in the ground between all columns", "They tie the footings together, so one that could slide is held by those beside it."))
     lifts = b.get("lifts") or []
     walls = lambda kind: {"lifts": [[*o[:5], kind] for o in lifts]}  # noqa: E731
     hard = [o for o in lifts if len(o) > 5 and o[5] == "concrete"]

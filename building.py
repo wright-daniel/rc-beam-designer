@@ -384,7 +384,9 @@ def _slants(b, shape) -> None:
                 shape["back"].append(f"The slanted beam {name[:-2]} was left out: {why}")
             continue
         shape["slants"][name] = {"id": name, "cells": cells, "from": one, "to": two, "square": square, "a": a, "c": c, "span": long, "radius": (a + c - long) / 2,
-                                 "ways": {"x": a / long, "y": (c if two[1] > one[1] else -c) / long}, "levels": sorted(levels), "walls": sorted(walls),
+                                 "ways": {"x": a / long, "y": (c if two[1] > one[1] else -c) / long},
+                                 # The way from the beam to the square corner behind it, across the beam.
+                                 "inner": {"x": (1 if square[0] == max(one[0], two[0]) else -1) * c / long, "y": (1 if square[1] == max(one[1], two[1]) else -1) * a / long}, "levels": sorted(levels), "walls": sorted(walls),
                                  "slab": f"{node(i, j)}-{node(p + 1, q + 1)}/v"}
         for key in across + down:
             for k in levels:
@@ -408,17 +410,37 @@ def _slant_edge(load, one) -> dict[str, float]:
     return {"dead": g / 2, "live": q / 2, "count": c / 2, "evenDead": g * 2 / 3, "evenLive": q * 2 / 3}
 
 
+def cracks_in_twist(b, size) -> float:
+    """kN.m: the twist at which a beam cracks, 0.33 sqrt(f'c) A²/p (ACI 318, with the cylinder strength as 0.8 fck).
+    A beam that is twisted only because the slab or a joint turns with it cannot draw more: it cracks, gives way and
+    the slab carries the rest in its span. IS 456 Cl. 41.1 lets a designer leave such twist out altogether."""
+    area, round_it = size[0] * size[1], 2 * (size[0] + size[1])
+    return 0.33 * math.sqrt(0.8 * (b.get("fck") or FCK)) * area ** 2 / round_it / 1e6
+
+
+def _slant_twist(load, one, wide) -> tuple[float, float]:
+    """kN.m per metre, dead and live: how the slab on one side twists the slanted beam. As if the beam could not turn: the
+    moment at the edge of a square plate held firmly all round, 0.0513 w side² with the side 2 r, all along the beam, and the load
+    of the slab that hangs on the face of the beam, half its width off the middle."""
+    r = one["radius"]
+    return tuple(0.0513 * v * (2 * r) ** 2 + 2 / 3 * v * r * wide / 2000 for v in load[:2])  # type: ignore[return-value]
+
+
 def _slant_loads(b, one, level, slab, size) -> dict[str, Any]:
     """The loads on a slanted beam, in the form of _beam_loads. It gives half to each end."""
     span, depth = one["span"], size[1] / 1000
     clear = b["tall"][level] - depth if level + 1 in one["walls"] else 0.0
-    e = _slant_edge(_slant_area(b, one, level, slab, clear), one)
+    area = _slant_area(b, one, level, slab, clear)
+    e = _slant_edge(area, one)
     outer, inner = b["wall"]
     wall = outer * clear if clear else inner * PARAPET
     own = CONCRETE * size[0] / 1000 * (size[1] - slab) / 1000
     out = {"level": level, "wall": wall, "own": own, "roof": not clear, "points": [], "evenDead": e["evenDead"] + wall, "evenLive": e["evenLive"],
            "src": _sources([("slab", one["slab"], e["dead"] * span, e["live"] * span), ("wall", "", wall * span, 0.0), ("own", "", own * span, 0.0)])}
     out.update(plainDead=out["evenDead"], plainLive=out["evenLive"])
+    twist, most = [v * span / 2 for v in _slant_twist(area, one, size[0])], cracks_in_twist(b, size)  # kN.m at each end
+    share = min(1.0, most / max(1.5 * sum(twist), 1e-9))
+    out.update(twistDead=share * twist[0], twistLive=share * twist[1])
     for k in ("dead", "live", "count"):
         out[k] = (e[k] + (wall + own if k == "dead" else 0.0)) * span
         out[k + "Ends"] = (out[k] / 2, out[k] / 2)
@@ -1476,10 +1498,12 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
                                                     {**max(rows[key], key=lambda x: x["evenDead"] + x["evenLive"]), "up": 1.0}, False, per_floor)})
     for name, one in slants.items():
         worst = max(slant_rows[name], key=lambda x: x["evenDead"] + x["evenLive"])
-        send = _simple_beam(b, slant_now[name], one["span"], worst)
+        # In an earthquake the joints turn and twist it too, so there it is designed for all it can draw before it cracks.
+        tu = cracks_in_twist(b, slant_now[name]) if ductile else max(1.5 * (x["twistDead"] + x["twistLive"]) for x in slant_rows[name])
+        send = {**_simple_beam(b, slant_now[name], one["span"], worst), "torsion": _r(2 * tu / (1.5 * one["span"]))}
         beam_out.append({"id": name, "span": one["span"], "b": slant_now[name][0], "D": slant_now[name][1], "auto": slant_size[name], "mine": name in mine, "up": 1.0,
                          "small": name in mine and not _beam_ok(b, slant_now[name], *slant_need[name]), "levels": slant_rows[name], "from": one["from"], "to": one["to"], "long": False,
-                         "slant": one["ways"], "walls": one["walls"], "send": send,
+                         "slant": one["ways"], "inner": one["inner"], "walls": one["walls"], "send": send,
                          "sendTrue": {**send, "supportType": "continuous", "spanPosition": "end", "supportWidth": _least_column(ductile)}})
     for c in columns:
         c["send"] = _send_column(b, even, c, ductile, per_floor)
@@ -1828,7 +1852,7 @@ def _assumptions(b, slab, cores=(), slanted=False) -> list[str]:
             *(["The concrete walls of the lift stand on a raft and share the earthquake and the wind with the frames, once held firmly at the foot and once rocking on the soil. "
                "The frames alone can take a quarter of the earthquake as well (IS 1893 Cl. 7.2.7). The share of the push that goes through the beam over the lift door is an estimate."] if cores else []),
             *(["Slanted beams run from column to column and are part of the frame, designed with their ends held firmly and again free to turn, for the worse of the two. "
-               "The triangle of slab behind one is designed as the square slab with the same circle inside. The extra twist that the slab gives a slanted beam is not worked out: an engineer should look at it."] if slanted else []),
+               "The triangle of slab behind one is designed as the square slab with the same circle inside. The slab on one side twists a slanted beam. It is designed for that twist, but for no more than cracks it, and in zones III to V for all of that. The columns at its ends take the twist as bending."] if slanted else []),
             "The loads listed for each part give half of a beam to each of its columns; the design adds what the stiffness of the frame moves. "
             "Of what stands on a roof, only the water tanks on the plan are counted, full of water.",
             f"Wind {b.get('wind') or wind.ASSUMED:g} m/s{'' if b.get('wind') else ', assumed because no place was given'}, {wind.SITES[b.get('site') or 'few'].lower()}"

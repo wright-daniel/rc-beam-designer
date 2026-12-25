@@ -601,6 +601,7 @@ export interface BuildingLoads {
   groundView?: GroundView
   bearing?: Bearing
   whole?: WholeCheck[]
+  stand?: Standing
   joints?: Joint[]
   basis?: Basis
 }
@@ -623,6 +624,12 @@ export interface Joint { id: string; level: number | null; way: 'x' | 'y' | null
 export interface Basis {
   rows: { group: string; what: string; value: string; from: 'report' | 'input' | 'worked' | 'code' | 'assumed'; note: string; ask: string | null }[]
   codes: { what: string; code: string; status: 'checked' | 'confirm'; note: string }[]
+}
+
+/** Whether a foundation slides, tips or lifts (stand.py). safe: times safe against sliding; with: how many others hold it through beams in the ground. */
+export interface Standing {
+  friction: number; water: boolean; by: 'piles' | 'raft' | null
+  rows: { id: string; columns: string[]; push: number; holds: number; safe: number; need: number; case: 'steady' | 'push'; way: 'x' | 'y'; with: number; together?: number; tip: number | null; tipNeed?: number; lifted: boolean; state: 'ok' | 'bad' }[]
 }
 
 /** One check of the building as a whole (whole.py). look: met by one edition of the code, not by the other, or open. do: what helps. */

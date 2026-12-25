@@ -102,3 +102,46 @@ def test_load_still_reaches_the_footings_without_the_column_at_the_square_corner
 def test_the_columns_at_the_ends_of_a_slanted_beam_stay():
     r = loads(goneColumns=[[1, 0, 1]])
     assert beam_of(r) and any("Column B1 is back" in t for t in r["back"])
+
+
+def slanted(**more):
+    d = building_design.design({**BASE, "slants": CUT, **more})
+    return d, next(p for p in d["parts"] if p["id"].endswith("/d"))
+
+
+def test_twist_of_the_slab_by_hand():
+    """Without an earthquake: 0.0513 w (2r)² along the beam, and the slab on its face, or the twist that cracks it if that is less."""
+    d, p = slanted(zone="II")
+    m = beam_of(d["loads"])
+    row = max(m["levels"], key=lambda x: x["twistDead"] + x["twistLive"])
+    # w = 4 and 2 kN/m2, r = 0.9 m, a beam 230 wide
+    assert building._slant_twist((4.0, 2.0), {"radius": 0.9}, 230) == pytest.approx((0.0513 * 4 * 1.8 ** 2 + 4 * 0.9 * 2 / 3 * 0.115, 0.0513 * 2 * 1.8 ** 2 + 2 * 0.9 * 2 / 3 * 0.115))
+    tu = 1.5 * p["send"]["torsion"] * p["send"]["span"] / 2
+    assert tu == pytest.approx(1.5 * (row["twistDead"] + row["twistLive"]), rel=0.01)
+    assert tu <= building.cracks_in_twist({}, (m["b"], m["D"])) + 0.05
+    assert p["verdict"] == "SAFE"
+
+
+def test_cracking_twist_by_hand():
+    area, edge = 230 * 450, 2 * (230 + 450)
+    assert building.cracks_in_twist({"fck": 25}, (230, 450)) == pytest.approx(0.33 * math.sqrt(20) * area ** 2 / edge / 1e6)
+
+
+def test_an_earthquake_asks_for_all_the_twist_the_beam_can_draw():
+    d, p = slanted(zone="V")
+    m = beam_of(d["loads"])
+    assert 1.5 * p["send"]["torsion"] * p["send"]["span"] / 2 == pytest.approx(building.cracks_in_twist(d["input"] if "input" in d else {}, (m["b"], m["D"])), rel=0.01)
+    assert p["verdict"] == "SAFE"
+    assert any(b["label"].startswith("Side bars") for b in p["bars"])
+
+
+def test_only_the_slanted_beam_is_twisted_by_it():
+    d, _ = slanted()
+    assert not any(p["send"].get("torsion") for p in d["parts"] if p["kind"] == "beam" and not p["id"].endswith("/d"))
+
+
+def test_the_twist_bends_the_columns_away_from_the_slab_side():
+    """The way from the beam to the square corner is at right angles to the beam."""
+    m = beam_of(loads())
+    assert m["inner"]["x"] * m["slant"]["x"] + m["inner"]["y"] * m["slant"]["y"] == pytest.approx(0)
+    assert m["inner"]["x"] > 0 and m["inner"]["y"] > 0  # the top left corner is cut off

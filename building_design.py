@@ -49,6 +49,7 @@ import bearing
 import borehole
 import ground_view
 import settle
+import stand
 import building
 import column_design_rc
 import core_beams
@@ -67,6 +68,7 @@ import piles
 import stairs
 import tank
 import tie_beams
+import torsion
 import whole
 from code_limits import _check
 from database import get_development_length
@@ -197,6 +199,8 @@ def request(kind: str, f: dict[str, Any]) -> dict[str, Any]:
         if int(f["points"]):
             loads["points"] = [{"dead": f[f"p{k}Dead"], "live": f[f"p{k}Live"], "at": f[f"p{k}At"]} for k in range(1, int(f["points"]) + 1)]
         out = {**material, "b": f["b"], "D": f["D"], "cover": 30, "mainBarDia": 16, "span": f["span"], "supportWidth": f["supportWidth"], "supportType": f["supportType"], "loads": loads}
+        if f.get("torsion"):
+            loads["torsion"] = float(f["torsion"])
         out.update({k: int(f[k]) for k in ("stirrupLegs", "stirrupDia", "maxBarDia") if f.get(k)})
         if f["supportType"] == "continuous":
             loads["spanPosition"] = f["spanPosition"]
@@ -258,8 +262,13 @@ def _beam_holds(i: dict[str, Any], r: dict[str, Any]) -> dict[str, float]:
     pitch = ends.get("endSpacing") or s.get("spacingAdopted")
     links = 0.87 * s["fyv"] * s["asv"] * s["d"] / pitch / 1000 if pitch and s.get("asv") else 0.0
     concrete = (s.get("tauC") or 0.0) * i["b"] * (s.get("d") or 0.0) / 1000
-    # IS 13920 Cl. 6.3.4: an earthquake leaves the shear of a ductile beam to its stirrups.
-    return {"sagging": down, "hogging": up, "steady": links + concrete, "quake": links if ends else links + concrete}
+    steady, quake = links + concrete, links if ends else links + concrete  # IS 13920 Cl. 6.3.4: an earthquake leaves the shear of a ductile beam to its stirrups.
+    if t := r.get("torsion"):  # IS 456 Cl. 41.3 and 41.4: what is left once the twist has taken its share
+        need = torsion.stirrup_requirements(i, r, s["fyv"])
+        left = 2.5 * max(links * need["d1"] / s["d"] - 1000 * t["tu"] / need["b1"], 0.0)
+        down, up = max(down - t["mt"], 0.0), max(up - t["mt"], 0.0)
+        steady, quake = min(max(steady - 1600 * t["tu"] / i["b"], 0.0), left), min(quake, left)
+    return {"sagging": down, "hogging": up, "steady": steady, "quake": quake}
 
 
 def _column_holds(i: dict[str, Any], t: dict[str, Any]) -> dict[str, float]:
@@ -284,7 +293,7 @@ def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
             use = max(use, _moment_use(sup, sup["mu"]))
         links = (r.get("ductile") or {}).get("notation") or (r.get("detailingSummary") or {}).get("stirrups", {}).get("notation")
         bars = [("Bottom bars", _bars(r.get("tensionBars"))), ("Top bars in the middle", _bars(r.get("compressionBars")) or _bars(r.get("topBars"))),
-                ("Top bars at the columns", _bars(sup["topBars"]) if sup else None), ("Stirrups", links)]
+                ("Top bars at the columns", _bars(sup["topBars"]) if sup else None), ("Side bars, on each side", f"{side['perFace']}-{side['dia']} mm" if (side := r.get("sideFaceBars")) else None), ("Stirrups", links)]
         out["strengths"] = _strengths(r)
         rows = lambda sel: [(x["count"], x["diameter"]) for x in (sel or {}).get("layers") or []]  # noqa: E731
         out["meets"] = {"top": rows((sup or {}).get("topBars")), "bottom": rows(r.get("tensionBars")), "link": (r.get("shear") or {}).get("stirrupDia") or 8}
@@ -707,7 +716,7 @@ def _push(r: dict[str, Any], name: str) -> dict[str, float]:
     """The sideways push at the foot of a column, kN: the moments at both ends over the height. The foot takes half of the top's."""
     low, high = r["frame"]["columns"][name][0], r["footDepth"] + r["tall"][0]
     push = {f"{k}{load}": 1.5 * low[f"{k}{load}"] / high for k in "xy" for load in ("Dead", "Live")}
-    push.update({f"{k}Eq": (low[f"eq{k.upper()}"] + low[f"base{k.upper()}"]) / high for k in "xy"})
+    push.update({f"{k}{more}": (low[f"eq{k.upper()}{with_}"] + low[f"base{k.upper()}{with_}"]) / high for k in "xy" for more, with_ in (("Eq", ""), ("With", "With"))})
     return push
 
 
@@ -1342,6 +1351,7 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
     big = {m["id"] for m in r["beams"] if m["mine"] and m["b"] * m["D"] > 1.3 * area(m, "auto")} | {c["id"] for c in r["columns"] if c["mine"] and c["b"] * c["D"] > 1.3 * c["auto"] ** 2}
     if r["slabMine"] and r["slab"] >= r["slabAuto"] + 30:
         big |= {s["id"] for s in r["slabs"]}
+    r["stand"] = stand.look(b, r, parts, lambda name: _push(r, name))
     for p in parts:
         p["state"] = {"SAFE": "ok", "DETAILING REQUIRED": "check"}.get(p["verdict"], "fail")
         p["big"] = p["id"] in big and p["state"] == "ok"
@@ -1510,6 +1520,7 @@ def _todo(b, r, parts) -> list[dict[str, Any]]:
         _sway_todo(r["frame"]["sway"]),
         _wind_todo(r["frame"]["sway"]),
         whole.todo(r["whole"]),
+        *([one] if (one := stand.todo(r["stand"])) else []),
         *([joints.todo(r["joints"], b["zone"])] if r["joints"] else []),
         *([] if r["lifts"] or len(r["tall"]) < 2 else [{"name": "Lift", "done": False, "text": "None on the plan. If the building will have one, add it with the Lift tool."}]),
         {"name": "Loads not counted yet", "done": False,
