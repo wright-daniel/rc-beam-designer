@@ -524,6 +524,8 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .compare th, .compare td { padding: 4px 8px 4px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .compare tbody th { font-weight: 400; color: var(--muted); }
 .compare td:last-child { font-weight: 600; }
+.compare.money td, .compare.money th + th { white-space: nowrap; text-align: right; padding-right: 0; padding-left: 8px; font-variant-numeric: tabular-nums; }
+.compare tfoot th, .compare tfoot td { font-weight: 600; border-bottom: 0; }
 .compare thead th { font-size: 0.78rem; color: var(--muted); }
 .fixes summary { cursor: pointer; font-size: 0.88rem; color: var(--accent); }
 .notes.small { margin: 2px 0 8px; font-size: 0.85rem; color: var(--muted); }

@@ -48,6 +48,8 @@ are lists of what differs from a plain building, with s the storey from 1:
   "many" spread an allowance over the floors, a number is metres of wall per m2
   of floor, "none" is an open hall, and "beams" (the default, for buildings
   saved before this existed) puts a wall on every inner beam line.
+- sbcNet: "yes" if the typed sbc comes on top of the weight of the soil that is
+  dug out, as most soil reports give it. Otherwise it is the whole pressure.
 - soilKind, water (m below ground), sbcSource: see ground(). sbc may be left
   out if soilKind is known. soil may be "auto".
 - layers, bores: what boreholes found (borehole.py), used for piles, the
@@ -162,7 +164,7 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     if b.get("floors") is not None and b["floors"] != int(b["floors"]):
         err("floors", "Use a whole number")
     for k, known in (("use", USES), ("walls", WALLS), ("zone", quake.ZONE_FACTOR), ("soil", (*quake.SOIL, "auto")), ("soilKind", (*GROUND, None)),
-                     ("foot", ("auto", "single", "x", "y", "raft", "pile", "aim", None)), ("ties", ("auto", "all", "own", None)), ("feet", ("held", "soil", None)), ("sbcSource", ("report", "own", "layers", None)), ("wind", (*wind.SPEEDS, None)), ("site", (*wind.SITES, None)), ("cyclone", ("yes", "no", None)), ("inner", ("beams", "none", *INNER, None))):
+                     ("foot", ("auto", "single", "x", "y", "raft", "pile", "aim", None)), ("ties", ("auto", "all", "own", None)), ("feet", ("held", "soil", None)), ("sbcSource", ("report", "own", "layers", None)), ("sbcNet", ("yes", "no", None)), ("wind", (*wind.SPEEDS, None)), ("site", (*wind.SITES, None)), ("cyclone", ("yes", "no", None)), ("inner", ("beams", "none", *INNER, None))):
         if b.get(k) not in known and not (k == "inner" and _number(b[k]) is not None):
             err(k, "Choose one from the list")
     if b.get("foot") in ("pile", "aim") and b.get("soilKind") == "rock":
@@ -240,6 +242,9 @@ def ground(b) -> dict[str, Any]:
             out.update(sbc=got["sbc"], why=f"Estimated from the soil layers (IS 6403, safety factor {bearing.SAFETY:g}, and IS 1904 for sinking).")
             return out
         out["source"], out["why"] = "own", got["why"] if got else "No checked soil layers to work it out from."
+    if out["sbc"] is not None and b.get("sbcNet") == "yes":
+        typed, dug = out["sbc"], bearing.dug_out(b)
+        out.update(sbc=round(typed + dug), typed=typed, why=f"{typed:g} kN/m² on top of the weight of the soil that is dug out, {dug:.0f} kN/m² at {b.get('footDepth') or 1.5:g} m, makes {typed + dug:.0f} kN/m² in total.")
     if out["sbc"] is None:
         no = out["why"] and out["why"] + " "
         deep, water = b.get("footDepth") or 1.5, borehole.highest(b)
@@ -958,7 +963,9 @@ TIES = [(230, d) for d in range(300, 501, 50)] + [(300, d) for d in range(450, 6
 def tie_choices(b, span) -> list[tuple[int, int]]:
     """Usual sizes of a beam in the ground. As for other beams, short ones get wide instead of deep."""
     deepest = max(int((span * 1000 - _least_column(True)) / 4 // 50 * 50), 250) if b["zone"] != "II" else 9999
-    return [s for s in TIES if s[1] <= deepest] or [(w, 250) for w in (230, 300, 400, 500, 600)]
+    fit = [s for s in TIES if s[1] <= deepest]
+    most = max((w * d for w, d in fit), default=0)
+    return fit + [(w, max(deepest // 50 * 50, 250)) for w in (230, 300, 400, 500, 600) if b["zone"] != "II" and deepest < 450 and w * deepest > most]
 
 
 def _ground_frame(shape) -> dict[tuple, list[tuple]]:
@@ -1159,6 +1166,8 @@ def beam_choices(b, span) -> list[tuple[int, int]]:
 
 def _beam_size(b, name, span, *need) -> tuple[int, int]:
     sizes = beam_choices(b, span)
+    if name in b.get("slim", {}):  # chosen by building_design for a short beam that failed at its largest size
+        return tuple(b["slim"][name])
     least = tuple(b["least"].get(name, sizes[0]))
     first = sizes.index(least) if least in sizes else 0
     return next((s for s in sizes[first:] if _beam_ok(b, s, span, *need)), sizes[-1])

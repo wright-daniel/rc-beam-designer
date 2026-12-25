@@ -86,7 +86,8 @@ RUN = {"slab": slab_service.run_design, "beam": beam_service.run_design, "column
 ANSWER = {"slab": slab_service.design_response, "beam": beam_service.design_response, "column": column_footing_service.column_response,
           "footing": column_footing_service.footing_response}
 _done: OrderedDict[str, Any] = OrderedDict()
-_grown: OrderedDict[str, tuple[int, dict[str, list[int]]]] = OrderedDict()  # designs that were cut short: the round, and the sizes grown by then
+_grown: OrderedDict[str, dict[str, Any]] = OrderedDict()  # designs that were cut short: what _settled() keeps
+SHORT = 2.5  # m; a beam this short is so stiff that a larger one can draw more moment than it gains
 
 
 _loads: OrderedDict[str, Any] = OrderedDict()
@@ -739,6 +740,55 @@ def _one_slab(r: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
             "rect": (min(s[0] for s in shape), min(s[1] for s in shape), max(s[2] for s in shape), max(s[3] for s in shape))}
 
 
+def _block_design(b: dict[str, Any], r: dict[str, Any], ids: tuple[str, ...], forms: dict[str, dict[str, Any]], at: dict[str, tuple[float, float]], limits: list[float | None], clock: Clock, stop: list[float | None] | None = None) -> dict[str, Any] | None:
+    """One pad under a few columns that stand close together but not in a line: a small raft (raft.py), as a base for foundations.py."""
+    if stop:
+        limits = [near if edge is None else edge if near is None else max(edge, near) if k < 2 else min(edge, near) for k, (edge, near) in enumerate(zip(limits, stop))]
+    asked = _slab_inputs(b, {**r, "columns": [c for c in r["columns"] if c["id"] in ids], "lifts": []}, forms, limits)
+    lines = [sorted({round(at[k][way], 4) for k in ids}) for way in (0, 1)]
+    if min(map(len, lines)) < 2:
+        return None
+    cols = [{**c, "place": list(at[c["id"]]), "at": [lines[way].index(round(at[c["id"]][way], 4)) for way in (0, 1)]} for c in asked["columns"]]
+    whole = [[p[way] for p in at.values()] for way in (0, 1)]
+    asked.update(columns=cols, xs=lines[0], ys=lines[1], rooms=[[i, j] for i in range(len(lines[0]) - 1) for j in range(len(lines[1]) - 1)],
+                 centre=[(min(w) + max(w)) / 2 for w in whole])
+    load = [c["pDead"] + c["pLive"] for c in cols]
+    middle = [sum(p * c["place"][way] for p, c in zip(load, cols)) / sum(load) for way in (0, 1)]
+    best = None
+    for reach in raft.REACH:
+        # A pad of this size with its middle as near under the load as it can be, and 300 mm past every column line.
+        rect = [0.0] * 4
+        for way in (0, 1):
+            low, high = lines[way][0], lines[way][-1]
+            half = max((high - low) / 2 + reach, 0.05)
+            to = min(max(middle[way], high + 0.3 - half), low - 0.3 + half)
+            rect[way], rect[way + 2] = building._r(to - half), building._r(to + half)
+        stop = [v if edge is None else max(v, edge) if k < 2 else min(v, edge) for k, (v, edge) in enumerate(zip(rect, limits))]
+        one = {**asked, "limits": stop, "reaches": [2 * reach + 0.3]}
+        key = "block" + json.dumps(one, sort_keys=True)
+        if key not in _done:
+            clock.check()
+            d = raft.design(one)
+            _done[key] = d and _say_block(d, asked["sbc"])
+        d = _done[key]
+        _done.move_to_end(key)
+        if d is None:
+            continue
+        got = {"columns": list(ids), "way": "pad", "rect": tuple(d["rect"]), "design": d}
+        score = (d["verdict"] != "SAFE", foundations.cost(got, asked["depth"]))
+        if best is None or score < best[0]:
+            best = (score, got)
+    return best and best[1]
+
+
+def _say_block(r: dict[str, Any], sbc: float) -> dict[str, Any]:
+    (left, top, right, bottom), = r["shape"]
+    said = _say_raft(r, sbc)
+    long, wide = round(1000 * (right - left)), round(1000 * (bottom - top))
+    return {**{k: v for k, v in said.items() if k not in ("shape", "area")}, "reason": said["reason"].replace("raft", "footing"), "bars": [{"label": "Size", "text": f"{long} × {wide} mm, {r['D']:g} mm thick"}, *said["bars"][1:]],
+            "rect": [left, top, right, bottom], "base": (long, wide), "line": "pad", "form": "shared"}
+
+
 def _pile_ground(b: dict[str, Any], sbc: float) -> dict[str, Any]:
     water = borehole.highest(b)
     s = piles.soil(b.get("soilKind"), sbc, water)
@@ -1134,7 +1184,7 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
         if on_columns and b["zone"] != "II":
             form, d = _thin_bars(form, d, [min(at_col[k]["b"], at_col[k]["D"]) for k in (tuple(m["from"]), tuple(m["to"])) if k in at_col], clock)
         thick = on_columns and b["zone"] != "II" and not m["mine"] and _too_thick(m, d, at_col)
-        if (add("beam", m["id"], m["mine"], d, form, f"{m['b']} × {m['D']} mm") or thick) and (to := _bigger(b, m["span"], (m["b"], m["D"]), tries)):
+        if (add("beam", m["id"], m["mine"], d, form, f"{m['b']} × {m['D']} mm") or thick) and m["id"] not in b.get("slim", {}) and (to := _bigger(b, m["span"], (m["b"], m["D"]), tries)):
             grow[m["id"]] = to
         if "from" in m and d.get("strengths"):
             strong[m["id"]] = d["strengths"]
@@ -1236,7 +1286,8 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
     if cores:  # they would turn over on a footing of their own
         asked = "slab" if asked in ("pile", "aim") else "raft"
     bored = _pile_design(b, r, forms, at, limits, clock) if asked in ("pile", "aim") else None
-    bases = bored["bases"] if bored else foundations.arrange(columns, lambda ids, way, widest: _shared_design(ids, way, widest, forms, at, clock), asked) if columns and asked not in ("raft", "slab") else [c["base"] for c in columns.values()]
+    bases = bored["bases"] if bored else foundations.arrange(columns, lambda ids, way, widest: _shared_design(ids, way, widest, forms, at, clock), asked,
+                                                                        lambda ids, stop: _block_design(b, r, ids, forms, at, limits, clock, stop), r["footDepth"]) if columns and asked not in ("raft", "slab") else [c["base"] for c in columns.values()]
     bases = [*bases, *(() if bored else edge)]
     r["raft"] = None
     r["piles"] = bored and bored["said"]
@@ -1244,7 +1295,9 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
         r["piles"].update(aim=_aim(r, bases), known=_known(b, r, r["piles"]))
     if r["piles"] and borehole.every(b):
         r["piles"]["bored"] = _bored(b, r, r["piles"]["dia"], r["piles"]["length"])
-    trouble = [x for x in bases if x["design"]["verdict"] != "SAFE"]
+    # A footing that only waits for its column to pass does not ask for another kind of foundation.
+    waits = {name for name, p in single.items() if p["reason"].startswith("Column ")}
+    trouble = [x for x in bases if x["design"]["verdict"] != "SAFE" and not (len(x["columns"]) == 1 and x["columns"][0] in waits and not x["design"]["fails"])]
     if asked == "slab" or (bored and (trouble or foundations.clashes(bases) or any(_over(x["rect"], limits) for x in bases))):
         # Caps that touch become one slab over all the piles.
         one = _slab_on_piles(b, r, forms, limits, clock)
@@ -1273,12 +1326,12 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
                 p.update(verdict="DETAILING REQUIRED", reason=single[name]["reason"])
             p["size"] = f"{p['base'][0]:g} × {p['base'][1]:g} mm" if p.get("base") else p["size"]
         else:
-            d = {k: v for k, v in x["design"].items() if k not in ("start", "middle")}
+            d = {k: v for k, v in x["design"].items() if k not in ("start", "middle", "rect")}
             if x["way"] == "raft":
                 d["shape"] = [[round(v, 3) for v in one] for one in d["shape"]]
-            waits = [k for k in x["columns"] if single[k]["reason"].startswith("Column ")]
-            if waits and d["verdict"] == "SAFE":
-                d = {**d, "verdict": "DETAILING REQUIRED", "reason": single[waits[0]]["reason"]}
+            wait = [k for k in x["columns"] if k in waits]
+            if wait and d["verdict"] == "SAFE":
+                d = {**d, "verdict": "DETAILING REQUIRED", "reason": single[wait[0]]["reason"]}
             p = {"id": f"{name}/f", "kind": "footing", "mine": False, "size": f"{x['design']['thick']:g} mm thick" if x["way"] == "raft" else f"{x['design']['base'][0]:g} × {x['design']['base'][1]:g} mm",
                  "send": {k: sum(forms[c][k] for c in x["columns"]) for k in ("pDead", "pLive")}, **d}
         if _over(x["rect"], limits) and p["verdict"] == "SAFE":
@@ -1318,6 +1371,47 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
     return out + feet
 
 
+def _round(b: dict[str, Any], clock: Clock, kept: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Automatic sizes grown until every part passes or has no larger size."""
+    b = {**b, "slim": kept["slim"]} if kept["slim"] else b
+    while kept["round"] < ROUNDS:
+        r, parts, grow = _all({**b, "least": kept["least"]}, clock, kept["round"])
+        if not grow:
+            break
+        kept["least"] = {**kept["least"], **grow}
+        kept["round"] += 1
+    if not any(p["kind"] == "column" for p in parts):  # still growing after the last round
+        r, parts, _ = _all({**b, "least": kept["least"]}, Clock(None), ROUNDS, last=True)
+    return r, parts
+
+
+def _settled(b: dict[str, Any], clock: Clock, kept: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """
+    The design with its final sizes. A short beam between two columns that still
+    fails at its largest size, when all else passes, is tried again from its smallest: it is stiffer than
+    everything around it, so each larger size draws more of the earthquake.
+    kept: how far it got, to go on after a stop.
+    """
+    if kept["best"] is None:
+        r, parts = _round(b, clock, kept)
+        spans = {m["id"]: m["span"] for m in r["beams"] if not m["mine"] and "from" in m and m["span"] <= SHORT}
+        stuck = [p["id"] for p in parts if p["kind"] == "beam" and p["verdict"] != "SAFE" and p["id"] in spans]
+        if any(p["verdict"] != "SAFE" and p["kind"] != "tie" and p["id"] not in stuck for p in parts):
+            stuck = []  # other parts fail too, so this would not be the answer
+        kept.update(best=(r, parts), left=[{k: building.beam_choices(b, spans[k])[n] for k in stuck if n < len(building.beam_choices(b, spans[k])) - 1} for n in range(4)] if stuck else [], round=0, least={}, slim=None)
+    wrong = lambda ps: sum(p["verdict"] != "SAFE" for p in ps)  # noqa: E731
+    while kept["left"] and wrong(kept["best"][1]):
+        if not kept["left"][0]:
+            break
+        kept["slim"] = {k: list(v) for k, v in kept["left"][0].items()}
+        got = _round(b, clock, kept)
+        if wrong(got[1]) < wrong(kept["best"][1]):
+            kept["best"] = got
+        kept["left"].pop(0)
+        kept.update(round=0, least={})
+    return kept["best"]
+
+
 def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None = None) -> dict[str, Any]:
     """Every part of the building designed, with the loads that go with it. If the time runs out, the next call goes on from there."""
     clock = clock or Clock(seconds)
@@ -1330,20 +1424,14 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
         springs = soft_soil.springs(b, held)
         return design({**b, "springs": springs}, clock=clock)
     key = json.dumps(b, sort_keys=True)
-    first, least = _grown.pop(key, (0, {}))
+    kept = _grown.pop(key, None) or {"round": 0, "least": {}, "slim": None, "left": None, "best": None}
     try:
-        for tries in range(first, ROUNDS):
-            r, parts, grow = _all({**b, "least": least}, clock, tries)
-            if not grow:
-                break
-            least = {**least, **grow}
+        r, parts = _settled(b, clock, kept)
     except OutOfTime:
-        _grown[key] = (tries, least)
+        _grown[key] = kept
         while len(_grown) > 20:
             _grown.popitem(last=False)
         return {"done": False}
-    if not any(p["kind"] == "column" for p in parts):  # still growing after the last round
-        r, parts, _ = _all({**b, "least": least}, Clock(None), ROUNDS, last=True)
     r["quantities"] = quantities.take_off(b, r, parts)
     r["cost"] = round(quantities.cost(r["quantities"]), -3)
     r["footConcrete"] = sum((p["area"] * 1e6 if p.get("area") else p["base"][0] * p["base"][1]) * p["thick"] for p in parts if p.get("base") or p.get("area")) / 1e9

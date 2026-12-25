@@ -71,7 +71,7 @@ def rows(b: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
     add("Loads", "Columns that get shorter under the weight", "left out", "assumed",
         "The simple method of IS 456 Cl. 22.4.2, one floor at a time. An inner column carries more and shortens more, which moves some bending between beams. "
         "It matters more in taller buildings.", STRUCTURE)
-    add("Soil", "Safe soil pressure", f"{ground['sbc']:g} kN/m²", source, ground["why"] or ("Typed as the value of a soil report." if source == "report" else "Entered without a soil report."), None if source == "report" else SOIL)
+    add("Soil", "Safe soil pressure", f"{ground['sbc']:g} kN/m²", source, ground["why"] or (("Taken as the whole pressure, with the footing and the soil on it. " if source in ("report", "own") else "") + "Typed as the value of a soil report." if source == "report" else "Entered without a soil report."), None if source == "report" else SOIL)
     add("Soil", "Kind of soil", ground["name"], "input" if ground["kind"] not in (None, "unknown") else "assumed", "", None if ground["kind"] not in (None, "unknown") else SOIL)
     wet = borehole.highest(b)
     add("Soil", "Water in the ground", f"{wet:g} m deep" if wet is not None else "not given", "input" if wet is not None else "assumed", "" if wet is not None else "Taken as below the footings.", None if wet is not None else SOIL)

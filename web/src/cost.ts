@@ -263,4 +263,35 @@ export function byKind(q: Quantities, e: Estimate): { kind: Quantities['kinds'][
   return own.filter((k) => k.cost > 0).map((k) => ({ ...k, cost: parts ? (k.cost / parts) * e.total : 0 })).sort((a, b) => b.cost - a.cost)
 }
 
+export interface Change { name: string; now: number; then: number }
+const GROUPS: [string, (id: string) => boolean][] = [
+  ['Concrete', (id) => ['low', 'high', 'lean'].includes(id)],
+  ['Steel', (id) => id === 'steel'],
+  ['Shuttering', (id) => id.startsWith('form')],
+  ['Digging and filling', (id) => ['dig', 'fill', 'bore'].includes(id)],
+]
+
+/** Rupees now and then for each kind of work, material and labour together. The rows add up to the total. */
+export function costChanges(now: Estimate, then: Estimate): Change[] {
+  const of = (e: Estimate, on: (id: string) => boolean) => sum(e.items.filter((i) => on(i.id)).map((i) => i.cost))
+  const rows = GROUPS.map(([name, on]) => ({ name, now: of(now, on), then: of(then, on) }))
+  const left = (e: Estimate, k: 'now' | 'then') => e.total - sum(rows.map((r) => r[k]))
+  return [...rows, { name: 'Overheads, taxes, surprises', now: left(now, 'now'), then: left(then, 'then') }].filter((r) => r.now > 0.5 || r.then > 0.5)
+}
+
+const amounts = (q: Quantities) => ({ m3: sum(q.kinds.map((k) => k.concrete)), kg: sum(q.kinds.flatMap((k) => k.steel.map((s) => s.kg))) })
+
+/** Why a version costs less although it takes more concrete or steel. Empty if it takes less of both. */
+export function whyCheaper(a: Quantities, z: Quantities, now: Estimate, then: Estimate): string {
+  const [one, two] = [amounts(a), amounts(z)]
+  const round = (v: number) => Math.round(v).toLocaleString('en-IN')
+  const more = [two.m3 - one.m3 >= 0.5 ? `${round(two.m3 - one.m3)} m³ more concrete` : '', two.kg - one.kg >= 0.5 ? `${round(two.kg - one.kg)} kg more steel` : ''].filter(Boolean)
+  if (!more.length || then.total >= now.total) return ''
+  const rate = (e: Estimate) => e.items.find((i) => i.id === 'high')?.rate ?? 0
+  const drop = rate(now) - rate(then)
+  const less = costChanges(now, then).filter((r) => r.now - r.then >= 500 && !r.name.startsWith('Over')).sort((p, q) => q.now - q.then - (p.now - p.then))
+    .map((r) => (r.name === 'Concrete' && a.fck !== z.fck && drop > 0 ? `M${z.fck} concrete costs ₹${round(drop)} less for each m³ than M${a.fck}, ₹${round(r.now - r.then)} in all` : `${r.name.toLowerCase()} costs ₹${round(r.now - r.then)} less`))
+  return `It takes ${more.join(' and ')}, and is still cheaper: ${less.join('; ')}.`
+}
+
 export const todayText = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10)

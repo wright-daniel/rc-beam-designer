@@ -107,3 +107,18 @@ test('the range follows the prices: one sure price for everything leaves only th
   assert.ok(sure.fromPrices < 0.5 * wide.fromPrices)
   close(c.byKind(Q, wide).reduce((a, k) => a + k.cost, 0), wide.total)
 })
+
+test('the changes of a cheaper version add up, and more concrete is explained', () => {
+  const kinds = (m3, kg, form) => [{ kind: 'slab', concrete: m3, form, steel: [{ dia: 8, kg }] }, { kind: 'footing', concrete: 5, form: 12, steel: [{ dia: 12, kg: 200 }] }]
+  const now = { ...Q, fck: 30, kinds: kinds(100, 6000, 900) }, then = { ...Q, fck: 25, kinds: kinds(102, 6100, 700) }
+  const [a, z] = [now, then].map((q) => c.estimate(q, {}, TODAY))
+  const rows = c.costChanges(a, z)
+  close(rows.reduce((t, r) => t + r.now, 0), a.total)
+  close(rows.reduce((t, r) => t + r.then, 0), z.total)
+  assert.ok(z.total < a.total)
+  const why = c.whyCheaper(now, then, a, z)
+  assert.match(why, /^It takes 2 m³ more concrete and 100 kg more steel, and is still cheaper: /)
+  assert.match(why, /M25 concrete costs ₹[\d,]+ less for each m³ than M30/)
+  assert.match(why, /shuttering costs ₹[\d,]+ less/)
+  assert.equal(c.whyCheaper(then, { ...then, kinds: kinds(90, 5000, 700) }, z, c.estimate({ ...then, kinds: kinds(90, 5000, 700) }, {}, TODAY)), '')
+})

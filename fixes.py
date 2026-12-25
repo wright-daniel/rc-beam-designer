@@ -482,7 +482,8 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
             o for k, o in enumerate(options) if (o["why"], o["left"]) not in [(x["why"], x["left"]) for x in options[:k]]],
                        "why": f"The footings of {c['a']} and {c['b']} {'overlap by ' + str(-c['gap']) if c['gap'] < 0 else 'are only ' + str(c['gap'])} mm{'' if c['gap'] < 0 else ' apart'}. Each would pass on its own, but they cannot both be built."})
         change["foot"] = "auto"
-        steps.append("Shared footings where single ones touch, or one slab under everything if they still do")
+        slab = tries(change)["design"]["loads"]["raft"] in ("needed", "walls")
+        steps.append("One slab under everything, because shared footings do not pass here" if slab else "Shared footings where single ones touch")
         whys.append("Footings that overlap cannot be built. One shared footing carries its columns together.")
     # 3. Footings in the way of a lift pit, once the footings are joined. Deeper ones can grow, so look again.
     then = tries(change) if change else now

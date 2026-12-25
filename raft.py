@@ -12,6 +12,8 @@ xLive, yDead, yLive with their sign (positive presses towards larger x or y),
 eqAxial, eqX, eqY; a lift with concrete walls comes in the same way, with "walls": true,
 its outer size as colB and colD, and its own place [x, y] in m; shared fck, fy, cover, sbc, depth, water (m below ground or
 None), and limits (left, top, right, bottom, m, or None) where it has to stop.
+A slab under some of the columns only also gets centre, the middle [x, y] of the
+building in m, and reaches, the overhangs in m to try.
 
 Method
 - The slab follows the outline of the rooms and reaches past the outer columns.
@@ -161,6 +163,7 @@ def _to_edge(shape, at, way: int, side: int) -> float:
 
 def _cases(cols, middle) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(cases for the soil, factored cases). Each has p, mx and my of every column, with their signs, and the sideways push of all together."""
+    # An earthquake turns the building about its own middle, wherever this slab lies under it.
     side = [[(c["place"][k] > middle[k] + 0.05) - (c["place"][k] < middle[k] - 0.05) for k in (0, 1)] for c in cols]
     shakes = any(c["eqAxial"] or c["eqX"] or c["eqY"] for c in cols)
     out = []
@@ -544,7 +547,7 @@ def _ground(i, cols, reach, on=None) -> dict[str, Any] | None:
     s = on(shape) if on else slab
     if s is None:
         return None
-    soil, strength = _cases(cols, (s["x"], s["y"]))
+    soil, strength = _cases(cols, i.get("centre") or (s["x"], s["y"]))
     return {"reach": reach, "shape": shape, "section": s, "slab": slab, "spread": s["area"] / slab["area"], "soil": soil, "strength": strength, "press": _press(cols, soil, shape, s), "apart": quake.by_way(soil, lambda case: _press(cols, [case], shape, s)["high"]),
             "planes": [_plane(case, cols, s) for case in strength],
             "edges": [[1000 * _to_edge(shape, c["place"], way, side) for way in (0, 1) for side in (-1, 1)] for c in cols]}
@@ -604,7 +607,7 @@ def design(inputs: dict[str, Any]) -> dict[str, Any] | None:
     deepest = max(THIN, min(THICK, STEP * math.floor(i["depth"] * 1000 / STEP + 1e-9)))
     best = failed = None
     seen = set()
-    grounds = [g for reach in REACH if (g := _ground(i, cols, reach))]
+    grounds = [g for reach in i.get("reaches") or REACH if (g := _ground(i, cols, reach))]
     if not grounds:
         return None
     fits = [g for g in grounds if g["press"]["high"] + _cover_weight(i, THIN) <= i["sbc"] and g["press"]["low"] + _cover_weight(i, THIN) >= 0]

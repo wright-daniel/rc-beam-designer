@@ -8,8 +8,10 @@ Every footing is a rectangle on the plan. Two that are closer than CLEAR
 cannot be dug and cast on their own. "foot" of the building says what to do:
 
 - "auto": columns in one line that clash get one shared footing
-  (footing_shared.py). Joining along the length and down the plan are both
-  tried, and the one with the fewest clashes left, then the cheapest, is kept.
+  (footing_shared.py), and close columns that stand in no line get one pad
+  under just them (a small raft). Joining along the plan, down it, and only
+  the ones that touch are all tried, and the one with the fewest clashes left,
+  then the cheapest, is kept.
 - "x" or "y": join in that direction only.
 - "single": never join, only report.
 - "raft": one slab under everything (raft.py). "auto" takes it too when
@@ -30,10 +32,16 @@ from __future__ import annotations
 import math
 from typing import Any, Callable
 
+from footing_pad import CONCRETE_COST, STEEL_COST
+
 CLEAR = 0.1  # m between two footings, for the formwork
 BED, BED_LIP = 0.1, 0.1  # m, plain levelling concrete under a footing: its thickness, and how far it reaches past
 MOST = 12  # columns on one footing
 ASIDE = 0.8  # m that columns on one footing may stand out of line
+CROWD = 6  # columns under one pad that stand in no line; with more it is a raft
+PADS = 16  # pads tried for one building
+FULL = 0.7  # share of the ground between the columns covered by footings, over which small pads cannot come free of each other
+DIG = 250  # rupees per m3, to compare foundations only
 FEET = ("auto", "single", "x", "y", "raft", "pile", "aim")
 
 Rect = tuple[float, float, float, float]
@@ -50,6 +58,13 @@ def clashes(bases: list[dict[str, Any]]) -> list[tuple[float, int, int]]:
     return sorted((g, i, j) for i in range(len(bases)) for j in range(i) if (g := gap(bases[i]["rect"], bases[j]["rect"])) < CLEAR - 1e-6)
 
 
+def cost(base: dict[str, Any], depth: float) -> float:
+    """Rupees for one footing with its levelling layer and its pit, to compare it with others."""
+    d, (left, top, right, bottom) = base["design"], base["rect"]
+    area = d.get("area") or (right - left) * (bottom - top)
+    return area * ((d.get("thick") or 0) / 1000 + BED) * CONCRETE_COST + sum((d.get("kg") or {}).values()) * STEEL_COST + area * depth * DIG
+
+
 def _line(points) -> str | None:
     """"x" if they all lie on about one line across the plan, "y" if on one down it."""
     wide, deep = (max(p[k] for p in points) - min(p[k] for p in points) for k in (0, 1))
@@ -63,6 +78,7 @@ class _Plan:
         self.columns, self.share, self.ways = columns, share, ways
         self.groups = {(k,): c["base"] for k, c in columns.items()}
         self.tried: set = set()
+        self.pads = 0
 
     def list(self) -> list[dict[str, Any]]:
         return list(self.groups.values())
@@ -114,6 +130,59 @@ class _Plan:
         near = sorted((min(math.dist(p, c["at"]) for p in at), k) for k, c in self.columns.items() if k not in ids and _line([*at, c["at"]]) in tuple(self.ways))
         return any(self.join((*ids, k)) for _, k in near[:2])
 
+    def _pad(self, block: Callable, ids, stop=None) -> dict[str, Any] | None:
+        """block(), as long as the search stays short."""
+        if len(ids) > CROWD or self.pads >= PADS:
+            return None
+        self.pads += 1
+        return block(ids, stop)
+
+    def _keep_off(self, ids, other, block: Callable) -> bool:
+        """The same pad, but stopping short of the footing next to it."""
+        base = self.groups[ids]
+        if base["way"] != "pad":
+            return False
+        mine, its = base["rect"], self.groups[other]["rect"]
+        cuts = [its[2] + CLEAR, its[3] + CLEAR, its[0] - CLEAR, its[1] - CLEAR]  # left, top, right, bottom edge of the pad
+        moves = [cuts[0] - mine[0], cuts[1] - mine[1], mine[2] - cuts[2], mine[3] - cuts[3]]
+        side = min(range(4), key=lambda k: moves[k])
+        stop = list(base.get("stop") or [None] * 4)
+        stop[side] = cuts[side]
+        if (ids, tuple(stop)) in self.tried:
+            return False
+        self.tried.add((ids, tuple(stop)))
+        new = self._pad(block, ids, stop)
+        if new is None or new["design"]["verdict"] != "SAFE":
+            return False
+        self.groups[ids] = {**new, "stop": stop}
+        return True
+
+    def _gather(self, a, b, block: Callable) -> bool:
+        """Join two that touch: in one line as a shared footing, otherwise, or where that does not pass, as one pad."""
+        got = self._with_between((*a, *b))
+        ids = got[0] if got else tuple(sorted((*a, *b)))
+        if len(ids) > MOST or ids in self.groups:
+            return False
+        base = self.share(got[0], got[1], None) if got else None
+        if base is None or base["design"]["verdict"] != "SAFE":
+            base = self._pad(block, ids) or base
+        if base is None:
+            return False
+        self.groups = {g: x for g, x in self.groups.items() if not set(g) & set(ids)}
+        self.groups[ids] = base
+        return True
+
+    def cluster(self, block: Callable) -> None:
+        """Change only what touches: a joined footing keeps off its neighbour if it still passes, otherwise the two are joined."""
+        for _ in range(40):
+            keys = list(self.groups)
+            for g, i, j in clashes(self.list()):
+                pair = sorted((keys[i], keys[j]), key=len, reverse=True)
+                if any(self._keep_off(k, o, block) or self.narrow(k, CLEAR - g) for k, o in (pair, pair[::-1])) or self._gather(*pair, block):
+                    break
+            else:
+                return
+
     def settle(self) -> None:
         for _ in range(40):
             keys = list(self.groups)
@@ -125,25 +194,40 @@ class _Plan:
                 return
 
 
-def arrange(columns: dict[str, dict[str, Any]], share: Callable, foot: str = "auto") -> list[dict[str, Any]]:
+def _covered(columns: dict[str, dict[str, Any]]) -> float:
+    """Area of the separate footings over the ground they stand on."""
+    rects = [c["base"]["rect"] for c in columns.values()]
+    ground = (max(r[2] for r in rects) - min(r[0] for r in rects)) * (max(r[3] for r in rects) - min(r[1] for r in rects))
+    return sum((r[2] - r[0]) * (r[3] - r[1]) for r in rects) / ground
+
+
+def arrange(columns: dict[str, dict[str, Any]], share: Callable, foot: str = "auto", block: Callable | None = None, depth: float = 1.5) -> list[dict[str, Any]]:
     """
     The footings to build. columns: id -> {"at": (x, y) in m, "base": its own
     footing}. A base is {"columns", "way", "rect", "design"}, and
-    share(ids, way, widest) designs one for several columns.
+    share(ids, way, widest) designs one for several columns in a line, and
+    block(ids, stop) one pad for columns that stand close together in any way, or
+    None. stop: edges (left, top, right, bottom) it may not pass, or None.
     """
     own = [c["base"] for c in columns.values()]
     if foot == "single" or not clashes(own):
         return own
     best = None
-    for ways in ((foot,) if foot in ("x", "y") else ("xy", "x", "y")):
-        plan = _Plan(columns, share, ways)
-        plan.settle()
+    asked = foot in ("x", "y")
+    if block and _covered(columns) > FULL:
+        block = None
+    for ways in ((foot, "near") if asked else ("near", "xy", "x", "y")) if block else ((foot,) if asked else ("xy", "x", "y")):
+        if asked and best and not best[0][0]:
+            break  # the way that was asked for works
+        plan = _Plan(columns, share, "xy" if ways == "near" else ways)
+        if ways == "near":
+            plan.cluster(block)
+        else:
+            plan.settle()
         bases = plan.list()
         touching = clashes(bases)
         bad = {i for i, x in enumerate(bases) if x["design"]["verdict"] != "SAFE"} | {k for _, i, j in touching for k in (i, j)}
-        score = (len(bad), len(touching), sum(b["design"].get("cost") or 0 for b in bases))
+        score = (len(bad), len(touching), sum(cost(b, depth) for b in bases))
         if best is None or score < best[0]:
             best = (score, bases)
-        if not score[0]:
-            break
     return best[1]
