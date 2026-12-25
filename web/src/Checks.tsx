@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Basis, BuildingDesign, FrameAnalysis, Joint, Part, Standing, WholeCheck } from './api'
 import { SOURCES, STATUS, timesSafe } from './basis'
 import { floorName } from './grid'
+import proof from './proof.json'
 import { fmt } from './shared'
 import { shakes } from './shakes'
 import { LOOK_NAMES, lookOf } from './status'
@@ -85,6 +86,27 @@ function Rests({ basis }: { basis: Basis }) {
         {(x.note || x.ask) && <small>{x.note}{x.ask ? ` To confirm by a ${x.ask}.` : ''}</small>}</li>)}</ul>
       <h4>Standards used</h4>
       <ul className="basis">{basis.codes.map((x) => <li key={x.what}><strong>{x.what}</strong>: {x.code} <span className={`from ${x.status === 'confirm' ? 'assumed' : 'code'}`}>{STATUS[x.status]}</span>{x.note && <small>{x.note}</small>}</li>)}</ul>
+    </details>
+  )
+}
+
+const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v), 1)}%`
+const range = ([low, high]: number[]) => `${signed(low)} to ${signed(high)}`
+
+/** The app's results beside printed examples and another program. */
+function Proof() {
+  const { examples, frames } = proof, off = (x: typeof examples[number]) => 100 * (x.ours / x.theirs - 1)
+  return (
+    <details>
+      <summary>How the results compare with published examples</summary>
+      <p className="row-note">{examples.length} answers from printed examples, worked out again by this app. The largest difference is {fmt(Math.max(...examples.map((x) => Math.abs(off(x)))), 1)}%. These test the method, not your building.</p>
+      <div className="table-wrap tall"><table><thead><tr><th>Example</th><th className="num">Printed</th><th className="num">This app</th><th className="num">Difference</th></tr></thead>
+        <tbody>{examples.map((x) => <tr key={x.what + x.source}><td>{x.group}: {x.what}<small className="from-book">{x.source}. {x.note}</small></td><td className="num">{fmt(x.theirs, x.theirs < 100 ? 1 : 0)} {x.unit}</td><td className="num">{fmt(x.ours, x.ours < 100 ? 1 : 0)} {x.unit}</td><td className="num">{signed(off(x))}</td></tr>)}</tbody></table></div>
+      <h4>Whole buildings, beside {frames.program.split(' ')[0]}</h4>
+      <p className="row-note">OpenSees is the open earthquake engineering program of the University of California, Berkeley. It solved the same {frames.rows.length} buildings by itself, with the same loads. The figures are how far this app is from it, at the places with the least and the most.</p>
+      <div className="table-wrap"><table><thead><tr><th>Building</th><th className="num">Time of one sway</th><th className="num">Beams, earthquake</th><th className="num">Columns, earthquake</th><th className="num">Beams, weight only</th></tr></thead>
+        <tbody>{frames.rows.map((x) => <tr key={x.name}><td>{x.name}</td><td className="num">{fmt(x.period[0], 2)} s and {fmt(x.period[1], 2)} s</td><td className="num">{range(x.beams)}</td><td className="num">{range(x.columns)}</td><td className="num">{range(x.steady)}</td></tr>)}</tbody></table></div>
+      <p className="row-note">For the weight, the app takes one floor at a time, as IS 456 Cl. 22.4.2 allows. That leaves out that columns get a little shorter under load. If all of that is counted at once, as some programs do, the bending at single places differs far more, by {range([Math.min(...frames.rows.map((x) => x.shortening[0])), Math.max(...frames.rows.map((x) => x.shortening[1]))])}. A real building is built and levelled floor by floor, so much of it never happens. A structural engineer should judge it for tall buildings.</p>
     </details>
   )
 }
@@ -214,6 +236,7 @@ export function Checks({ design, pro, onPick, onSize, onAuto, onReport, onDrawin
           {design.loads.frame && <Shaking frame={design.loads.frame} />}
           {design.loads.frame && <WindPush frame={design.loads.frame} />}
           {design.loads.basis && <Rests basis={design.loads.basis} />}
+          <Proof />
           <h3>Still to do before building</h3>
           <ul className="todo">{design.todo.map((t) => <li key={t.name} className={t.done ? 'done' : ''}><strong>{t.name}</strong>: {t.text}</li>)}</ul>
           {pro && (

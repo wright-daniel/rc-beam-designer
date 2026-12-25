@@ -68,6 +68,9 @@ def rows(b: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
     add("Materials", "Concrete over the bars", f"slabs 20, beams {joints.BEAM_COVER}, columns {joints.COVER}, footings 50 mm", "assumed", "For ordinary surroundings (IS 456 Table 16). Near the sea or in harsh soil it must be more.", STRUCTURE)
 
     source = {"report": "report", "own": "input", "layers": "worked", "assumed": "assumed"}[ground["source"]]
+    add("Loads", "Columns that get shorter under the weight", "left out", "assumed",
+        "The simple method of IS 456 Cl. 22.4.2, one floor at a time. An inner column carries more and shortens more, which moves some bending between beams. "
+        "It matters more in taller buildings.", STRUCTURE)
     add("Soil", "Safe soil pressure", f"{ground['sbc']:g} kN/m²", source, ground["why"] or ("Typed as the value of a soil report." if source == "report" else "Entered without a soil report."), None if source == "report" else SOIL)
     add("Soil", "Kind of soil", ground["name"], "input" if ground["kind"] not in (None, "unknown") else "assumed", "", None if ground["kind"] not in (None, "unknown") else SOIL)
     wet = borehole.highest(b)
