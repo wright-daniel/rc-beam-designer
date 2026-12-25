@@ -67,7 +67,7 @@ export default function ShakeView({ design, impact, onShow, input, onFeet, ...vi
   const alone = useMemo(() => (mode === 'storey' && worst ? view.heights.map((_, k) => k + 1).filter((n) => n !== worst) : null), [mode, worst, view.heights])
   return (
     <>
-      <Scene {...view} hidden={alone ?? view.hidden} heat={heat} shake={shake} />
+      <Scene {...view} hidden={alone ?? view.hidden} heat={heat ?? view.heat} shake={shake} />
       {design && <Panel design={design} impact={impact} mode={mode} onMode={setMode} dir={dir} onDir={setDir} onShow={onShow} picked={view.picked} heights={view.heights} motion={motion} soft={soft} onFeet={onFeet} />}
     </>
   )

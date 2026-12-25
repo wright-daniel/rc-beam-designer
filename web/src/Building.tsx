@@ -6,7 +6,10 @@ import { Checks, Legend } from './Checks'
 import { Fixes } from './Fixes'
 import { Cheaper } from './Cheaper'
 import { ColumnRange } from './ColumnRange'
+import { LayoutPreview } from './LayoutPreview'
+import type { Seen } from './LayoutPreview'
 import { Layouts } from './Layouts'
+import { shownOf, tinted } from './preview'
 import { Stages } from './Stages'
 import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, roomName, liftIn, liftWishes, setFloors, setLift, setStair, setTank, slantsOf, spots, stairIn, stairStoreys, stairWishes, storeys, tankIn } from './grid'
 import type { Dir, Grid, LiftWish, Pick, Room, StairWish, TankWish } from './grid'
@@ -177,6 +180,8 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const [walls, setWalls] = useState(false)
   const [show3d, setShow3d] = useState<View3d>('all')
   const [compare, setCompare] = useState(false)
+  /** Another column layout in the 3D view, for the design it is compared with. Only looked at, not used. */
+  const [seen, setSeen] = useState<{ of: string; look: NonNullable<Seen> } | null>(null)
   const [quake, setQuake] = useState(false)
   /** What the earthquake asks of each part, for the design it was worked out from. */
   const [impact, setImpact] = useState<{ of: BuildingDesign; got: Impacts } | null>(null)
@@ -339,15 +344,29 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     commit(`${label}, ${floorName(drawnFloor).toLowerCase()} floor`, { sketchFloors: floorsText({ ...ownPlans, [drawnFloor]: v }) }, key && `${key}-${drawnFloor}`)
   }
   /** The same rooms on other columns, designed in full. */
-  async function designSpaced(s: Spacing | number[], live: () => boolean) {
+  async function spaced(s: Spacing | number[], live: () => boolean) {
     const set = await rearrangeBuilding(toInput(form), s)
-    return set && ((await underPits(toInput(form), set, (b) => designBuilding(b, live, 'ahead')))?.design ?? null)
+    return set && underPits(toInput(form), set, (b) => designBuilding(b, live, 'ahead'))
+  }
+  const designSpaced = async (s: Spacing | number[], live: () => boolean) => (await spaced(s, live))?.design ?? null
+  /** Opens the comparison under the 3D view. */
+  function compareLayouts() {
+    setCompare(true)
+    setQuake(false)
+    setPicked(null)
+    setFollow(false)
+    requestAnimationFrame(() => scrollTo('explore'))
+  }
+  function endCompare() {
+    setCompare(false)
+    setSeen(null)
   }
   async function takeSpaced(s: Spacing | number[]) {
     const set = await rearrangeBuilding(toInput(form), s)
     if (!set) return
     commit('Columns set out again', fromEngine(set))
     setPicked(null)
+    endCompare()
     toast('Columns set out again.', { label: 'Undo', go: () => back.current() })
   }
   const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -626,6 +645,11 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const p = { form, set, limits: LIMITS.building }
   const usual = Math.min(Math.max(Number(form.storeyHeight) || 3, 2.4), 6)
   const heights = useMemo(() => heightsOf(grid, usual), [grid, usual])
+  /** Another column layout, as the 3D view needs it. */
+  async function lookSpaced(s: Spacing, live: () => boolean) {
+    const got = await spaced(s, live)
+    return got && shownOf(gridOf({ ...form, ...fromEngine(got.set) }), usual, got.design)
+  }
   const [lowest, highest] = LIMITS.building.storeyHeight as number[]
   const levels = Array.from({ length: grid.floors }, (_, k) => k + 1)
   const unseen = useMemo(() => hidden.filter((n) => n <= grid.floors), [hidden, grid.floors])
@@ -646,6 +670,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const own = Object.keys(grid.sizes).length
   const way3d = useMemo(() => (follow && picked && loads ? route(loads, parts, picked, level) : null), [follow, picked, loads, parts, level])
   const lit = useMemo(() => way3d && litOf(way3d), [way3d])
+  const other = compare && seen?.of === key ? seen.look : null
+  const otherParts = useMemo(() => other && partsOf(other.shown.design.parts), [other])
+  const otherHeat = useMemo(() => other && tinted(other.diff, other.shown.design), [other])
   const shaking = quake && !!design?.loads.frame?.sway.directions.x.picture
   useEffect(() => {
     if (!shaking || !design || impact?.of === design) return
@@ -949,17 +976,20 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               {unseen.length > 0 && <button type="button" onClick={() => setHidden([])}>Show all</button>}
             </div>
             <div className="picks">
-              <button type="button" aria-pressed={quake} className="keep" onClick={() => setQuake(!quake)}>{quake ? 'Stop the earthquake' : 'Show it in an earthquake'}</button>
+              <button type="button" aria-pressed={quake} className="keep" onClick={() => { endCompare(); setQuake(!quake) }}>{quake ? 'Stop the earthquake' : 'Show it in an earthquake'}</button>
               {quake && !shaking && <span className="row-note" role="status">Working out the movement…</span>}
+              {!compare && <button type="button" className="keep" onClick={compareLayouts}>Compare column layouts</button>}
             </div>
             {loads ? (
               <Suspense fallback={<div className="scene" />}>
                 <ShakeView design={shaking ? design : null} impact={hits} input={() => toInput(form)}
-                  onFeet={(feet) => { commit(`Column feet: ${FEET_HELD[feet]}`, { feet }); toast('The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }} onShow={(p, on) => { setLevel(on); setGround(false); setPicked(p); setTool('loads'); requestAnimationFrame(() => inspector.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })) }} grid={grid} heights={heights} footDepth={Math.min(Math.max(Number(form.footDepth) || 1.5, 0.5), 5)} level={level} hidden={unseen} parts={byLoad ? null : parts} loads={loads} picked={picked} walls={walls} show={show3d} lit={lit}
-                  onPick={(part, on) => { setLevel(on); setGround(part?.kind === 'tie'); if (part) { setPicked(part); setTool('loads'); say(null) } }} />
+                  onFeet={(feet) => { commit(`Column feet: ${FEET_HELD[feet]}`, { feet }); toast('The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }} onShow={(p, on) => { setLevel(on); setGround(false); setPicked(p); setTool('loads'); requestAnimationFrame(() => inspector.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })) }} grid={other?.shown.grid ?? grid} heights={other?.shown.heights ?? heights} footDepth={Math.min(Math.max(Number(form.footDepth) || 1.5, 0.5), 5)} level={level} hidden={unseen} parts={other ? otherParts : byLoad ? null : parts} loads={other?.shown.design.loads ?? loads} picked={other ? null : picked} walls={walls} show={show3d} lit={other ? null : lit}
+                  heat={otherHeat} gone={other?.diff.gone ?? null}
+                  onPick={(part, on) => { if (other) return; setLevel(on); setGround(part?.kind === 'tie'); if (part) { setPicked(part); setTool('loads'); say(null) } }} />
               </Suspense>
             ) : <div className="scene waiting">Getting ready…</div>}
-            <p className="row-note">Drag sideways to turn, pinch or scroll to zoom. Tap a floor to open its plan. {byLoad ? 'Columns go from green to red as their load grows; the open floor is blue.' : 'Colours show the checks, as on the plan.'}</p>
+            {compare && <div id="compare">{design ? <LayoutPreview key={key} of={key} now={shownOf(grid, usual, design)} design={lookSpaced} cost={priced} onSee={(look) => setSeen(look && { of: key, look })} onUse={takeSpaced} onClose={endCompare} /> : <p className="row-note" role="status">Working out your design first…</p>}</div>}
+            <p className="row-note">Drag sideways to turn, pinch or scroll to zoom. {other ? 'You are looking at another layout; your own design has not changed.' : <>Tap a floor to open its plan. {byLoad ? 'Columns go from green to red as their load grows; the open floor is blue.' : 'Colours show the checks, as on the plan.'}</>}</p>
             {loads && picked && (
               <div ref={inspector}><Inspector key={`${picked.kind} ${picked.id}`} impact={hits} loads={loads} design={design} parts={parts} picked={picked} level={level} way={way3d} following={follow} onFollow={setFollow} cost={priced} tryOne={tryOne}
                 onPick={(p, on) => { if (on) setLevel(on); setPicked(p); setTool('loads') }} onClose={() => { setPicked(null); setFollow(false) }}
@@ -976,10 +1006,10 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               <h2>Suggestions</h2>
               <Cheaper key={`cheaper ${key}`} input={() => toInput(form)} amounts={design?.loads.quantities ?? null} cost={(q) => estimate(q, form, todayText())} bad={bad}
                 onApply={(set, label) => { commit(label, fromEngine(set)); setPicked(null); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }} />
-              <div className="idea" id="compare">
+              <div className="idea">
                 <h3>Compare other column layouts</h3>
-                <p>The same rooms with fewer or more columns, each designed in full. Sizes, extra beams and inner walls you placed by hand are worked out again if you use one.</p>
-                {compare ? <Layouts cost={priced} of={key} now={design} chosen="now" design={designSpaced} onChoose={takeSpaced} /> : <button type="button" className="secondary" onClick={() => setCompare(true)}>Compare layouts</button>}
+                <p>The same rooms with fewer or more columns, each designed in full and shown in the 3D view. Your design stays until you choose to use another.</p>
+                <button type="button" className="secondary" onClick={compareLayouts}>Compare layouts in 3D</button>
               </div>
               <div className="idea" id="foundations">
                 <h3>Compare kinds of foundation</h3>
@@ -1026,7 +1056,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             setGrid({ ...grid, sizes: Object.fromEntries(Object.entries(grid.sizes).filter(([id]) => !ids.has(id))) }, `Automatic size for ${[...ids].join(', ')}`)
           }} />}
           </div>
-          {design && <ConstructionCost design={design} form={form} set={set} meta={meta} onCompare={() => { setCompare(true); scrollTo('compare') }} onRange={() => scrollTo('range')} />}
+          {design && <ConstructionCost design={design} form={form} set={set} meta={meta} onCompare={compareLayouts} onRange={() => scrollTo('range')} />}
           {loads && t && eq && (
             <section className="card whole">
               <h2>Whole building</h2>

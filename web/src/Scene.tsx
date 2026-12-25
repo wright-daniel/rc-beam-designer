@@ -9,6 +9,7 @@ import type { Grid, Pick } from './grid'
 import { wellLines } from './liftDrawing'
 import { litKey } from './loadPath'
 import { fits, floorLeft, pieces, placer } from './stairShape'
+import type { Line } from './preview'
 import { LOOK_COLOURS, footingsOf, lookOf, liftPart, partKey } from './status'
 import type { Parts } from './status'
 
@@ -66,7 +67,7 @@ function bendable(at: THREE.Matrix4[], of: Bent[], shift: [number, number], move
 }
 
 /** The building in 3D: drag to turn, pinch or scroll to zoom, tap a part to see its loads. */
-export default function Scene({ grid, heights, footDepth, level, hidden, parts, loads, picked, onPick, walls, show, lit = null, shake = null, heat = null }: {
+export default function Scene({ grid, heights, footDepth, level, hidden, parts, loads, picked, onPick, walls, show, lit = null, shake = null, heat = null, gone = null }: {
   grid: Grid; heights: number[]; footDepth: number; level: number; hidden: number[]
   /** Colour by what the checks found; null colours columns by load. */
   parts: Parts | null; loads: BuildingLoads; picked: Pick | null; onPick: (p: Pick | null, level: number) => void; walls: boolean; show: View3d
@@ -75,6 +76,8 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
   shake?: Shake | null
   /** A colour of its own for a part on one floor, instead of the colour of its checks. */
   heat?: ((part: Pick, on: number, footing: boolean) => number) | null
+  /** Another layout is being looked at: what it leaves out, as faint outlines, and slabs you can see through. */
+  gone?: Line[] | null
 }) {
   const box = useRef<HTMLDivElement>(null)
   const view = useRef<View | null>(null)
@@ -187,6 +190,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       if (show === 'problems' && !(part && (footing && part.kind === 'column' ? trouble('footing', `${part.id}/f`) : trouble(part.kind, part.id, part.kind === 'balcony' ? on : undefined)))) see = Math.min(see, 0.1)
       if (!onWay(part, on, footing)) see = Math.min(see, 0.08)
       if (heat && part) colour = heat(part, on, footing)
+      if (gone && part?.kind === 'slab') see = Math.min(see, 0.35)
       const chosen = part && picked?.kind === part.kind && picked.id === part.id
       if ((picked?.kind === 'stair' || picked?.kind === 'lift') && !chosen) see = Math.min(see, 0.25) // it stands inside, behind the rest
       const look = `${chosen ? 'chosen' : colour} ${see}`
@@ -468,6 +472,21 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
         })
       }
     }
+    if (gone?.length && show !== 'ground') {
+      const box = new THREE.EdgesGeometry(new THREE.BoxGeometry())
+      const lines: number[] = [], p = new THREE.Vector3(), corners = box.getAttribute('position')
+      for (const { from, to, wide, high } of gone) {
+        const [a, b] = [new THREE.Vector3(...from), new THREE.Vector3(...to)]
+        const run = b.clone().sub(a), long = run.length()
+        const up = Math.abs(run.y) > 0.01
+        const m = new THREE.Matrix4().makeRotationY(up ? 0 : -Math.atan2(run.z, run.x)).scale(up ? new THREE.Vector3(wide, long, high) : new THREE.Vector3(long, high, wide)).setPosition((a.x + b.x) / 2 - W / 2, (a.y + b.y) / 2, (a.z + b.z) / 2 - D / 2)
+        for (let n = 0; n < corners.count; n += 1) lines.push(...p.fromBufferAttribute(corners, n).applyMatrix4(m).toArray())
+      }
+      box.dispose()
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3))
+      v.model.add(new THREE.LineSegments(g, kept('gone', () => new THREE.LineBasicMaterial({ color: COLOURS.ghost, transparent: true, opacity: 0.55 }))))
+    }
     const ground = new THREE.GridHelper(Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, Math.ceil(Math.max(W, D) * 1.6 / 2) * 2, 0x888888, 0x888888)
     ground.material.dispose()
     ground.material = kept('grid', () => new THREE.LineBasicMaterial({ color: 0x888888, transparent: true, opacity: 0.25 })) as THREE.LineBasicMaterial
@@ -488,7 +507,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       v.size = size
     }
     v.draw()
-  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show, lit, shake, heat])
+  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show, lit, shake, heat, gone])
 
   // Move the building. Nothing is built anew: only how far the picture goes changes.
   useEffect(() => {
@@ -517,7 +536,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     m.onWake(wake)
     wake()
     return () => { cancelAnimationFrame(next); m.onWake(null) }
-  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show, lit, shake, heat])
+  }, [grid, heights, footDepth, level, hidden, parts, loads, picked, walls, show, lit, shake, heat, gone])
 
   return <div ref={box} className="scene" role="img" aria-label="The building in 3D" />
 }
