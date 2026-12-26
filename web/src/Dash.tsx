@@ -34,10 +34,10 @@ export function PanelHead({ of, children }: { of: Panel; children?: ReactNode })
   )
 }
 
-/** Something deeper that opens when it is wanted. */
-export function Fold({ id, title, note, children }: { id: string; title: string; note?: string; children: ReactNode }) {
+/** Something deeper that opens when it is wanted. open: from the start; it can still be closed. */
+export function Fold({ id, title, note, open, children }: { id: string; title: string; note?: string; open?: boolean; children: ReactNode }) {
   return (
-    <details className="fold" id={id}>
+    <details className="fold" id={id} open={open}>
       <summary>{title}{note && <span>{note}</span>}</summary>
       <div className="fold-body">{children}</div>
     </details>
