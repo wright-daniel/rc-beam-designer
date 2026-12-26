@@ -703,7 +703,16 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .fold-body > .card.part { margin: 0; padding: 0; border: 0; }
 .panel .idea { margin: 0; padding: 0 0 14px; border: 0; }
 .plan-card[hidden] + .view-card { margin-top: 0; }
+/* While designing, the 3D view stands beside the plan with the settings under it. On a phone it follows the plan. */
+@media (min-width: 861px) {
+  .jump { display: none; }
+  main.building.both { grid-template-rows: auto 1fr; }
+  .both > .output { display: contents; }
+  .both .plan-card { grid-column: 1; grid-row: 1 / span 2; align-self: start; }
+  .both > .output > .view-card.card { grid-column: 2; grid-row: 1; margin-top: 0; }
+  .both > .panel { grid-column: 2; grid-row: 2; align-self: start; }
+}
 .which > summary { padding: 6px 0; cursor: pointer; }
 main.building [hidden], .start[hidden] { display: none; }
 .fold { scroll-margin-top: 60px; }
-#design, #explore, #improve, #review, #suggestions, #compare, #range, #foundations, #cost, #versions, main.building .part { scroll-margin-top: 76px; }
+#design, #explore, #improve, #review, #suggestions, #compare, #range, #foundations, #cost, #versions, #settings, main.building .part { scroll-margin-top: 76px; }

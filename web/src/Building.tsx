@@ -188,6 +188,13 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const [tab, setTab] = useState<Tab>('design')
   /** The 3D view is made when it is first looked at, and then kept. */
   const [been3d, setBeen3d] = useState(false)
+  const view3d = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (been3d || !view3d.current) return
+    const near = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) setBeen3d(true) }, { rootMargin: '150px' })
+    near.observe(view3d.current)
+    return () => near.disconnect()
+  }, [been3d])
   /** What the earthquake asks of each part, for the design it was worked out from. */
   const [impact, setImpact] = useState<{ of: BuildingDesign; got: Impacts } | null>(null)
   /** Follow the load of the chosen part down to the soil. */
@@ -377,8 +384,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   }
   function openTab(to: Tab) {
     setTab(to)
-    if (to !== 'design') setBeen3d(true)
-    else setQuake(false)
+    if (to === 'design') setQuake(false)
     if (to === 'design' || to === 'review') endCompare()
   }
   /** Open a step, and one of its folds. */
@@ -814,7 +820,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
         {heard && <p className="row-note" role="status">{heard}</p>}
       </form>
       </section>
-      <main className="building" onPointerDown={() => setOnPaper(false)} onFocus={() => setOnPaper(false)}>
+      <main className={tab === 'design' ? 'building both' : 'building'} onPointerDown={() => setOnPaper(false)} onFocus={() => setOnPaper(false)}>
         <div className="output">
           <section className="card plan-card" id="design" ref={planCard} hidden={tab !== 'design'}>
             <div className="project-head">
@@ -823,6 +829,10 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 <button type="button" className="secondary undo" title="Undo (Ctrl + Z)" disabled={!now} onClick={() => step(-1)}>Undo</button>
                 <button type="button" className="secondary undo" title="Redo (Ctrl + Y)" disabled={now >= steps.length - 1} onClick={() => step(1)}>Redo</button>
               </div>
+            </div>
+            <div className="picks jump">
+              <button type="button" onClick={() => view3d.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>See it in 3D</button>
+              <button type="button" onClick={() => document.getElementById('settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Settings</button>
             </div>
             <Steps steps={steps} at={now} go={go} />
             {floorTabs}
@@ -909,7 +919,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             <Legend looks={['ok', 'mine', 'check', 'fail', 'wait']} />
             {(level === 1 || ground) && <p className="row-note">{loads?.raft === 'piles' ? 'The dotted outline is one slab under the whole building, and the circles are the piles it stands on.' : loads?.raft === 'needed' || loads?.raft === 'asked' || loads?.raft === 'walls' ? 'The dotted outline is the raft, one slab under the whole building.' : loads?.piles ? 'The dotted squares are the caps, and the circles in them are the piles.' : 'The dotted squares are the footings.'}{EDGES.some(([k]) => form[k]) && ' The long dashes are your plot line.'} Tap a column to see why its footing stands where it does.</p>}
           </section>
-          <section className="card view-card" id="explore" hidden={tab === 'design'}>
+          <section className="card view-card" id="explore" ref={view3d}>
             <div className="project-head">
               <h2>3D view</h2>
               <div className="checks">
@@ -948,7 +958,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
             <p className="row-note">Drag sideways to turn, pinch or scroll to zoom. {other ? 'You are looking at another layout; your own design has not changed.' : <>Tap a floor to open its plan. {byLoad ? 'Columns go from green to red as their load grows; the open floor is blue.' : 'Colours show the checks, as on the plan.'}</>}</p>
           </section>
         </div>
-        <section className="card panel" aria-label="Details">
+        <section className="card panel" id="settings" aria-label="Details">
           {design && chosenFoot && (tab === 'design' || tab === 'improve') && (
             <p className="row-note" role="status">This building stands on {loads?.raft === 'walls' ? 'a raft, because of the concrete lift walls' : `${standsOn(design).toLowerCase()}, as set under “Footings”`}. <button type="button" className="link" disabled={taking} onClick={() => void goOrdinary()}>{taking ? 'Trying ordinary footings…' : 'Use ordinary footings'}</button></p>
           )}
@@ -1010,9 +1020,10 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 <SelectField name="foot" label="Stands on" options={Object.keys(FEET)} render={(o) => FEET[o]} {...p} />
               </fieldset>
             )}
+            {who === 'home' && <div className="panel-buttons"><button type="button" className="secondary" onClick={() => setForm((f) => ({ ...f, mode: 'engineer' }))}>Show every setting</button></div>}
             {general && <div className="form-error">{general}</div>}
             {who !== 'home' && (
-              <Fold id="f-building" title="Use and materials">
+              <Fold id="f-building" title="Use and materials" open>
               <fieldset>
                 <legend>Building</legend>
                 <SelectField name="use" label="Used as" options={Object.keys(USES)} render={(o) => USES[o]} {...p} />
@@ -1021,7 +1032,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               </fieldset>
               </Fold>
             )}
-            <Fold id="f-walls" title="Walls">
+            <Fold id="f-walls" title="Walls" open={who !== 'home'}>
               <fieldset>
                 <legend>Walls, for their weight only</legend>
                 <SelectField name="walls" label="Made of" options={Object.keys(WALLS)} render={(o) => WALLS[o]} {...p} />
@@ -1033,7 +1044,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 <p className="wide row-note">Inner walls do not decide where beams and columns go. Their weight is spread over the floor.</p>
               </fieldset>
             </Fold>
-            <Fold id="f-ground" title="Ground and weather">
+            <Fold id="f-ground" title="Ground and weather" open={who !== 'home'}>
               <fieldset>
                 <legend>Ground and weather</legend>
                 <SelectField name="zone" label="Earthquake zone" options={['II', 'III', 'IV', 'V']} {...p} />

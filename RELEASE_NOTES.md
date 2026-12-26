@@ -2,6 +2,14 @@
 
 ---
 
+## Unreleased: 3D view and settings in sight
+
+- The 3D view now shows on the Design step too: beside the plan on a wide screen, under it on a phone. It is still only made when it comes into sight.
+- "Use and materials", "Walls" and "Ground and weather" are open from the start for Student and Engineer. Home has a button "Show every setting".
+- Phones get "See it in 3D" and "Settings" above the plan.
+
+---
+
 ## Unreleased: columns that shorten under the weight
 
 - Columns get a little shorter under the building's weight, an inner one more than its neighbours, and that moves bending and load between them. `frame.py` now works that out floor by floor, as a building goes up, and every beam, column and footing is designed for the worse of with and without it.
