@@ -34,20 +34,22 @@ Written by `tools/proof.py`; checked by `tests/test_proof.py` every time the cod
 OpenSees solves each building by itself as one frame in space (`tools/compare_opensees.py`). It gets the app's loads, sizes and cracked stiffness, so this tests the
 analysis and not the loads. Each range is the least and the most difference over all places with more than a quarter of the largest value. Wind and P-delta are off in both.
 
-| Building | Slowest sway, app and OpenSees | Movement of a floor | Beams, earthquake | Columns, earthquake | Beams, weight only | Weight, with columns that shorten |
-|---|---|---|---|---|---|---|
-| Regular, 4 floors, zone IV | 0.900 s, 0.900 s | +0.1% | -0.1% to +0.2% | -0.5% to +0.2% | -5.9% to +4.4% | -27.8% to +57.7% |
-| Uneven spans, 5 floors, zone V | 0.801 s, 0.801 s | +0.6% | -1.3% to +1.1% | -1.4% to +1.7% | -5.3% to +15.4% | -36.2% to +52.7% |
-| L shape, 3 floors, zone III | 0.854 s, 0.854 s | -0.1% | -0.5% to +0.6% | -0.7% to +3.0% | -17.3% to +9.4% | -18.9% to +41.1% |
-| Columns 230 x 450 and 600 x 300, tall ground floor, zone IV | 1.110 s, 1.108 s | -0.7% | -2.2% to +0.9% | -0.9% to +5.5% | -8.9% to +13.7% | -41.2% to +108.8% |
-| Hard soil, 8 floors, zone III | 1.602 s, 1.602 s | -0.8% | -1.9% to +1.0% | -1.4% to +1.4% | -4.6% to +8.6% | -23.9% to +28.6% |
+| Building | Slowest sway, app and OpenSees | Movement of a floor | Beams, earthquake | Columns, earthquake | Beams, weight only | Weight, columns that shorten floor by floor | What the beams are designed for, beside that and a leaning building |
+|---|---|---|---|---|---|---|---|
+| Regular, 4 floors, zone IV | 0.900 s, 0.900 s | +0.1% | -0.1% to +0.2% | -0.5% to +0.2% | -5.9% to +4.4% | -4.2% to +3.8% | -4.2% to +46.1% |
+| Uneven spans, 5 floors, zone V | 0.801 s, 0.801 s | +0.6% | -1.3% to +1.1% | -1.4% to +1.7% | -5.3% to +15.4% | -10.3% to +7.1% | -6.0% to +57.1% |
+| L shape, 3 floors, zone III | 0.854 s, 0.854 s | -0.1% | -0.5% to +0.6% | -0.7% to +3.0% | -17.3% to +9.4% | -6.3% to +5.8% | -8.1% to +24.7% |
+| Columns 230 x 450 and 600 x 300, tall ground floor, zone IV | 1.110 s, 1.108 s | -0.7% | -2.2% to +0.9% | -0.9% to +5.5% | -8.9% to +13.7% | -6.1% to +13.1% | -13.9% to +80.3% |
+| Hard soil, 8 floors, zone III | 1.602 s, 1.602 s | -0.8% | -1.9% to +1.0% | -1.4% to +1.4% | -4.6% to +8.6% | -9.8% to +11.1% | -10.9% to +43.8% |
 
 ## What this shows and what it does not
 
 - The earthquake forces agree closely. The small differences come from corner columns: the app lets a column shorten apart in its two frames.
 - For the weight the app takes one floor at a time with the columns held at their far ends (IS 456 Cl. 22.4.2). The largest shortfalls are at single beams with small moments.
-- **To confirm by a structural engineer:** the app leaves out that columns shorten under load (last column). A program that puts the whole weight on the finished frame shows
-  much larger differences at single places. A real building is levelled floor by floor, so much of that does not happen, but it matters more in taller buildings.
+- Columns that shorten under the weight are counted floor by floor: OpenSees built the same buildings one floor after the other, each made level. The app designs every beam for the
+  worse of with and without it, so most are designed for more than OpenSees finds.
+- **To confirm by a structural engineer:** an uneven building also leans a little under its own weight. The app leaves that out (last column). That walls and finishes come when the
+  frame stands, and that concrete which keeps giving way changes columns and beams alike, are assumptions too.
 - The longest span for its depth is 4.6% more generous than the chart in SP 16. The app uses the formula printed in SP 24:1983 for the curve in IS 456 Fig. 4.
 - STAAD.Pro and ETABS were not used. They need a licence.
 - This is a check of the method. It does not replace the review of a design by an engineer.

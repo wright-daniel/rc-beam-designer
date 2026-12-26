@@ -143,6 +143,12 @@ def _lean(sway) -> dict[str, str]:
     return _row("Leaning under its own weight", "bad" if q > TOO_SOFT else "ok", text, "IS 456 Annex E-2", "The building is too soft sideways. Use bigger columns or deeper beams.")
 
 
+def _shorter(one) -> dict[str, str]:
+    """How the columns shorten, and that the parts are designed for it."""
+    text = f"The weight makes the columns up to {one['most']:.1f} mm shorter while the building goes up. Neighbours differ by at most {one['apart']:.1f} mm, at beam {one['beam']} over the {_floor(one['level'])}. "
+    return _row("Columns that get shorter", "ok", text + "Beams, columns and footings are designed for what that moves between them.", "IS 456 Cl. 22.4")
+
+
 def _stands(r, sway, size, deep, mu) -> list[dict[str, str]]:
     heights = [sum(r["tall"][:k + 1]) + deep for k in range(len(r["tall"]))]
     slide, fall = [], []
@@ -169,6 +175,7 @@ def look(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]], heig
     out.append(_row("Sideways movement", "bad" if sway["drift"] > frame.DRIFT_LIMIT else "ok", f"A floor moves at most {1000 * sway['drift']:.1f} mm for every metre of its height. The limit is {1000 * frame.DRIFT_LIMIT:g} mm.", "IS 1893 Cl. 7.11.1",
                     "Use bigger columns or deeper beams."))
     out.append(_lean(sway))
+    out.append(_shorter(r["frame"]["shorten"]))
     if b["zone"] != "II":
         columns = [p for p in parts if p["kind"] == "column"]
         fail = [p["id"] for p in columns if any(f["name"] == "Strong column" for f in p["fails"])]

@@ -122,7 +122,9 @@ def frames():
                     "beams": spread(one["beamsQuake"]), "columns": spread(one["columnsQuake"], one["axialQuake"]),
                     "steady": spread(one["steadyNoShortening"]["hogging"], one["steadyNoShortening"]["sagging"]),
                     "steadyLargest": [one["steadyNoShortening"]["hogging"][m] for m in ("largestApp", "largestOpenSees")],
-                    "shortening": spread(one["steady"]["hogging"], one["steady"]["sagging"])})
+                    "shortening": spread(one["steadyFloorByFloor"]["hogging"], one["steadyFloorByFloor"]["sagging"]),
+                    # What the parts are designed for, beside floors that may lean too.
+                    "designed": spread(one["steadyLeaning"]["hoggingDesign"], one["steadyLeaning"]["saggingDesign"])})
     return {"program": data["program"], "rows": out}
 
 
@@ -137,13 +139,15 @@ def page() -> str:
     lines += ["", "## Whole buildings beside OpenSees", "",
               "OpenSees solves each building by itself as one frame in space (`tools/compare_opensees.py`). It gets the app's loads, sizes and cracked stiffness, so this tests the",
               "analysis and not the loads. Each range is the least and the most difference over all places with more than a quarter of the largest value. Wind and P-delta are off in both.", "",
-              "| Building | Slowest sway, app and OpenSees | Movement of a floor | Beams, earthquake | Columns, earthquake | Beams, weight only | Weight, with columns that shorten |", "|---|---|---|---|---|---|---|"]
-    lines += [f"| {r['name']} | {r['period'][0]:.3f} s, {r['period'][1]:.3f} s | {sign(r['drift'])} | {span(r['beams'])} | {span(r['columns'])} | {span(r['steady'])} | {span(r['shortening'])} |" for r in frames()["rows"]]
+              "| Building | Slowest sway, app and OpenSees | Movement of a floor | Beams, earthquake | Columns, earthquake | Beams, weight only | Weight, columns that shorten floor by floor | What the beams are designed for, beside that and a leaning building |", "|---|---|---|---|---|---|---|---|"]
+    lines += [f"| {r['name']} | {r['period'][0]:.3f} s, {r['period'][1]:.3f} s | {sign(r['drift'])} | {span(r['beams'])} | {span(r['columns'])} | {span(r['steady'])} | {span(r['shortening'])} | {span(r['designed'])} |" for r in frames()["rows"]]
     lines += ["", "## What this shows and what it does not", "",
               "- The earthquake forces agree closely. The small differences come from corner columns: the app lets a column shorten apart in its two frames.",
               "- For the weight the app takes one floor at a time with the columns held at their far ends (IS 456 Cl. 22.4.2). The largest shortfalls are at single beams with small moments.",
-              "- **To confirm by a structural engineer:** the app leaves out that columns shorten under load (last column). A program that puts the whole weight on the finished frame shows",
-              "  much larger differences at single places. A real building is levelled floor by floor, so much of that does not happen, but it matters more in taller buildings.",
+              "- Columns that shorten under the weight are counted floor by floor: OpenSees built the same buildings one floor after the other, each made level. The app designs every beam for the",
+              "  worse of with and without it, so most are designed for more than OpenSees finds.",
+              "- **To confirm by a structural engineer:** an uneven building also leans a little under its own weight. The app leaves that out (last column). That walls and finishes come when the",
+              "  frame stands, and that concrete which keeps giving way changes columns and beams alike, are assumptions too.",
               "- The longest span for its depth is 4.6% more generous than the chart in SP 16. The app uses the formula printed in SP 24:1983 for the curve in IS 456 Fig. 4.",
               "- STAAD.Pro and ETABS were not used. They need a licence.", "- This is a check of the method. It does not replace the review of a design by an engineer.", ""]
     return "\n".join(lines)

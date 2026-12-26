@@ -1007,8 +1007,18 @@ def _say_raft(r: dict[str, Any], sbc: float) -> dict[str, Any]:
 
 
 def _beam_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
-    """With more stirrup legs if two thin ones are not enough and the beam is wide enough for four."""
+    """With more stirrup legs if two thin ones are not enough and the beam is wide enough for four,
+    and with thinner bars if the only thing wrong is that they have too little length to grip."""
     first = _design("beam", form, clock)
+    if first["verdict"] != "SAFE" and {f["name"].removeprefix("At the support: ") for f in first["fails"]} == {"Dev Length (Bottom)"}:
+        thick = max((dia for _, dia in first["meets"]["bottom"]), default=0)
+        for dia in (25, 20, 16, 12):
+            if dia < thick:
+                more = {**form, "maxBarDia": dia}
+                d = _design("beam", more, clock)
+                if d["verdict"] == "SAFE":
+                    return more, d
+        return form, first
     if first["verdict"] == "SAFE" or not any("hear" in f["name"] or "Stirrup" in f["name"] for f in first["fails"]):
         return form, first
     for legs, dia in ((2, 10), (4, 8), (4, 10)):
