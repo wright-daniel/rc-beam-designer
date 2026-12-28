@@ -40,10 +40,10 @@ SWAY_LIMIT = 1 / 500
 STIFFER = 0.78  # movement in daily use over that with the cracked sections of an earthquake (IS 16700: 0.7 and 0.9 for 0.35 and 0.7)
 CITIES = {  # Annex A
     33: "bengaluru bangalore mysuru mysore",
-    39: "ahmedabad aurangabad bhilai bhopal coimbatore gaya kozhikode calicut kurnool madurai mandi mangaluru mangalore nashik nasik panjim panaji pune raipur "
+    39: "ahmedabad aurangabad bhilai bhopal coimbatore gaya lakshadweep kozhikode calicut kurnool madurai mandi mangaluru mangalore nashik nasik panjim panaji pune raipur "
         "rajkot ranchi roorkee rourkela shimla srinagar thiruvananthapuram trivandrum",
-    44: "hyderabad kohima mumbai nagpur surat vadodara",
-    47: "agra ajmer almora amritsar asansol bareilly bikaner bokaro chandigarh darjeeling dehradun delhi durgapur gangtok gorakhpur imphal jabalpur jaipur "
+    44: "hyderabad kohima mumbai nagpur surat vadodara blair",
+    47: "agra ajmer almora amritsar asansol bahraich barauni bareilly bhatinda bathinda bikaner bokaro chandigarh darjeeling dehradun delhi durgapur gangtok gorakhpur imphal jabalpur jaipur "
         "jamshedpur jhansi jodhpur kanpur lucknow ludhiana moradabad nainital patiala patna tiruchirappalli trichy udaipur varanasi noida gurugram gurgaon",
     50: "bhubaneswar bhubaneshwar bhuj chennai cuttack guwahati kolkata nellore puducherry pondicherry vijayawada visakhapatnam vizag",
     55: "darbhanga"}

@@ -8,7 +8,8 @@ span), distBarDia (long span and distribution), fck, fy, floorFinish and
 liveLoad (kN/m2, unfactored; the slab's own weight is added), exposure, and
 the edges:
 - cantilever: True for a slab fixed along one edge and projecting lx. edgeLoad
-  (kN/m): a wall or railing along its free edge.
+  (kN/m): a wall or railing along its free edge. shake: the share of its weight
+  by which an earthquake shakes it up and down, IS 1893-1 Cl. 7.12.2.2.
 - longEdges, shortEdges: how many of the two long / two short edges carry on
   into a neighbouring slab (0, 1 or 2).
 - cornersFree: True if nothing holds the corners down.
@@ -110,6 +111,8 @@ def validate(i: dict[str, Any]) -> list[dict[str, str]]:
             err(k, "Choose 0, 1 or 2 edges")
     if i.get("exposure") and i["exposure"] not in EXPOSURE:
         err("exposure", "Unknown exposure")
+    if not 0 <= (i.get("shake") or 0) <= 1:
+        err("shake", "The shake up and down must be between 0 and 1 times the weight")
     if (i.get("edgeLoad") or 0) < 0:
         err("edgeLoad", "The load along the edge must be 0 or more")
     if not e and i["D"] - i["cover"] - i["barDia"] - i["distBarDia"] / 2 < 40:
@@ -189,16 +192,20 @@ def design_slab_panel(inputs: dict[str, Any]) -> dict[str, Any]:
     long_on, short_on = i.get("longEdges") or 0, i.get("shortEdges") or 0
     ast_min = min_steel_percent(fy) / 100 * EFFECTIVE_WIDTH * D
     lim_main = lambda dd: min(3 * dd, 300)  # noqa: E731  Cl. 26.3.3(b)(1)
-    lim_dist = min(5 * d2, 450)              # Cl. 26.3.3(b)(2)
+    lim_dist = min(5 * d2, 300)              # Cl. 26.3.3(b)(2), 300 since Amendment 3
     strips: list[dict[str, Any]] = []
     coeff: dict[str, Any] | None = None
     r: dict[str, Any] = {"loads": w, "d": d, "dLong": d2, "astMin": ast_min}
 
     if i.get("cantilever"):
         kind, basic = "cantilever", 7
-        pu = 1.5 * w["edge"]
-        vu = w["wu"] * lx + pu
-        strips.append(_strip("top", "Top, over the support", "top", "short", w["wu"] * lx * lx / 2 + pu * lx, d, phi, i, ast_min,
+        # An earthquake shakes it up and down: 1.5 (DL + LL), 1.2 (DL + LL + EL) or 1.5 (DL + EL), whichever is worst.
+        shake = i.get("shake") or 0.0
+        sums = [("1.5 (DL + LL)", 1.5, 1.5)] + ([("1.2 (DL + LL + EL)", 1.2 * (1 + shake), 1.2), ("1.5 (DL + EL)", 1.5 * (1 + shake), 0.0)] if shake else [])
+        rows = [(name, (fd * w["dead"] + fl * w["live"]) * lx * lx / 2 + fd * w["edge"] * lx, (fd * w["dead"] + fl * w["live"]) * lx + fd * w["edge"]) for name, fd, fl in sums]
+        r["case"], mu, _ = max(rows, key=lambda x: x[1])
+        vu = max(x[2] for x in rows)
+        strips.append(_strip("top", "Top, over the support", "top", "short", mu, d, phi, i, ast_min,
                              lim_main(d)))
         strips.append(_strip("dist", "Distribution bars", "top", "long", 0.0, d2, phi2, i, ast_min, lim_dist,
                              "distribution"))
@@ -344,7 +351,7 @@ def _checks(i, r, governing, shear_strip) -> dict[str, dict[str, Any]]:
         tight["spacing"] >= MIN_SPACING, "mm", "\u2265", None, "Use a larger bar or a thicker slab.",
         fail="DETAILING REQUIRED")
     for s in (x for x in r["strips"] if x["key"] in ("shortBottom", "longBottom", "top", "dist")):
-        rule = "min(5d, 450)" if s["role"] == "distribution" else "min(3d, 300)"
+        rule = "min(5d, 300)" if s["role"] == "distribution" else "min(3d, 300)"
         checks[f"spacing_{s['key']}"] = _check(
             f"Bar spacing: {s['label'].lower()} \u2264 {rule} (Cl. 26.3.3)", "Bar spacing", s["maxSpacing"], s["spacing"],
             s["spacing"] <= s["maxSpacing"], "mm", "\u2264")

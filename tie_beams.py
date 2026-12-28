@@ -55,12 +55,13 @@ def suggest(zone: str, soil_kind: str | None, wall: bool, piles: bool = False) -
 
 
 def ties_needed(zone: str, soil_kind: str | None) -> bool:
-    return zone in ("IV", "V") and soil_kind != "rock"
+    """IS 1893 Cl. 7.12.1: in zones IV and V except on rock, and on soft soil in every zone."""
+    return zone in ("IV", "V") and soil_kind != "rock" or soil_kind in SOFT
 
 
 def tie_force(share: float, load: float) -> float:
     """kN before load factors. share: of the building's weight that pushes sideways (Ah). load: the larger column load."""
-    return max(share / 2, LEAST) * load
+    return max(share / 4, LEAST) * load
 
 
 def _strength(area: float, b: float, d: float, fck: float, fy: float) -> float:

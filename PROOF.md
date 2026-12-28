@@ -45,7 +45,7 @@ analysis and not the loads. Each range is the least and the most difference over
 ## Beside two real soil reports
 
 The layers of the report go into the app, which works out the safe values by itself. A report rests on more than its table, so equal numbers are not expected.
-What counts is that the app does not promise more than the soil engineer did.
+The app stays under what both reports work out, but at 1.5 m it is 13% over the rounder value that the second one then advises: a value from a report comes first.
 
 | Site | What | Report | This app | Difference |
 |---|---|---|---|---|
@@ -57,8 +57,8 @@ What counts is that the app does not promise more than the soil engineer did.
 | Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Bored pile 450 mm wide and 15 m long, borehole 3. The app takes the weakest test of every layer. | 405 kN | 280 kN | -30.9% |
 | Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Bored pile 450 mm wide and 15 m long, borehole 4. The app takes the weakest test of every layer. | 335 kN | 287 kN | -14.3% |
 | Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Bored pile 450 mm wide and 15 m long, borehole 5. The app takes the weakest test of every layer. | 335 kN | 177 kN | -47.2% |
-| Stiff clay on silty sand, water at 8 m | Footing 2 m square, 1.5 m down. Its sum has a safety factor of 2.5; this app takes 3. The report then advises 100 and 110. | 125 kN/m² | 111 kN/m² | -11.2% |
-| Stiff clay on silty sand, water at 8 m | Footing 2 m square, 2 m down. Its sum has a safety factor of 2.5; this app takes 3. The report then advises 100 and 110. | 127 kN/m² | 111 kN/m² | -12.6% |
+| Stiff clay on silty sand, water at 8 m | Footing 2 m square, 1.5 m down. Its sum has a safety factor of 2.5; this app takes 3. From this and the sinking, the report then advises 98 and 108. | 123 kN/m² | 111 kN/m² | -9.8% |
+| Stiff clay on silty sand, water at 8 m | Footing 2 m square, 2 m down. Its sum has a safety factor of 2.5; this app takes 3. From this and the sinking, the report then advises 98 and 108. | 125 kN/m² | 111 kN/m² | -11.2% |
 
 ## What this shows and what it does not
 

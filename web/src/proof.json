@@ -445,18 +445,18 @@
   {
    "site": "Stiff clay on silty sand, water at 8 m",
    "what": "Footing 2 m square, 1.5 m down",
-   "theirs": 125,
+   "theirs": 123,
    "ours": 111,
    "unit": "kN/m²",
-   "note": "Its sum has a safety factor of 2.5; this app takes 3. The report then advises 100 and 110."
+   "note": "Its sum has a safety factor of 2.5; this app takes 3. From this and the sinking, the report then advises 98 and 108."
   },
   {
    "site": "Stiff clay on silty sand, water at 8 m",
    "what": "Footing 2 m square, 2 m down",
-   "theirs": 127,
+   "theirs": 125,
    "ours": 111,
    "unit": "kN/m²",
-   "note": "Its sum has a safety factor of 2.5; this app takes 3. The report then advises 100 and 110."
+   "note": "Its sum has a safety factor of 2.5; this app takes 3. From this and the sinking, the report then advises 98 and 108."
   }
  ]
 }

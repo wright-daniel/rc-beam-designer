@@ -35,7 +35,11 @@ Earthquake (IS 1893 Part 1:2016)
 - The force acts off centre by 1.5 e + 0.05 b, and by e - 0.05 b (Cl. 7.8.2).
   The ways of shaking already hold e and its growth, so there the push only
   gets 0.05 b more, whichever way is worse. 30% of the other direction acts at
-  the same time (Cl. 6.3.2.2).
+  the same time (Cl. 6.3.4.1), and so does 30% of the shake up and down (Cl. 6.3.3),
+  which makes every weight that much heavier or lighter. The code asks for that in
+  zones IV and V, on soft soil and in uneven buildings; here it is always there.
+  The pressure on the soil is not allowed to rise in an earthquake, although Table 1
+  lets it by 25% on medium and 50% on hard soil. That is on the safe side.
 - Sideways movement of a storey at most 0.004 of its height (Cl. 7.11.1).
 - Columns are fixed at the footing, so the lowest ones are as long as the
   ground storey and the footing depth together. Help from the earth beside
@@ -89,7 +93,7 @@ SWAY_LIMIT = 0.04     # stability index, IS 456 Annex E-2
 STATIONS = 20
 TWIST_LIMIT = 1.5     # most over least movement of a floor, IS 1893 Table 5 (i)
 FIRST_THREE = 0.65    # of the weight in the first three ways of shaking, IS 1893 Table 6 (vii)
-ORDINARY = 3.0        # response reduction of a frame without IS 13920 detailing (zone II only), Table 9
+ORDINARY = quake.ORDINARY
 
 
 # ---- Small linear algebra ----
@@ -397,16 +401,17 @@ def analyse(b: dict[str, Any], r: dict[str, Any], apart: bool = False, feet: lis
             _ground(sorted((t for t in mine if t["from"][1 - n] == line), key=lambda t: t["from"][n]), d, ei_ways[d], e, r, gravity, spans)
 
     lateral = _sideways(b, r, beams, slants, plinths, on_ground, cols, side, ei_ways, top, held, e, tall, x_at, y_at, feet)
+    jolt = quake.OTHER_WAY * quake.vertical(b["zone"], r["importance"])
     for t in plinths:
-        got = _envelope(t, spans[(t["id"], 0)], lateral["beams"].get((t["id"], 0), (0.0, 0.0)), side)
+        got = _envelope(t, spans[(t["id"], 0)], lateral["beams"].get((t["id"], 0), (0.0, 0.0)), side, jolt)
         result["ties"][t["id"]] = {k: _up(v) for k, v in got.items() if k != "reach"}
     split: dict[str, dict[int, dict[str, Any]]] = {}
     quakes = lateral["apart"]["beams"]
     if apart:
         for m in beams:
-            split[m["id"]] = {load["level"]: _worst_apart([_apart(m, s, quakes.get((m["id"], load["level"])), side) for s in _dead_ways(spans[(m["id"], load["level"])])]) for load in m["levels"]}
+            split[m["id"]] = {load["level"]: _worst_apart([_apart(m, s, quakes.get((m["id"], load["level"])), side, jolt) for s in _dead_ways(spans[(m["id"], load["level"])])]) for load in m["levels"]}
     for m in beams:
-        worst = _worse([_envelope(m, s, lateral["beams"].get((m["id"], load["level"]), (0.0, 0.0)), side) for load in m["levels"] for s in _dead_ways(spans[(m["id"], load["level"])])])
+        worst = _worse([_envelope(m, s, lateral["beams"].get((m["id"], load["level"]), (0.0, 0.0)), side, jolt) for load in m["levels"] for s in _dead_ways(spans[(m["id"], load["level"])])])
         result["beams"][m["id"]] = {k: _up(v) if k != "reach" else math.ceil(v * 20) / 20 for k, v in worst.items()}
     for m in slants:  # once as if its ends turn freely, for the middle, and once as if they are held firmly
         rows = []
@@ -417,10 +422,10 @@ def analyse(b: dict[str, Any], r: dict[str, Any], apart: bool = False, feet: lis
             for held_by, sinks in ((0.0, 0), (m["span"] ** 2 / 12, 0), (m["span"] ** 2 / 12, 1)):
                 one = {"dead": (wd * held_by + sinks * pull["dead"], wd * held_by - sinks * pull["dead"]), "live": [(wl * held_by,) * 2, *([(pull["live"], -pull["live"])] if sinks else [])],
                        "own": 0, "wd": wd, "pd": [], "wl": wl, "pl": []}
-                rows.append(_envelope(m, one, lateral["beams"].get((m["id"], load["level"]), (0.0, 0.0)), side))
+                rows.append(_envelope(m, one, lateral["beams"].get((m["id"], load["level"]), (0.0, 0.0)), side, jolt))
                 if apart:
                     known = split.setdefault(m["id"], {}).get(load["level"])
-                    got = _apart(m, one, quakes.get((m["id"], load["level"])), side)
+                    got = _apart(m, one, quakes.get((m["id"], load["level"])), side, jolt)
                     split[m["id"]][load["level"]] = _worst_apart([known, got] if known else [got])
         result["beams"][m["id"]] = {k: _up(max(row[k] for row in rows)) if k != "reach" else math.ceil(max(row[k] for row in rows) * 20) / 20 for k in rows[0]}
     for at, c in cols.items():
@@ -437,7 +442,7 @@ def analyse(b: dict[str, Any], r: dict[str, Any], apart: bool = False, feet: lis
                             **{name: max(abs(v) for v in g[name]) for name in ("xDead", "xLive", "yDead", "yLive")},
                             # The moment of the dead load with its sign: positive leans the foot towards smaller x or y.
                             "leanX": max(g["xDead"], key=abs), "leanY": max(g["yDead"], key=abs),
-                            "eqAxial": q["axial"], "eqX": q["x"], "eqY": q["y"], "baseX": q["baseX"], "baseY": q["baseY"],
+                            "eqAxial": q["axial"] + jolt * max(load["dead"] + deadly, 0.0), "eqX": q["x"], "eqY": q["y"], "baseX": q["baseX"], "baseY": q["baseY"],
                             **{f"{to}With": q[f"{k}With"] for to, k in (("eqX", "x"), ("eqY", "y"), ("baseX", "baseX"), ("baseY", "baseY"))}})
         result["columns"][c["id"]] = storeys
     if apart:
@@ -689,7 +694,7 @@ def _steady(m, s, side) -> tuple:
     return L, faces, xs, share, dead, high, low, v_dead, v_live
 
 
-def _apart(m, s, ways, side) -> dict[str, dict[str, tuple[float, float, float]]]:
+def _apart(m, s, ways, side, jolt) -> dict[str, dict[str, tuple[float, float, float]]]:
     """The largest factored moments and shear in one span with no earthquake, and with the earthquake along x and along y:
     for each the value, the share of it that the earthquake adds, and where, as a share of the span."""
     L, _, _, share, dead, high, low, v_dead, v_live = _steady(m, s, side)
@@ -699,9 +704,9 @@ def _apart(m, s, ways, side) -> dict[str, dict[str, tuple[float, float, float]]]
         sag = hog = shear = (0.0, 0.0, 0.0)
         for fd, fl, fe in cases:
             for g, up, down, f in zip(dead, high, low, share):
-                q = fe * abs(e_l * (1 - f) - e_r * f)
+                q = fe * (abs(e_l * (1 - f) - e_r * f) + jolt * abs(g))
                 sag, hog = max(sag, (fd * g + fl * up + q, q, f)), max(hog, (q - fd * g - fl * down, q, f))
-            q = fe * (e_l + e_r) / L
+            q = fe * ((e_l + e_r) / L + jolt * max(v_dead))
             v = [fd * a + fl * b for a, b in zip(v_dead, v_live)]
             shear = max(shear, (max(v) + q, q, float(v[1] > v[0])))
         out[way] = {"sagging": sag, "hogging": hog, "shear": shear}
@@ -712,12 +717,12 @@ def _worst_apart(rows: list[dict[str, dict[str, tuple[float, float, float]]]]) -
     return {way: {k: max((row[way][k] for row in rows), key=lambda x: x[0]) for k in one} for way, one in rows[0].items()}
 
 
-def _envelope(m, s, sway, side) -> dict[str, float]:
+def _envelope(m, s, sway, side, jolt) -> dict[str, float]:
     """The largest factored forces in one span, between the faces of its columns."""
     L, faces, xs, share, dead, high, low, v_dead, v_live = _steady(m, s, side)
     e_l, e_r = sway
-    quake_m = [e_l * (1 - f) - e_r * f for f in share]
-    e_v = (e_l + e_r) / L
+    quake_m = [abs(e_l * (1 - f) - e_r * f) + jolt * abs(g) for f, g in zip(share, dead)]
+    e_v = (e_l + e_r) / L + jolt * max(*v_dead, 0.0)
     sag = max(max(1.5 * (g + q) for g, q in zip(dead, high)), 0.0)
     hog = max(-min(1.5 * (g + q) for g, q in zip(dead, low)), 0.0)
     shear = 1.5 * max(v_dead[0] + v_live[0], v_dead[1] + v_live[1])
@@ -726,13 +731,13 @@ def _envelope(m, s, sway, side) -> dict[str, float]:
     cases = [(1.5, 1.5, 0.0)] + [c[1:] for c in quake.COMBINATIONS if e_l or e_r]
     for fd, fl, fe in cases:
         for g, up, down, q, x in zip(dead, high, low, quake_m, xs):
-            sag = max(sag, fd * g + fl * up + fe * abs(q))
-            lowest = fd * g + fl * down - fe * abs(q)
+            sag = max(sag, fd * g + fl * up + fe * q)
+            lowest = fd * g + fl * down - fe * q
             hog = max(hog, -lowest)
         shear = max(shear, fd * max(v_dead) + fl * max(v_live) + fe * e_v)
     for fd, fl, fe in cases:  # where the hogging has dropped to what two thin bars can take
         for g, down, q, x in zip(dead, low, quake_m, xs):
-            if fd * g + fl * down - fe * abs(q) < -0.12 * hog:
+            if fd * g + fl * down - fe * q < -0.12 * hog:
                 reach = max(reach, min(x, L - x))
     out["gravitySagging"], sag = max(out["gravitySagging"], 1.0), max(sag, 1.0)
     return {**out, "sagging": sag, "hogging": hog, "shear": shear, "reach": min(reach + (L - sum(faces)) / STATIONS, L / 2)}

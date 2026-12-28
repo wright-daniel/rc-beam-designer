@@ -140,7 +140,7 @@ SITES = (
         (1.0, ((2.5, "silt", 10, 35, 10, 18.73), (5, "silt", 9, 35, 10, 18.85), (20, "silt", 13, 16, 13, 19.46)))),
      "says": ((1.5, 80), (2.0, 90), (2.5, 100)), "piles": (300, 380, 405, 335, 335), "note": "The report does not say whether its value is net."},
     {"name": "Stiff clay on silty sand, water at 8 m", "bores": ((8.0, ((2.5, "clay", 15, 54, None, 16.87), (5.5, "sand", 12, None, 31, 16.97), (10, "sand", 17, None, 33, 17.27))),),
-     "says": ((1.5, 125), (2.0, 127)), "piles": (), "note": "Its sum has a safety factor of 2.5; this app takes 3. The report then advises 100 and 110."},
+     "says": ((1.5, 123), (2.0, 125)), "piles": (), "note": "Its sum has a safety factor of 2.5; this app takes 3. From this and the sinking, the report then advises 98 and 108."},
 )
 
 
@@ -170,7 +170,7 @@ def page() -> str:
               "| Building | Slowest sway, app and OpenSees | Movement of a floor | Beams, earthquake | Columns, earthquake | Beams, weight only | Weight, columns that shorten floor by floor | What the beams are designed for, beside that and a leaning building |", "|---|---|---|---|---|---|---|---|"]
     lines += [f"| {r['name']} | {r['period'][0]:.3f} s, {r['period'][1]:.3f} s | {sign(r['drift'])} | {span(r['beams'])} | {span(r['columns'])} | {span(r['steady'])} | {span(r['shortening'])} | {span(r['designed'])} |" for r in frames()["rows"]]
     lines += ["", "## Beside two real soil reports", "", "The layers of the report go into the app, which works out the safe values by itself. A report rests on more than its table, so equal numbers are not expected.",
-              "What counts is that the app does not promise more than the soil engineer did.", "", "| Site | What | Report | This app | Difference |", "|---|---|---|---|---|"]
+              "The app stays under what both reports work out, but at 1.5 m it is 13% over the rounder value that the second one then advises: a value from a report comes first.", "", "| Site | What | Report | This app | Difference |", "|---|---|---|---|---|"]
     lines += [f"| {r['site']} | {r['what']}. {r['note']} | {r['theirs']} {r['unit']} | {r['ours']} {r['unit']} | {sign(100 * (r['ours'] / r['theirs'] - 1))} |" for r in soil()]
     lines += ["", "## What this shows and what it does not", "",
               "- The earthquake forces agree closely. The small differences come from corner columns: the app lets a column shorten apart in its two frames.",

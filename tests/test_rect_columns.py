@@ -62,10 +62,10 @@ def test_the_longer_side_draws_the_push():
 
 
 def test_a_thin_column_does_not_pass_unseen():
-    """IS 13920 Cl. 7.1: at least 300 mm, and not thinner than 0.45 of the longer side."""
-    r = whole.design({**PLAN, "sizes": {"B2": [300, 750]}})
+    """IS 13920 Cl. 7.1: at least 300 mm, and not thinner than 0.4 of the longer (Amendment 1) side."""
+    r = whole.design({**PLAN, "sizes": {"B2": [300, 800]}})
     p = _part(r, "B2")
-    assert p["state"] != "ok" and "0.45" in p["reason"] + str(p["fails"])
+    assert p["state"] != "ok" and "'required': 0.4" in p["reason"] + str(p["fails"])
     assert _part(whole.design({**PLAN, "sizes": {"B2": [230, 450]}}), "B2")["state"] != "ok"
 
 

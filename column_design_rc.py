@@ -486,8 +486,8 @@ def _checks(i, r, lay, sec) -> dict[str, dict[str, Any]]:
         c["ductileWidth"] = _check(f"Thinner side \u2265 300 mm and {'30' if circ else '20'} x beam bar (IS 13920 Cl. 7.1)", "Thinner side", need, min(b, D),
                                    min(b, D) >= need, "mm", "\u2265", note, f"Make it at least {need:.0f} mm.")
         if not circ:
-            c["ductileWidthRatio"] = _check("Thinner side / longer side \u2265 0.45 (IS 13920 Cl. 7.1)", "Side ratio", 0.45, min(b, D) / max(b, D),
-                                            min(b, D) / max(b, D) >= 0.45, "", "\u2265", None, "Make the sides closer in size.")
+            c["ductileWidthRatio"] = _check("Thinner side / longer side \u2265 0.40 (IS 13920 Cl. 7.1)", "Side ratio", 0.4, min(b, D) / max(b, D),
+                                            min(b, D) / max(b, D) >= 0.4 - 1e-9, "", "\u2265", None, "Make the sides closer in size.")
         worst = max(x["pu"] for x in r["cases"] if x["quake"] or not r["earthquake"])
         stress = worst * 1000 / r["gross"]
         c["axialStress"] = _check("Squash stress in an earthquake \u2264 0.40 fck (IS 13920 Cl. 7.1)", "Squash stress", 0.4 * fck, stress,

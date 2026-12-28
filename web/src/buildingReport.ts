@@ -444,8 +444,8 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
     heading(`${next + 1}. Every value and where it came from`, `${rows.filter((x) => x.ask).length} of these ${rows.length} values must be confirmed before building. "Your input" includes choices left as the app offered them.`)
     for (const group of new Set(rows.map((x) => x.group)))
       table([group, 'Value', 'From', 'Note', 'To confirm by'], rows.filter((x) => x.group === group).map((x) => [x.what, clean(x.value), SOURCES[x.from], clean(x.note), x.ask ?? '-']))
-    heading(`${next + 2}. Standards used`)
-    table(['For', 'Standard and edition', 'Status', 'Note'], codes.map((x) => [x.what, x.code, CODE_STATUS[x.status], x.note]))
+    heading(`${next + 2}. Standards used`, 'Selected rules of these standards are used, not all of them.')
+    table(['For', 'Standard', 'Edition', 'Status', 'Used here', 'Not covered'], codes.map((x) => [x.what, x.code, x.edition, CODE_STATUS[x.status], x.note, x.left]))
   }
   if (loads.warnings.length) { heading('Look out for'); list(loads.warnings) }
   footer(doc)

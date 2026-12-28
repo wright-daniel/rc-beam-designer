@@ -85,7 +85,9 @@ function Rests({ basis }: { basis: Basis }) {
       <ul className="basis">{shown.map((x) => <li key={x.what}><strong>{x.what}</strong>: {x.value} <span className={`from ${x.from}`}>{SOURCES[x.from]}</span>
         {(x.note || x.ask) && <small>{x.note}{x.ask ? ` To confirm by a ${x.ask}.` : ''}</small>}</li>)}</ul>
       <h4>Standards used</h4>
-      <ul className="basis">{basis.codes.map((x) => <li key={x.what}><strong>{x.what}</strong>: {x.code} <span className={`from ${x.status === 'confirm' ? 'assumed' : 'code'}`}>{STATUS[x.status]}</span>{x.note && <small>{x.note}</small>}</li>)}</ul>
+      <p className="row-note">The app uses selected rules of these standards, not all of them. A design that passes here still needs an engineer.</p>
+      <ul className="basis">{basis.codes.map((x) => <li key={x.what}><strong>{x.what}</strong>: {x.code}, {x.edition} <span className={`from ${x.status === 'confirm' ? 'assumed' : 'code'}`}>{STATUS[x.status]}</span>
+        <small>Used: {x.note} Not covered: {x.left}</small></li>)}</ul>
     </details>
   )
 }
@@ -103,7 +105,7 @@ function Proof() {
       <div className="table-wrap tall"><table><thead><tr><th>Example</th><th className="num">Printed</th><th className="num">This app</th><th className="num">Difference</th></tr></thead>
         <tbody>{examples.map((x) => <tr key={x.what + x.source}><td>{x.group}: {x.what}<small className="from-book">{x.source}. {x.note}</small></td><td className="num">{fmt(x.theirs, x.theirs < 100 ? 1 : 0)} {x.unit}</td><td className="num">{fmt(x.ours, x.ours < 100 ? 1 : 0)} {x.unit}</td><td className="num">{signed(off(x))}</td></tr>)}</tbody></table></div>
       <h4>Safe soil values, beside two real soil reports</h4>
-      <p className="row-note">The layers of the reports went into the app, which worked out the safe values by itself. It should not promise more than the soil engineer did. It gives {fmt(Math.min(...soil.map((x) => 100 - 100 * x.ours / x.theirs)), 0)} to {fmt(Math.max(...soil.map((x) => 100 - 100 * x.ours / x.theirs)), 0)}% less.</p>
+      <p className="row-note">The layers of the reports went into the app, which worked out the safe values by itself. It gives {fmt(Math.min(...soil.map((x) => 100 - 100 * x.ours / x.theirs)), 0)} to {fmt(Math.max(...soil.map((x) => 100 - 100 * x.ours / x.theirs)), 0)}% less than the reports work out. A soil engineer can still advise less, as one of the two does: a value from your report comes first.</p>
       <div className="table-wrap tall"><table><thead><tr><th>Site</th><th className="num">Report</th><th className="num">This app</th></tr></thead>
         <tbody>{soil.map((x) => <tr key={x.site + x.what}><td>{x.what}<small className="from-book">{x.site}. {x.note}</small></td><td className="num">{x.theirs} {x.unit}</td><td className="num">{x.ours} {x.unit}</td></tr>)}</tbody></table></div>
       <h4>Whole buildings, beside {frames.program.split(' ')[0]}</h4>
