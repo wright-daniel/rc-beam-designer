@@ -593,7 +593,7 @@ export interface BuildingLoads {
   tall: number[]; footDepth: number
   /** Only with the full design. */
   frame?: FrameAnalysis
-  cost?: number; footConcrete?: number; quantities?: Quantities
+  cost?: number; footConcrete?: number; quantities?: Quantities; barList?: BarGroup[]
   /** Footings that touch: gap in mm, negative for an overlap. */
   clashes?: { a: string; b: string; gap: number }[]
   /** One slab under everything: chosen by the user, or because other footings would not do. */
@@ -652,6 +652,13 @@ export interface GroundView {
   lines: string[]; differ: string[]; site: { soil: string | null; n: number | null; why: string }
   options: { kind: 'single' | 'shared' | 'raft' | 'pile'; look: boolean; why: string }[]
   derived: { name: string; layers: { n: number | null; nq: number | null; ny: number | null }[] }[]
+}
+
+/** Parts with the same bars (bar_list.py). at: the parts on each floor, 0 in the ground. each: bars in one part, not rounded;
+ *  length: mm, null where bars run through with laps; metres: in one part. */
+export interface BarGroup {
+  mark: string; kind: Exclude<Quantities['kinds'][number]['kind'], 'bed'> | 'balcony'; at: [number, string[]][]
+  rows: { what: string; shape: string; dims: string; dia: number; each: number; length: number | null; metres: number }[]
 }
 
 /** From quantities.py: m3 of concrete, m2 of shuttering, and kg of steel by diameter. */

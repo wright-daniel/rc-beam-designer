@@ -32,6 +32,7 @@ import math
 from typing import Any
 
 from code_limits import _check
+from cuts import cut, weigh
 from slab_panel import _spacing, bar_area, min_steel_percent, moment_capacity, steel_for
 
 G = 9.81
@@ -134,23 +135,22 @@ def design(one: dict[str, Any], ground_storey: float, fck: float, fy: float, sbc
     pairs = [(x["required"], x["provided"], x["comparator"]) for x in c.values()]
     bad = [x for x in c.values() if x["status"] != "SAFE"]
     cross = _spacing(min_steel_percent(fy) / 100 * PIT_WALL * 1000 / 2, 8, 300)
-    kilos = lambda dia, gap, length, over: (over * 1000 / gap + 1) * length * dia ** 2 / 162.2  # noqa: E731
-    steel: dict[int, float] = {}
+    steel = []
 
-    def put(dia: int, kg: float) -> None:
-        steel[dia] = steel.get(dia, 0.0) + kg
+    def put(what: str, shape: str, dia: int, gap: float, length: float, over: float, times: int = 1) -> None:
+        steel.append(cut(what, shape, dia, times * (over * 1000 / gap + 1), length))
 
     for a, z in (outer, outer[::-1]):
-        put(dia, 2 * kilos(dia, gap, a + 2 * floor / 1000, z))  # both faces, turned up into the walls
-        put(top_dia, kilos(top_dia, top_gap, a + 0.1, z))
-    put(wall_dia, 2 * kilos(wall_dia, wall_gap, round_ + 1.6, pit))
-    put(8, 2 * kilos(8, cross, pit + 0.6, round_))
+        put("Pit floor, top and bottom", "Turned up into the walls", dia, gap, a + 2 * floor / 1000, z, 2)
+        put("Slab over the well", "Straight", top_dia, top_gap, a + 0.1, z)
+    put("Pit walls, level", "Round the corners", wall_dia, wall_gap, round_ + 1.6, pit, 2)
+    put("Pit walls, upright", "Bent into the floor", 8, cross, pit + 0.6, round_, 2)
     lid = (wide + 2 * WALL) * (deep + 2 * WALL)
     concrete = {"pit": area * floor / 1000 + round_ * PIT_WALL / 1000 * pit, "top": lid * COVER_SLAB / 1000}
     form = 2 * round_ * pit + 2 * (outer[0] + outer[1]) * floor / 1000 + lid + 2 * (wide + deep + 4 * WALL) * COVER_SLAB / 1000
     return {"verdict": "UNSAFE" if bad else "SAFE", "reason": "All checks satisfied." if not bad else f"The lift does not pass: {', '.join(x['shortName'].lower() for x in bad)}.",
             "checks": c, "use": max((r / p if sign == "≥" else p / r) if r and p else 0.0 for r, p, sign in pairs), "floor": floor, "low": round(low + BED, 3), "outer": outer, "pressure": pressure,
-            "concrete": concrete, "form": form, "kg": steel, "loads": load,
+            "concrete": concrete, "form": form, "kg": weigh(steel), "cuts": steel, "loads": load,
             "bars": [("Car and well", f"{one['people']} people or {one['kg']} kg. Car {one['car'][0]:g} × {one['car'][1]:g} m, well {wide:.2f} × {deep:.2f} m clear inside"),
                      ("Pit", f"{pit:g} m deep below the ground floor, with a {floor} mm floor and {PIT_WALL} mm walls of waterproof concrete"),
                      ("Bars in the pit floor", f"{dia} mm @ {gap} mm c/c both ways, top and bottom, turned up into the walls"),

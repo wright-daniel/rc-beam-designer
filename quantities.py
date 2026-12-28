@@ -28,6 +28,7 @@ import lift
 import piles
 import raft
 import stairs
+from cuts import cut, times as repeat, weigh
 from foundations import BED, BED_LIP
 from reports.beam_bbs import build_beam_bbs, unit_weight
 from reports.column_report import build_column_bbs
@@ -45,17 +46,14 @@ def _add(into: Steel, more: Steel, times: float = 1.0) -> None:
         into[dia] = into.get(dia, 0.0) + kg * times
 
 
-def _rows(bbs: dict[str, Any] | None, share=lambda row: 1.0) -> Steel:
-    out: Steel = {}
-    for row in (bbs or {}).get("rows", []):
-        _add(out, {row["dia"]: row["weight"]}, share(row))
-    return out
+def _rows(bbs: dict[str, Any] | None, share=lambda row: 1.0) -> list[dict[str, Any]]:
+    return [cut(row["description"], row["shape"], row["dia"], row["count"] * share(row), row["cuttingLength"] / 1000, row["shapeDims"]) for row in (bbs or {}).get("rows", [])]
 
 
 # ---- Steel of one design, in the unit it is added up by ----
 
-def beam_steel(i: dict[str, Any], r: dict[str, Any]) -> Steel:
-    """kg in one span. The bars over a column belong half to the beam on each side."""
+def beam_cuts(i: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
+    """The bars in one span. Those over a column belong half to the beam on each side."""
     one_end = sum(x["count"] for x in ((r.get("supportSection") or {}).get("topBars") or {}).get("layers") or [])
     bbs = build_beam_bbs(i, r)
     over = [row for row in (bbs or {}).get("rows", []) if row["description"].startswith("Top bars at support")]
@@ -63,11 +61,24 @@ def beam_steel(i: dict[str, Any], r: dict[str, Any]) -> Steel:
     return _rows(bbs, lambda row: 0.5 if both and row in over else 1.0)
 
 
-def slab_steel(i: dict[str, Any], r: dict[str, Any]) -> Steel:
-    """kg per square metre. The bars over a continuing edge belong half to the next slab."""
-    area = i["lx"] * (i.get("ly") or 1.0)
+def beam_steel(i: dict[str, Any], r: dict[str, Any]) -> Steel:
+    return weigh(beam_cuts(i, r))
+
+
+def slab_cuts(i: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
+    """The bars in one panel. Those over a continuing edge belong half to the next slab."""
     shared = ("Top bars over", "Tie bars")
-    return {dia: kg / area for dia, kg in _rows(build_slab_bbs(i, r), lambda row: 0.5 if row["description"].startswith(shared) else 1.0).items()}
+    return _rows(build_slab_bbs(i, r), lambda row: 0.5 if row["description"].startswith(shared) else 1.0)
+
+
+def slab_steel(i: dict[str, Any], r: dict[str, Any]) -> Steel:
+    """kg per square metre."""
+    return weigh(repeat(slab_cuts(i, r), 1 / (i["lx"] * (i.get("ly") or 1.0))))
+
+
+def column_cuts(i: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
+    """The bars in one storey of the design's height."""
+    return _rows(build_column_bbs(i, r))
 
 
 def column_steel(i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
@@ -82,8 +93,12 @@ def column_steel(i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any] | None:
     return {"dia": main["dia"], "perM": each, "lap": main["cuttingLength"] / 1000 - i["height"], "ties": ties}
 
 
-def footing_steel(i: dict[str, Any], r: dict[str, Any]) -> Steel:
+def footing_cuts(i: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
     return _rows(build_footing_bbs(i, r))
+
+
+def footing_steel(i: dict[str, Any], r: dict[str, Any]) -> Steel:
+    return weigh(footing_cuts(i, r))
 
 
 # ---- The whole building ----

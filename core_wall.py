@@ -42,6 +42,7 @@ from typing import Any
 
 import earthquake as quake
 from code_limits import _check
+from cuts import cut, weigh
 from column_design_rc import breakdown, verdict
 from column_section import concrete_stress, steel_stress, strain_at
 from database import get_development_length, get_tau_c_max, interpolate_tau_c
@@ -311,20 +312,20 @@ def design(i: dict[str, Any]) -> dict[str, Any]:
 
     lap = 50 * big / 1000
     high = whole - (i.get("raft") or 0) / 1000 + i["up"]
-    lift_ = (high + len(i["tall"]) * lap) / high
-    kg: dict[int, float] = {}
-    put = lambda d, w: kg.__setitem__(d, kg.get(d, 0.0) + w)  # noqa: E731
-    put(dia, spread * s["area"] * high * 7850 * lift_)
-    put(big, 4 * n * _area(big) * 1e-6 * high * 7850 * lift_)
-    put(bar, flat * s["area"] * high * 7850 * 1.1)  # hooks and corners
+    floors = len(i["tall"])
+    up, walls = high / floors + lap, s["area"] / (t / 1000 * (s["B"] + 2 * s["H"]))  # the corners count once
+    steel = [cut("Upright bars, one storey", "Straight", dia, floors * spread * area / _area(dia), up, f"{1000 * lap:.0f} lap"),
+             cut("Upright bars at ends and corners, one storey", "Straight", big, floors * 4 * n, up, f"{1000 * lap:.0f} lap")]
+    for long, count in ((s["B"], 1), (s["H"], 2)):  # 10% for the hooks and corners
+        steel.append(cut("Level bars", "Hooked round the end bars", bar, count * flat * t * walls * high * 1000 / _area(bar), 1.1 * long))
     if ringed:
-        put(8, 4 * high * 1000 / ties * 1.5 * 2 * (zone + t) / 1000 * _area(8) * 7850e-6)
+        steel.append(cut("Closed ties at ends and corners", "Closed link, 135 deg hooks", 8, 4 * high * 1000 / ties, 3 * (zone + t) / 1000))
     foot_text = [("Foot", f"The upright bars go down to the bottom bars of the raft and bend outwards there, {foot} mm long")] if i.get("raft") else []
     bars = [("Walls", f"{t} mm thick on the back and both sides, from the raft to the slab over the well"),
             ("Upright bars", f"{dia} mm @ {gap} mm c/c on both faces"),
             ("Ends and corners", f"{n}-{big} mm at each of the two ends and two corners, over {zone} mm"
              + (f", with 8 mm closed ties @ {ties} mm c/c up the full height" if ringed else "")),
             ("Level bars", f"{bar} mm @ {step} mm c/c on both faces, hooked round the end bars"), *foot_text]
-    return {"verdict": says[0], "reason": says[1].replace("The wall does", "The lift walls do"), "checks": c, "use": max(bend, need["tau"] / max(strong, 1e-9)), "bars": bars, "kg": kg,
+    return {"verdict": says[0], "reason": says[1].replace("The wall does", "The lift walls do"), "checks": c, "use": max(bend, need["tau"] / max(strong, 1e-9)), "bars": bars, "kg": weigh(steel), "cuts": steel,
             "section": s, "concrete": s["area"] * high, "form": 2 * (s["B"] + 2 * s["H"]) * high, "high": high, "squeeze": squeeze, "ringed": ringed, "zone": zone, "ties": ties,
             "upright": [dia, gap], "ends": [n, big], "level": [bar, step], "at": at, "ways": ways, "shear": need, "steel": total}

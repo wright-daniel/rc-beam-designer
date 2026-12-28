@@ -44,6 +44,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
+import bar_list
 import basis
 import bearing
 import borehole
@@ -71,6 +72,7 @@ import tie_beams
 import torsion
 import whole
 from code_limits import _check
+from cuts import cut, times, weigh
 from database import get_development_length
 from bar_detail import beam_detail, column_detail
 from column_design_rc import breakdown, verdict as column_verdict
@@ -313,6 +315,7 @@ def _say(kind: str, i: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
         bars = [("Size", f"{r['L']:g} × {r['B']:g} mm, {r['D']:g} mm thick"), ("Bars along the length", r["alongL"].get("notation")), ("Bars across", r["alongB"].get("notation"))]
         out["base"], out["thick"] = (r["L"], r["B"]), r["D"]
     out["kg"] = {"beam": quantities.beam_steel, "slab": quantities.slab_steel, "column": quantities.column_steel, "footing": quantities.footing_steel}[kind](i, r)
+    out["cuts"] = {"beam": quantities.beam_cuts, "slab": quantities.slab_cuts, "column": quantities.column_cuts, "footing": quantities.footing_cuts}[kind](i, r)
     if kind == "column" and r.get("bars"):
         out["detail"] = column_detail(i, r)
         out["holds"] = {**{k: r["bars"][k] for k in ("dia", "count", "area", "nx", "ny")}, **_column_holds(i, r["ties"])}
@@ -437,7 +440,8 @@ def _close_ties(d: dict[str, Any]) -> dict[str, Any]:
     close, usual = pair
     text = lambda x: f"{x['text'].split(' every ')[0]} every {close:g} mm over the whole height, because a stair landing meets it half-way up"  # noqa: E731
     kg = d.get("kg") and {**d["kg"], "ties": {k: v * usual / close for k, v in d["kg"]["ties"].items()}}
-    return {**d, "bars": [{**x, "text": text(x)} if x["label"] == "Ties" else x for x in d["bars"]], "kg": kg, "detail": {**d["detail"], "usual": close, "close": None}}
+    cuts = [d["cuts"][0], *(times([c], usual / close)[0] for c in d["cuts"][1:])] if d.get("cuts") else []
+    return {**d, "bars": [{**x, "text": text(x)} if x["label"] == "Ties" else x for x in d["bars"]], "kg": kg, "cuts": cuts, "detail": {**d["detail"], "usual": close, "close": None}}
 
 
 def _slab_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -627,7 +631,7 @@ def _at_line(b, r, name, form, over, limits, at, single, clock) -> dict[str, Any
     x, y = round(d["size"]["x"] * 1000), round(d["size"]["y"] * 1000)
     said = {"verdict": "UNSAFE" if any(c["status"] == "UNSAFE" for c in bad) else "DETAILING REQUIRED" if bad else "SAFE",
             "reason": f"The footing with its strap beam does not pass: {', '.join(sorted({c['shortName'].lower() for c in bad}))}." if bad else "All checks satisfied.",
-            "use": d["high"] / need["sbc"], "base": (x, y), "thick": d["thick"], "kg": d["kg"], "fails": _failing({str(k): c for k, c in enumerate(bad)}), "line": "strap", "asks": d["asks"], "form": "strap",
+            "use": d["high"] / need["sbc"], "base": (x, y), "thick": d["thick"], "kg": d["kg"], "cuts": d["cuts"], "fails": _failing({str(k): c for k, c in enumerate(bad)}), "line": "strap", "asks": d["asks"], "form": "strap",
             "bars": [{"label": "Size", "text": f"{x} × {y} mm, {d['thick']} mm thick"}, {"label": "Bottom bars across the plan", "text": steep[0]}, {"label": "Bottom bars down the plan", "text": steep[1]},
                      *({"label": f"Strap beam to {held_by[w]}", "text": f"{s['b']} × {s['D']} mm, {s['design']['bars'][1][1]} at the top and at the bottom"} for w, s in d["straps"].items())]}
     straps = []
@@ -646,14 +650,14 @@ def _rect(at, base) -> tuple[float, float, float, float]:
 
 
 def _stuck(name, p, at, why) -> dict[str, Any]:
-    keep = {k: p[k] for k in ("use", "base", "thick", "kg", "bars", "fails") if k in p}
+    keep = {k: p[k] for k in ("use", "base", "thick", "kg", "cuts", "bars", "fails") if k in p}
     return {"columns": [name], "way": None, "rect": _rect(at, p.get("base") or (1000, 1000)), "design": {**keep, "verdict": "UNSAFE", "reason": why, "line": "stuck"}}
 
 
 def _strap_part(t: dict[str, Any]) -> dict[str, Any]:
     d = t["design"]["design"]
     return {"id": t["id"], "kind": "tie", "mine": False, "send": {}, "size": f"{t['b']} × {t['D']} mm", "title": t["name"], "why": t["why"], "verdict": d["verdict"], "reason": d["reason"], "use": d["use"],
-            "bars": [{"label": a, "text": x} for a, x in d["bars"]], "fails": _failing(d["checks"]), "kg": d["kg"], "detail": d["detail"],
+            "bars": [{"label": a, "text": x} for a, x in d["bars"]], "fails": _failing(d["checks"]), "kg": d["kg"], "cuts": d["cuts"], "detail": d["detail"],
             "forces": {"sag": 0.0, "hog": round(t["design"]["m"], 1), "shear": round(t["design"]["v"], 1), "hang": 0.0, "axial": 0.0}}
 
 
@@ -690,7 +694,7 @@ def _say_shared(r: dict[str, Any], sbc: float) -> dict[str, Any]:
     bars = [("Size", f"{r['L']:g} × {r['B']:g} mm, {r['D']:g} mm thick"), ("Bottom bars along", r["bottom"]["notation"]), ("Top bars along", r["top"]["notation"]),
             ("Bottom bars across, under the columns", f"{r['side']['notation']}, over {r['side']['strip']:.0f} mm at each column"), ("Bottom bars across, elsewhere", r["rest"]["notation"])]
     return {"verdict": r["verdict"], "reason": r["verdictReason"], "use": r["soil"]["high"] / sbc, "bars": [{"label": a, "text": t} for a, t in bars], "fails": _failing(r["checks"]),
-            "base": (r["L"], r["B"]), "start": r["start"], "middle": r["middle"], "kg": {r["barDia"]: r["steel"]}, "thick": r["D"], "asks": r["asks"], "form": "shared"}
+            "base": (r["L"], r["B"]), "start": r["start"], "middle": r["middle"], "kg": weigh(r["cuts"]), "cuts": r["cuts"], "thick": r["D"], "asks": r["asks"], "form": "shared"}
 
 
 def _slab_inputs(b: dict[str, Any], r: dict[str, Any], forms: dict[str, dict[str, Any]], limits: list[float | None]) -> dict[str, Any]:
@@ -858,7 +862,7 @@ def _say_piles(d: dict[str, Any], f: dict[str, Any]) -> dict[str, Any]:
             ("Bars in each pile", u["bars"]), ("Rings round them", u["rings"]),
             ("Bottom bars across the plan", g["sets"]["x"]["notation"]), ("Bottom bars down the plan", g["sets"]["y"]["notation"]), ("Top bars both ways", g["upper"]["notation"])]
     return {"verdict": verdict, "reason": reason, "use": max(u["most"] / d["safe"], 0.0) if d["safe"] else None, "bars": [{"label": a, "text": t} for a, t in bars], "fails": _failing(f["checks"]),
-            "base": [g["L"], g["B"]], "thick": g["D"], "kg": g["kg"], "line": "pile", "asks": u["asks"], "form": "piles", "piles": f["piles"], "pile": {"dia": d["dia"], "length": d["length"], "most": round(u["most"]), "kg": u["kg"]}}
+            "base": [g["L"], g["B"]], "thick": g["D"], "kg": g["kg"], "cuts": g["cuts"], "line": "pile", "asks": u["asks"], "form": "piles", "piles": f["piles"], "pile": {"dia": d["dia"], "length": d["length"], "most": round(u["most"]), "kg": u["kg"], "cuts": u["cuts"]}}
 
 
 def _say_slab(d: dict[str, Any]) -> dict[str, Any]:
@@ -867,7 +871,7 @@ def _say_slab(d: dict[str, Any]) -> dict[str, Any]:
     part["bars"][0]["text"] = f"{d['area']:.1f} m², {d['D']:g} mm thick, {d['reach']:g} m past the outer column lines where there is room"
     extra = [("Piles", f"{len(d['piles'])}, {d['dia']} mm wide and {d['length']:g} m long, in rows under the whole slab"), ("Bars in each pile", u["bars"]), ("Rings round them", u["rings"])]
     part["bars"][1:1] = [{"label": a, "text": t} for a, t in extra]
-    part.update(form="pileRaft", use=max(u["most"] / d["safe"], 0.0), piles=d["piles"], pile={"dia": d["dia"], "length": d["length"], "most": round(u["most"]), "kg": u["kg"]})
+    part.update(form="pileRaft", use=max(u["most"] / d["safe"], 0.0), piles=d["piles"], pile={"dia": d["dia"], "length": d["length"], "most": round(u["most"]), "kg": u["kg"], "cuts": u["cuts"]})
     return {"part": part, "said": {"dia": d["dia"], "length": d["length"], "safe": round(d["safe"]), "count": len(d["piles"]), "bad": int(d["verdict"] != "SAFE")}}
 
 
@@ -905,11 +909,12 @@ def _core_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], thic
     alone = d["verdict"] != "SAFE"  # thicker walls help only then
     if not alone and fails:
         d.update(verdict="UNSAFE", reason=f"Where the lift walls meet the beams this does not pass: {', '.join(f['name'] for f in fails)}.")
-    d["kg"] = {k: d["kg"].get(k, 0.0) + joins["kg"].get(k, 0.0) for k in {**d["kg"], **joins["kg"]}}
+    d["cuts"] = [*d["cuts"], *joins["cuts"]]
+    d["kg"] = weigh(d["cuts"])
     bars = [{"label": a, "text": t} for a, t in (*d["bars"], *joins["bars"])]
     ways = r["frame"]["sway"]["directions"]
     bars.append({"label": "Share of the earthquake", "text": f"up to {100 * ways['x']['walls']:.0f}% across the plan and {100 * ways['y']['walls']:.0f}% down it"})
-    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form", "zone", "ties", "upright", "ends", "level", "high", "ways")}, "along": u, "bars": bars, "fails": fails, "walls": alone,
+    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "cuts", "concrete", "form", "zone", "ties", "upright", "ends", "level", "high", "ways")}, "along": u, "bars": bars, "fails": fails, "walls": alone,
             "wallsAt": [[round(x, 3) for x in w] for w in plan["walls"]], "wallThick": core["thick"],
             "forces": {"moment": round(max(max(f["mx"], f["my"]) for f in low)), "shear": round(max(max(f["vx"], f["vy"]) for f in low))}}
 
@@ -933,11 +938,7 @@ def _core_beams(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], stron
     done = {p["id"]: p for p in parts if p["kind"] == "beam"}
     heavy = lambda form: 1.5 * (form["dead"] + form["live"] + building.CONCRETE * form["b"] * form["D"] / 1e6)  # noqa: E731
     checks: dict[str, dict[str, Any]] = {}
-    bars, grow, kg = [], [], {}
-
-    def put(got: dict[int, float], times: int) -> None:
-        for dia, w in got.items():
-            kg[dia] = kg.get(dia, 0.0) + w * times
+    bars, grow, steel = [], [], []
 
     # The beam along the front: the one that trims the opening, or the frame beam if the lift takes the whole room.
     front = {"top": bottom, "bottom": top, "left": right, "right": left}[one["end"]]
@@ -966,7 +967,7 @@ def _core_beams(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], stron
                                "load": heavy(done[trim["id"]]["send"]), "fck": fck, "fy": fy})
         checks |= {f"door-{k}": c for k, c in got["checks"].items()}
         bars.append(("Beam over the door, on every floor", got["text"]))
-        put(got["kg"], count)
+        steel += times(got["cuts"], count)
         if any(c["status"] != "SAFE" for c in got["checks"].values()):
             grow.append(trim)
     worst = None
@@ -976,7 +977,7 @@ def _core_beams(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], stron
         form = done[m["id"]]["send"]
         sag, hog = strong[m["id"]]
         got = core_beams.meeting({"b": m["b"], "D": m["D"], "clear": clear, "sagging": sag, "hogging": hog, "load": heavy(form), "dia": 12, "fck": fck, "fy": fy})
-        put(got["kg"], count)
+        steel += times(got["cuts"], count)
         bars.append((f"Beam {m['id']}, from the wall to the column", f"{got['legs']}-legged 10 mm hoops @ {got['gap']} mm c/c over all {clear:g} m, and its bars go {50 * math.ceil(get_development_length(fck, fy, 16) / 50)} mm into the wall"))
         if worst is None or got["shear"] / min(got["hold"], got["most"] * got["shear"] / got["tau"]) > worst[0]:
             worst = (got["shear"] / min(got["hold"], got["most"] * got["shear"] / got["tau"]), got, m["id"])
@@ -992,8 +993,8 @@ def _core_beams(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], stron
         long = s["B"] if walls == 1 else s["H"]
         sides = 2 if walls == 1 else 1
         bars.append((f"Ties to the {name}, on every floor", f"{n}-{dia} mm extra along {'the wall' if walls == 1 else 'each wall'}, in the beam or the slab in line with it, running {got['past']:g} m past {'both ends' if sides == 2 else 'the door end'}, or to the last column if that is nearer"))
-        put({dia: n * walls * (long + sides * got["past"]) * math.pi / 4 * dia ** 2 * 7850e-6}, count)
-    return {"checks": checks, "bars": bars, "kg": kg, "grow": grow}
+        steel.append(cut(f"Ties of the floors to the {name}", "Straight", dia, count * n * walls, long + sides * got["past"]))
+    return {"checks": checks, "bars": bars, "cuts": steel, "grow": grow}
 
 
 def _say_raft(r: dict[str, Any], sbc: float) -> dict[str, Any]:
@@ -1004,7 +1005,7 @@ def _say_raft(r: dict[str, Any], sbc: float) -> dict[str, Any]:
         bars += [(f"Bottom bars {name}", s["columns"]["notation"])] if same else [(f"Bottom bars {name}, along the columns", s["columns"]["notation"]), (f"Bottom bars {name}, between them", s["between"]["notation"])]
         bars.append((f"Top bars {name}", s["top"]["notation"]))
     return {"verdict": r["verdict"], "reason": r["verdictReason"], "use": r["soil"]["high"] / sbc, "bars": [{"label": a, "text": t} for a, t in bars], "fails": _failing(r["checks"]),
-            "shape": r["shape"], "area": r["area"], "kg": {r["barDia"]: r["steel"]}, "thick": r["D"], "line": "raft", "asks": r["asks"], "form": "raft"}
+            "shape": r["shape"], "area": r["area"], "kg": weigh(r["cuts"]), "cuts": r["cuts"], "thick": r["D"], "line": "raft", "asks": r["asks"], "form": "raft"}
 
 
 def _beam_design(form: dict[str, Any], clock: Clock) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1075,7 +1076,7 @@ def _tie_design(b: dict[str, Any], r: dict[str, Any], t: dict[str, Any]) -> dict
         "kind": t["kind"], "b": t["b"], "D": t["D"], "span": t["span"], "clear": clear, "column": min(faces, default=t["b"]), "slim": min((min(c["b"], c["D"]) for c in ends if c), default=t["b"]),
         "ends": sum(tuple(t[k]) not in goes_on for k in ("from", "to")), **forces, "axial": axial,
         "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or building.FY, "ductile": b["zone"] != "II" and t["kind"] == "plinth"})
-    return {"verdict": d["verdict"], "reason": d["reason"], "use": d["use"], "bars": [{"label": a, "text": x} for a, x in d["bars"]], "fails": _failing(d["checks"]), "kg": d["kg"], "detail": d["detail"],
+    return {"verdict": d["verdict"], "reason": d["reason"], "use": d["use"], "bars": [{"label": a, "text": x} for a, x in d["bars"]], "fails": _failing(d["checks"]), "kg": d["kg"], "cuts": d["cuts"], "detail": d["detail"],
             "strengths": (d["strength"], d["strength"]), "meets": {"top": [(d["n"], d["dia"])], "bottom": [(d["n"], d["dia"])], "link": 8}, "forces": {**{k: round(v, 1) for k, v in forces.items()}, "axial": round(axial, 1)}}
 
 
@@ -1095,7 +1096,7 @@ def _stair_design(b: dict[str, Any], one: dict[str, Any], clock: Clock) -> tuple
     if g["landing"]:
         bars.append(("Landing", f"{g['landing']:.2f} m deep"))
     bars += [("Slab under the steps", f"{one['waist']} mm thick"), *worst["bars"]]
-    kg = {"levels": [r["kg"] for _, r in rows], "beam": {}}
+    kg, cuts = {"levels": [r["kg"] for _, r in rows], "beam": {}}, {"levels": [r["cuts"] for _, r in rows], "beam": []}
     if one["landing"]:
         load, (wide, deep) = one["landing"], one["beam"]
         form = {"from": "loads", "span": building._r(load["span"]), "b": wide, "D": deep, "sectionType": "rectangular", "dead": building._r(load["dead"]), "live": building._r(load["live"]),
@@ -1103,7 +1104,7 @@ def _stair_design(b: dict[str, Any], one: dict[str, Any], clock: Clock) -> tuple
         form, d = _beam_design(form, clock)
         text = {x["label"]: x["text"] for x in d["bars"]}
         bars.append(("Beam under the half-way landing", f"{wide} × {deep} mm, {text.get('Bottom bars', '')} at the bottom, {text.get('Top bars in the middle', '2-12 mm')} at the top, stirrups {text.get('Stirrups', '')}"))
-        kg["beam"] = d.get("kg") or {}
+        kg["beam"], cuts["beam"] = d.get("kg") or {}, d.get("cuts") or []
         if d["verdict"] != "SAFE":
             out["fails"] = [*out["fails"], *({**f, "name": f"Landing beam: {f['name']}"} for f in d["fails"])]
             if out["verdict"] != "UNSAFE":
@@ -1115,7 +1116,7 @@ def _stair_design(b: dict[str, Any], one: dict[str, Any], clock: Clock) -> tuple
     if first["foot"]:
         pressure = max(building.ground(b)["sbc"], 50)
         bars.append(("Foot of the lowest flight", f"on its own strip of concrete in the ground, {stairs.foot(first['foot'], pressure) * 1000:.0f} mm wide and 300 mm deep"))
-    return {**out, "bars": [{"label": a, "text": t} for a, t in bars], "kg": kg, "geometry": g}, grow
+    return {**out, "bars": [{"label": a, "text": t} for a, t in bars], "kg": kg, "cuts": cuts, "geometry": g}, grow
 
 
 def _lift_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any]) -> dict[str, Any]:
@@ -1123,7 +1124,7 @@ def _lift_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any]) -> d
     left, top, right, bottom = lift.well(b, one)
     x, y, wall = (left + right) / 2, (top + bottom) / 2, lift.PIT_WALL / 1000
     long, wide = right - left + 2 * wall, bottom - top + 2 * wall
-    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form", "outer", "floor", "low")}, "fails": _failing(d["checks"]),
+    return {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "cuts", "concrete", "form", "outer", "floor", "low")}, "fails": _failing(d["checks"]),
             "bars": [{"label": a, "text": "Concrete on the back and both sides, brick at the door. See the lift walls" if a == "Walls round the well" and one["core"] else t} for a, t in d["bars"]],
             "rect": [round(v, 3) for v in (x - long / 2, y - wide / 2, x + long / 2, y + wide / 2)]}
 
@@ -1221,7 +1222,7 @@ def _all(b: dict[str, Any], clock: Clock, tries: int, last: bool = False) -> tup
                 grow[name] = [core_wall.THICK[core_wall.THICK.index(now) + 1]]
     for one in r["tanks"]:
         d = tank.design(one, b.get("fck") or building.FCK, b.get("fy") or building.FY)
-        add("tank", one["id"], False, {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "concrete", "form")}, "fails": _failing(d["checks"]), "bars": [{"label": a, "text": t} for a, t in d["bars"]]},
+        add("tank", one["id"], False, {**{k: d[k] for k in ("verdict", "reason", "use", "kg", "cuts", "concrete", "form")}, "fails": _failing(d["checks"]), "bars": [{"label": a, "text": t} for a, t in d["bars"]]},
             {}, f"{one['litres']} litres", title="Water tank")
     ground: dict[tuple[int, int], list] = {}
     r["ties"] = [t for t in r["ties"] if t["kind"] != "strap"]  # they are found again with the footings
@@ -1444,6 +1445,7 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
             _grown.popitem(last=False)
         return {"done": False}
     r["quantities"] = quantities.take_off(b, r, parts)
+    r["barList"] = bar_list.build(b, r, parts)
     r["cost"] = round(quantities.cost(r["quantities"]), -3)
     r["footConcrete"] = sum((p["area"] * 1e6 if p.get("area") else p["base"][0] * p["base"][1]) * p["thick"] for p in parts if p.get("base") or p.get("area")) / 1e9
     area = lambda m, k: m[k][0] * m[k][1] if isinstance(m[k], (list, tuple)) else m[k] ** 2  # noqa: E731
@@ -1455,9 +1457,10 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
         p["state"] = {"SAFE": "ok", "DETAILING REQUIRED": "check"}.get(p["verdict"], "fail")
         p["big"] = p["id"] in big and p["state"] == "ok"
         p.pop("kg", None)
+        p.pop("cuts", None)
         p.pop("base", None)
         if p.get("pile"):
-            p["pile"] = {k: v for k, v in p["pile"].items() if k != "kg"}  # not popped: the design is remembered
+            p["pile"] = {k: v for k, v in p["pile"].items() if k not in ("kg", "cuts")}  # not popped: the design is remembered
         if p["kind"] == "footing" and p.get("thick"):
             # Heights in m from the ground, which is 0: the one depth the user gives is the underside of the footing.
             under = r["footDepth"]

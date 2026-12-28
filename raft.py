@@ -53,6 +53,7 @@ from typing import Any
 
 import earthquake as quake
 from code_limits import MIN_RC_GRADE, _check
+from cuts import cut, weigh
 from column_design_rc import breakdown, verdict
 from database import get_development_length
 from footing_pad import CONCRETE_COST, MIN_SPACING, STEEL_COST, _cover_weight, _transfer
@@ -467,10 +468,12 @@ def _try(i, cols, g, D, dia) -> dict[str, Any]:
     s, slab = g["section"], g["slab"]["area"]
     sets = {k: _bar_set(i, g["needs"][k], D, dia, n) for n, k in enumerate("xy")}
     cover = _cover_weight(i, D)
-    kg = 0.0
-    for one in sets.values():
-        kg += 7850e-6 * slab * ((one["columns"]["astProvided"] + one["between"]["astProvided"]) / 2 + one["top"]["astProvided"])
-    r = {"D": D, "barDia": dia, "reach": g["reach"], "shape": g["shape"], "area": slab, "sets": sets, "needs": g["needs"], "steel": kg, "cost": slab * D / 1000 * CONCRETE_COST + kg * STEEL_COST,
+    steel = []
+    for way, one in (("across", sets["x"]), ("down", sets["y"])):
+        for k, what, part in (("columns", "Bottom bars along the columns", 0.5), ("between", "Bottom bars between the columns", 0.5), ("top", "Top bars", 1.0)):
+            steel.append(cut(f"{what}, {way} the plan", "Straight, lapped", dia, 0, None, f"@ {one[k]['spacing']} c/c", part * slab * 1000 / max(one[k]["spacing"], 10)))
+    kg = sum(weigh(steel).values())
+    r = {"D": D, "barDia": dia, "reach": g["reach"], "shape": g["shape"], "area": slab, "sets": sets, "needs": g["needs"], "cuts": steel, "steel": kg, "cost": slab * D / 1000 * CONCRETE_COST + kg * STEEL_COST,
          "soil": {"cover": cover, "high": g["press"]["high"] + cover / g["spread"], "low": g["press"]["low"] + cover / g["spread"], "case": g["press"]["case"], "lowCase": g["press"]["lowCase"]},
          "punching": _punching(i, cols, g["strength"], g["planes"], s, g["edges"], D - i["cover"] - dia)}
     r["asks"] = [quake.ask(*quake.PRESSURE, i["sbc"], {way: {**x, "need": x["need"] + cover / g["spread"]} for way, x in g["apart"].items()})]

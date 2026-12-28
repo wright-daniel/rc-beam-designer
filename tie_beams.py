@@ -29,6 +29,7 @@ import math
 from typing import Any
 
 from code_limits import _check
+from cuts import cut, weigh
 from database import get_development_length, get_tau_c_max, get_xu_max_ratio, interpolate_tau_c
 
 COVER = 50  # mm, in contact with soil, IS 456 Cl. 26.4.2.2
@@ -184,17 +185,16 @@ def _try(i: dict[str, Any], n: int, dia: int, legs: int, link: int) -> dict[str,
             "detail": {"over": None, "ld": _up(ld, 10), "legs": legs, "link": link, "usual": wide, "close": [_up(2 * d, 50), close] if close < wide else None, "leg": leg},
             "bars": [("Bottom bars", f"{n}-{dia} mm"), ("Top bars in the middle", f"{n}-{dia} mm"), ("Stirrups", stirrups),
                      ("At an end column", f"bend every bar into the column, with a {leg:.0f} mm leg")],
-            "kg": _steel(i, n, dia, legs, link, wide, close, d, flat + 4 * dia + leg)}
+            "cuts": (bent := _cuts(i, n, dia, legs, link, wide, close, d, flat + 4 * dia + leg)), "kg": weigh(bent)}
 
 
-def _steel(i, n, dia, legs, link, wide, close, d, tail) -> dict[int, float]:
-    """kg in one span. The bars run through the columns between spans."""
-    out = {dia: 2 * n * dia ** 2 / 162.2 * (i["span"] + i["ends"] * tail / 1000)}
+def _cuts(i, n, dia, legs, link, wide, close, d, tail) -> list[dict[str, Any]]:
+    """The bars in one span. The long ones run through the columns between spans."""
     ends = min(2 * 2 * d, i["clear"] * 1000)
     count = math.ceil(ends / close) + math.ceil((i["clear"] * 1000 - ends) / wide) + 1
     round_ = (2 * (i["b"] + i["D"] - 4 * COVER) + 20 * link + (legs - 2) * (i["D"] - 2 * COVER + 20 * link)) / 1000
-    out[link] = out.get(link, 0.0) + count * round_ * link ** 2 / 162.2
-    return out
+    return [cut("Top and bottom bars", "Bent into the end column" if i["ends"] else "Straight", dia, 2 * n, i["span"] + i["ends"] * tail / 1000),
+            cut(f"Stirrups, {legs}-legged", "Closed link, 135 deg hooks", link, count, round_, f"{i['b'] - 2 * COVER:.0f} x {i['D'] - 2 * COVER:.0f} outside")]
 
 
 def _step(v: float) -> int:

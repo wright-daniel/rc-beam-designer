@@ -32,6 +32,7 @@ import math
 from typing import Any
 
 from code_limits import _check
+from cuts import cut, weigh
 from lift import _slab
 from slab_panel import _spacing, bar_area
 
@@ -104,11 +105,11 @@ def _floor(clear: float, high: float, wall: int, floor: int, fy: float) -> tuple
 
 
 def design(one: dict[str, Any], fck: float, fy: float) -> dict[str, Any]:
-    kg: dict[int, float] = {}
+    steel: list[dict[str, Any]] = []
     span, wide = one["span"], one["wide"]
 
-    def put(dia: int, gap: float, length: float, over: float, times: float = 1.0) -> None:
-        kg[dia] = kg.get(dia, 0.0) + times * (over * 1000 / gap + 1) * length * dia ** 2 / 162.2
+    def put(what: str, shape: str, dia: int, gap: float, length: float, over: float, times: float = 1.0) -> None:
+        steel.append(cut(what, shape, dia, times * (over * 1000 / gap + 1), length))
 
     c: dict[str, Any] = {}
     if one["kind"] == "plastic":
@@ -125,8 +126,8 @@ def design(one: dict[str, Any], fck: float, fy: float) -> dict[str, Any]:
             if all(x["status"] == "SAFE" for x in c.values()):
                 break
         cross = _spacing(1.2 * thick, 8, 300)
-        put(dia, gap, span + 0.2, wide)
-        put(8, cross, wide, span)
+        put("Slab under the tank, bottom", "Straight", dia, gap, span + 0.2, wide)
+        put("Slab under the tank, across", "Straight", 8, cross, wide, span)
         concrete, form = span * wide * thick / 1000, span * wide + 2 * (span + wide) * thick / 1000
         bars = [("Tank", f"{one['litres']} litres, about {round_:.2f} m across and {high:.2f} m high. Usual sizes: check the maker's"),
                 ("Slab under it", f"{thick} mm thick, {wide:.2f} m wide, over the whole {span:.2f} m from beam to beam"),
@@ -153,13 +154,13 @@ def design(one: dict[str, Any], fck: float, fy: float) -> dict[str, Any]:
         lid_check, lid_dia, lid_gap = _slab("cover slab", 1.5 * (25 * LID / 1000 + LID_LIVE) * a ** 2 / 8, LID, 25, FCK, fy)
         c["lid"] = lid_check
         around = 2 * (span + clear)
-        put(up_dia, up_gap, high + 0.6, around, 2)
-        put(dia, gap, around + 1.6, high, 2)
-        put(floor_dia, floor_gap, wide + 0.4, span, 2)
-        put(floor_dia, floor_gap, span + 0.4, wide, 2)
-        put(lid_dia, lid_gap, wide, span)
-        put(8, 250, span, wide)
-        kg[12] = kg.get(12, 0.0) + 2 * n * (span + 0.6) * 144 / 162.2
+        put("Walls, upright", "Bent into the floor", up_dia, up_gap, high + 0.6, around, 2)
+        put("Walls, level", "Round the corners", dia, gap, around + 1.6, high, 2)
+        put("Floor, across", "Bent up at both ends", floor_dia, floor_gap, wide + 0.4, span, 2)
+        put("Floor, along", "Bent up at both ends", floor_dia, floor_gap, span + 0.4, wide, 2)
+        put("Cover slab, across", "Straight", lid_dia, lid_gap, wide, span)
+        put("Cover slab, along", "Straight", 8, 250, span, wide)
+        steel.append(cut("Bottom of the long walls", "Straight", 12, 2 * n, span + 0.6))
         concrete = span * wide * (floor + LID) / 1000 + around * wall / 1000 * high
         form = 2 * around * high + 2 * span * wide
         bars = [("Tank", f"{one['litres']} litres: {inside:.2f} × {clear:.2f} m inside, water {deep:.2f} m deep, walls {high:.2f} m high"),
@@ -174,4 +175,4 @@ def design(one: dict[str, Any], fck: float, fy: float) -> dict[str, Any]:
     bars.append(("Weight on the building", f"{one['water']:.0f} kN of water and {one['dead']:.0f} kN of tank and slab, half on each of two beams"))
     use = max((x["required"] / x["provided"] if x["comparator"] == "≥" else x["provided"] / x["required"]) if x["provided"] and x["required"] else 0.0 for x in c.values())
     return {"verdict": "UNSAFE" if bad else "SAFE", "reason": "All checks satisfied." if not bad else f"The tank does not pass: {', '.join(x['shortName'].lower() for x in bad)}. Choose a smaller tank or a smaller room.",
-            "checks": c, "use": use, "concrete": concrete, "form": form, "kg": kg, "bars": bars}
+            "checks": c, "use": use, "concrete": concrete, "form": form, "kg": weigh(steel), "cuts": steel, "bars": bars}

@@ -51,6 +51,7 @@ import column_section
 import earthquake as quake
 import foundations
 from code_limits import _check
+from cuts import cut, weigh
 from column_design_rc import breakdown, verdict
 from database import get_development_length
 from footing_pad import CONCRETE_COST, CONCRETE_UNIT, MIN_SPACING, SOIL_UNIT, STEEL_COST, _cases, _transfer
@@ -294,10 +295,10 @@ def _cap(col, at, mid, L, B, D, bar, dia) -> dict[str, Any]:
     # Bars bent up at both ends, and a mesh at the top.
     up = 2 * (D - 2 * CAP_COVER) / 1000
     l, b = L / 1000, B / 1000
-    kg = 7850e-6 * (sets["x"]["astProvided"] * b * (l + up) + sets["y"]["astProvided"] * l * (b + up))
-    steel = {bar: kg}
-    steel[12] = steel.get(12, 0.0) + 7850e-6 * 2 * upper["astProvided"] * l * b
-    r = {"L": L, "B": B, "D": D, "at": at, "mid": mid, "sets": sets, "upper": upper, "checks": c, "kg": steel, "cost": l * b * thick * CONCRETE_COST + sum(steel.values()) * STEEL_COST}
+    bent = [cut(f"Bottom bars {way} the plan", "Bent up at both ends", bar, over * 1000 / max(s["spacing"], 10), long + up) for way, s, over, long in (("across", sets["x"], b, l), ("down", sets["y"], l, b))]
+    bent += [cut("Top bars", "Straight", 12, over * 1000 / max(upper["spacing"], 10), long) for over, long in ((b, l), (l, b))]
+    steel = weigh(bent)
+    r = {"L": L, "B": B, "D": D, "at": at, "mid": mid, "sets": sets, "upper": upper, "checks": c, "kg": steel, "cuts": bent, "cost": l * b * thick * CONCRETE_COST + sum(steel.values()) * STEEL_COST}
     r["verdict"] = verdict(breakdown(c, GROUPS), "pile cap")[0]
     return r
 
@@ -365,8 +366,8 @@ def bear(col, s, one, dia, length, calm, hard, w, n, held, name) -> dict[str, An
     near, grow = 1.5 * lean["least"] / 3.5, 0.6
     turns = near / 0.1 + max(length - near, 0) / 0.2
     d = dia / 1000
-    kg = {chosen["dia"]: chosen["area"] * 7850e-6 * (length + grow), 8: turns * math.pi * (d - 2 * PILE_COVER / 1000) * 0.395}
-    return {"asks": asked, "checks": c, "bars": f"{chosen['n']}-{chosen['dia']} mm over the full length", "rings": f"8 mm @ 100 mm over the top {near:.1f} m, then @ 200 mm", "kg": {k: v * n for k, v in kg.items()}, "most": most, "least": least, "push": push}
+    steel = [cut("Bars of the piles", "Straight", chosen["dia"], n * chosen["n"], length + grow), cut("Rings of the piles", "Round", 8, n * turns, math.pi * (d - 2 * PILE_COVER / 1000))]
+    return {"asks": asked, "checks": c, "bars": f"{chosen['n']}-{chosen['dia']} mm over the full length", "rings": f"8 mm @ 100 mm over the top {near:.1f} m, then @ 200 mm", "cuts": steel, "kg": weigh(steel), "most": most, "least": least, "push": push}
 
 
 @lru_cache(maxsize=256)

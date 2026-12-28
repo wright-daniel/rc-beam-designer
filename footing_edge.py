@@ -37,6 +37,7 @@ from typing import Any
 import earthquake as quake
 import tie_beams
 from code_limits import _check
+from cuts import cut, weigh
 from database import get_development_length, interpolate_tau_c
 from footing_pad import BARS, CONCRETE_COST, MAX_SPACING, MIN_SPACING, STEEL_COST, _cover_weight
 from slab_panel import min_steel_percent, moment_capacity, steel_for
@@ -129,12 +130,12 @@ def _try(i: dict[str, Any], size: dict[str, float], thick: int, dia: int, straps
     for w, g in ways.items():
         lift = max(_reaction(row, ways, size)[1][w] for row in i["soil"])
         c[f"hold{w}"] = _check("The column at the far end of the strap is heavy enough to hold it down", "Hold-down", lift, g["hold"], g["hold"] >= lift, "kN", "\u2265")
-    kg: dict[int, float] = {}
     area = size["x"] * size["y"]
-    kg[dia] = sum(s["area"] for s in slabs.values()) * area * 7850e-6
+    steel = [cut(f"Bottom bars {'across' if w == 'x' else 'down'} the plan", "Straight", dia, size[OTHER[w]] * 1000 / max(s["spacing"], 10), size[w]) for w, s in slabs.items()]
+    kg = weigh(steel)
     bad = [x for x in c.values() if x["status"] != "SAFE"]
     cost = area * thick / 1000 * CONCRETE_COST + kg[dia] * STEEL_COST
-    return {"size": size, "thick": thick, "dia": dia, "slabs": slabs, "checks": c, "bad": bad, "high": high, "kg": kg, "cost": cost}
+    return {"size": size, "thick": thick, "dia": dia, "slabs": slabs, "checks": c, "bad": bad, "high": high, "kg": kg, "cuts": steel, "cost": cost}
 
 
 def _strap(i: dict[str, Any], w: str, size: dict[str, float]) -> dict[str, Any] | None:

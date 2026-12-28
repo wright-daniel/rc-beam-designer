@@ -35,6 +35,7 @@ import math
 from typing import Any
 
 from code_limits import _check
+from cuts import cut, weigh
 from database import get_development_length, get_tau_c_max, interpolate_tau_c
 from slab_panel import _spacing, _tension_factor, bar_area, min_steel_percent, moment_capacity, steel_for
 
@@ -220,21 +221,20 @@ def _with(g, waist, fck, fy, mu, vu, dia, above) -> dict[str, Any]:
                   ("Top bars at both ends", f"{dia} mm @ {top} mm c/c, {math.ceil(g['run'] * 0.25 * 20) / 20:.2f} m long past the beam"),
                   ("Bars across", f"8 mm @ {cross} mm c/c"),
                   ("Where the slope meets a landing", f"do not bend the bottom bars round the inner corner: let them cross and run {grip:.0f} mm on")]}
-    r["kg"] = _steel(g, r)
+    r["cuts"] = _cuts(g, r)
+    r["kg"] = weigh(r["cuts"])
     return r
 
 
-def _steel(g, r) -> dict[int, float]:
-    """kg in all flights and landings of one storey."""
+def _cuts(g, r) -> list[dict[str, Any]]:
+    """The bars in all flights and landings of one storey."""
     count = 2 if g["kind"] == "dog" else 1
     each = g["zone"] / count
     long = sum(g["going"][:1] if g["kind"] == "dog" else g["going"]) * (slope(g) - 1) + g["run"]
-    main = (each * 1000 / r["spacing"] + 1) * (long + 2 * r["grip"] / 1000)  # crossing at the corners
-    top = 2 * (each * 1000 / r["top"] + 1) * (0.25 * g["run"] + r["grip"] / 1000)
-    out = {r["dia"]: count * (main + top) * r["dia"] ** 2 / 162.2}
-    cross = (long * 1000 / r["cross"] + 1) * each + 2 * (0.25 * g["run"] * 1000 / r["cross"] + 1) * each
-    out[8] = out.get(8, 0.0) + count * cross * 64 / 162.2
-    return out
+    top = 0.25 * g["run"] + r["grip"] / 1000
+    return [cut("Bottom bars up the flight", "Bent along the slope", r["dia"], count * (each * 1000 / r["spacing"] + 1), long + 2 * r["grip"] / 1000, "crossing at the corners"),
+            cut("Top bars at both ends of the flight", "Bent at the end", r["dia"], 2 * count * (each * 1000 / r["top"] + 1), top),
+            cut("Bars across the flight", "Straight", 8, count * (long * 1000 / r["cross"] + 1 + 2 * (0.25 * g["run"] * 1000 / r["cross"] + 1)), each)]
 
 
 def measures(g: dict[str, Any], waist: float) -> tuple[float, float]:
