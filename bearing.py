@@ -146,7 +146,7 @@ def one(known, water, deep, size, raft: bool = False) -> dict[str, Any]:
         return got
     unit = 100.0  # kN/m2, to see how much it sinks; the sinking grows in step with it
     s = settle.squeeze(known, deep, size, unit * size[0] * size[1], water=water)
-    limit = (100 if s["plastic"] else 75) if raft else 75 if s["plastic"] else 50
+    limit = (125 if s["plastic"] else 75) if raft else 75 if s["plastic"] else 50
     by_strength, by_sinking = got["net"] / SAFETY, unit * limit / s["high"] if s["high"] > 0 else math.inf
     net = min(by_strength, by_sinking)
     return {**got, "strength": by_strength, "sinking": by_sinking, "limit": limit, "by": "strength" if by_strength <= by_sinking else "sinking",

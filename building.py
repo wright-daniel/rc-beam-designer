@@ -258,7 +258,7 @@ def ground(b) -> dict[str, Any]:
         deep, water = b.get("footDepth") or 1.5, borehole.highest(b)
         # IS 6403 Cl. 5.1.2.4: half at the footing or above it, no effect one footing width (about 2 m) below.
         part = 1.0 if water is None or kind not in SAND else min(max(0.5 + 0.25 * (water - deep), 0.5), 1.0)
-        out.update(sbc=max(round(usual * part), 50), source="assumed", why=f"{no}{name}: {usual} kN/m² is a careful value from an older edition of IS 1904; the 1986 one asks for a calculation instead"
+        out.update(sbc=max(round(usual * part), 50), source="assumed", why=f"{no}{name}: {usual} kN/m² is a careful value from an older edition of IS 1904; the newer ones ask for a calculation instead"
                    + (f", cut to {part:.0%} because water is near the footings." if part < 1 else "."))
     return out
 

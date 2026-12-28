@@ -34,18 +34,28 @@ Written by `tools/proof.py`; checked by `tests/test_proof.py` every time the cod
 OpenSees solves each building by itself as one frame in space (`tools/compare_opensees.py`). It gets the app's loads, sizes and cracked stiffness, so this tests the
 analysis and not the loads. Each range is the least and the most difference over all places with more than a quarter of the largest value. Wind and P-delta are off in both.
 
-| Building | Slowest sway, app and OpenSees | Movement of a floor | Beams, earthquake | Columns, earthquake | Beams, weight only | Weight, columns that shorten floor by floor | What the beams are designed for, beside that and a leaning building |
-|---|---|---|---|---|---|---|---|
-| Regular, 4 floors, zone IV | 0.900 s, 0.900 s | +0.1% | -0.1% to +0.2% | -0.5% to +0.2% | -5.9% to +4.4% | -4.2% to +3.8% | -4.2% to +46.1% |
-| Uneven spans, 5 floors, zone V | 0.801 s, 0.801 s | +0.6% | -1.3% to +1.1% | -1.4% to +1.7% | -5.3% to +15.4% | -10.3% to +7.1% | -6.0% to +57.1% |
-| L shape, 3 floors, zone III | 0.854 s, 0.854 s | -0.1% | -0.5% to +0.6% | -0.7% to +3.0% | -17.3% to +9.4% | -6.3% to +5.8% | -8.1% to +24.7% |
-| Columns 230 x 450 and 600 x 300, tall ground floor, zone IV | 1.110 s, 1.108 s | -0.7% | -2.2% to +0.9% | -0.9% to +5.5% | -8.9% to +13.7% | -6.1% to +13.1% | -13.9% to +80.3% |
-| Hard soil, 8 floors, zone III | 1.602 s, 1.602 s | -0.8% | -1.9% to +1.0% | -1.4% to +1.4% | -4.6% to +8.6% | -9.8% to +11.1% | -10.9% to +43.8% |
+Limits set for this: sways 2%, push on the building 0.5%, movement 1.5%, earthquake forces 6%, the largest bending under weight 6%, and the bars of
+every beam must hold the bending that OpenSees finds under 1.5 times the weight (within 1%), with floors that are held and floors that may lean.
 
-## Beside two real soil reports
+| Building | Inside the limits | Strength used by the bending OpenSees finds | Slowest sway, app and OpenSees | Movement of a floor | Beams, earthquake | Columns, earthquake | Beams, weight only | Weight, columns that shorten floor by floor | What the beams are designed for, beside that and a leaning building |
+|---|---|---|---|---|---|---|---|---|---|
+| Regular, 4 floors, zone IV | yes | 49% | 0.900 s, 0.900 s | +0.1% | -0.1% to +0.2% | -0.5% to +0.2% | -5.9% to +4.4% | -4.2% to +3.8% | -4.2% to +46.1% |
+| Uneven spans, 5 floors, zone V | yes | 41% | 0.801 s, 0.801 s | +0.6% | -1.3% to +1.1% | -1.4% to +1.7% | -5.3% to +15.4% | -10.3% to +7.1% | -6.0% to +57.1% |
+| L shape, 3 floors, zone III | yes | 80% | 0.854 s, 0.854 s | -0.1% | -0.5% to +0.6% | -0.7% to +3.0% | -17.3% to +9.4% | -6.3% to +5.8% | -8.1% to +24.7% |
+| Columns 230 x 450 and 600 x 300, tall ground floor, zone IV | yes | 54% | 1.110 s, 1.108 s | -0.7% | -2.2% to +0.9% | -0.9% to +5.5% | -8.9% to +13.7% | -6.1% to +13.1% | -13.9% to +80.3% |
+| Hard soil, 8 floors, zone III | yes | 59% | 1.602 s, 1.602 s | -0.8% | -1.9% to +1.0% | -1.4% to +1.4% | -4.6% to +8.6% | -9.8% to +11.1% | -10.9% to +43.8% |
+| Upper floors set back, 5 floors, zone IV | yes | 43% | 0.911 s, 0.910 s | +0.4% | -0.1% to +1.3% | -0.6% to +1.3% | -2.7% to +7.1% | -6.5% to +6.9% | -4.5% to +61.8% |
+| U shape, 3 floors, zone V | yes | 48% | 0.608 s, 0.608 s | +0.1% | -0.4% to +0.4% | -1.1% to +2.5% | -22.9% to +9.5% | -14.8% to +5.1% | -16.3% to +35.2% |
+| Offices with long spans, 4 floors, zone III | yes | 87% | 0.877 s, 0.877 s | +0.1% | -0.6% to +0.3% | -1.3% to +0.5% | -2.5% to +6.2% | -4.6% to +3.8% | -3.1% to +27.3% |
+| House, 2 floors, zone III | yes | 92% | 0.568 s, 0.568 s | +0.1% | -0.1% to +0.1% | -0.1% to +1.8% | -5.4% to +17.6% | -3.4% to +8.5% | -2.9% to +32.0% |
+| Light walls, 10 floors, zone III | yes | 43% | 1.741 s, 1.741 s | +0.4% | -2.1% to +0.2% | -0.8% to +2.2% | -4.3% to +4.1% | -8.8% to +3.5% | -4.9% to +23.0% |
+| Every storey its own height, soft soil, zone IV | yes | 49% | 0.879 s, 0.879 s | +0.1% | -0.2% to +0.6% | -0.2% to +0.6% | -4.2% to +9.9% | -8.1% to +9.5% | -3.8% to +73.4% |
+| L shape in the mildest zone, 3 floors, zone II | yes | 100% | 0.927 s, 0.927 s | +0.2% | -0.4% to +0.8% | -1.1% to +3.0% | -17.8% to +9.4% | -5.7% to +4.9% | -7.7% to +19.5% |
+
+## Beside four real soil reports
 
 The layers of the report go into the app, which works out the safe values by itself. A report rests on more than its table, so equal numbers are not expected.
-The app stays under what both reports work out, but at 1.5 m it is 13% over the rounder value that the second one then advises: a value from a report comes first.
+The app stays under what all of them work out. But two then advise a lower, rounder value, and the app is over that (13% and 31%): a value from a report comes first.
 
 | Site | What | Report | This app | Difference |
 |---|---|---|---|---|
@@ -59,11 +69,17 @@ The app stays under what both reports work out, but at 1.5 m it is 13% over the 
 | Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Bored pile 450 mm wide and 15 m long, borehole 5. The app takes the weakest test of every layer. | 335 kN | 177 kN | -47.2% |
 | Stiff clay on silty sand, water at 8 m | Footing 2 m square, 1.5 m down. Its sum has a safety factor of 2.5; this app takes 3. From this and the sinking, the report then advises 98 and 108. | 123 kN/m² | 111 kN/m² | -9.8% |
 | Stiff clay on silty sand, water at 8 m | Footing 2 m square, 2 m down. Its sum has a safety factor of 2.5; this app takes 3. From this and the sinking, the report then advises 98 and 108. | 125 kN/m² | 111 kN/m² | -11.2% |
+| Medium stiff clay on dense sand, water at 4 m | Footing 1.5 by 18 m, 1.5 m down. Its sum has a safety factor of 2.5 and counts the depth; this app takes 3 and does not. | 128 kN/m² | 87 kN/m² | -32.0% |
+| Very stiff clay, no water found | Footing 1 m square, 1.7 m down. Its sum has a safety factor of 2.5; this app takes 3. The report then advises 220. | 374 kN/m² | 288 kN/m² | -23.0% |
 
 ## What this shows and what it does not
 
 - The earthquake forces agree closely. The small differences come from corner columns: the app lets a column shorten apart in its two frames.
-- For the weight the app takes one floor at a time with the columns held at their far ends (IS 456 Cl. 22.4.2). The largest shortfalls are at single beams with small moments.
+- For the weight the app takes one floor at a time with the columns held at their far ends (IS 456 Cl. 22.4.2). The largest shortfalls are at single beams
+  with small moments, such as the roof of a wing one room wide: there the column below turns the other way at its foot and holds the beam more than the code's simple frame says. It does not
+  decide the steel: at all 1,906 places the bars hold what OpenSees finds, with 100% of the strength used at most. In the mildest
+  zone one place is 0.4% over, which is less than the rounding of a bar.
+- The twist of the tallest building takes 1.8% longer in the app, most likely for the same reason as at the corner columns.
 - Columns that shorten under the weight are counted floor by floor: OpenSees built the same buildings one floor after the other, each made level. The app designs every beam for the
   worse of with and without it, so most are designed for more than OpenSees finds.
 - **To confirm by a structural engineer:** an uneven building also leans a little under its own weight. The app leaves that out (last column). That walls and finishes come when the

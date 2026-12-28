@@ -172,7 +172,7 @@ function SafePressure({ look, source, several, set }: { look: Bearing; source: s
           </table></div>
           <p className="row-note">All in kN/m². “Fails at” is where the soil gives way (IS 6403:1981), over and above the weight of the earth dug out. A third of it is safe “by strength”. “By sinking” is the pressure at which the footing alone sinks as much as IS 1904 allows. The smaller counts; “Allowed” adds the earth dug out, because the footing and the earth on it press too. A wide footing presses deeper soil, so the answer changes with its size.</p>
           {look.notes.length > 0 && <ul className="notes small">{look.notes.map((t) => <li key={t}>{t}</li>)}</ul>}
-          <p className="row-note">An estimate to compare with, not a soil report. A soil engineer must confirm it.</p>
+          <p className="row-note">An estimate to compare with, not a soil report. In the reports it was tried on, the engineers often advised less than the strength of the soil alone would allow. A soil engineer must confirm it.</p>
         </details>
       )}
     </div>
@@ -214,7 +214,7 @@ export function Borehole({ form, set, loads }: { form: Form; set: (changes: Form
   return (
     <details className="ground" open={any || undefined}>
       <summary>Layers from a borehole {any && `(${bores.length > 1 ? `${bores.length} boreholes` : list.length}, ${used ? 'in use' : 'not used yet'})`}</summary>
-      <p className="row-note"><strong>What the app knows about your ground.</strong> {level} {!used && (view?.lines[0] ?? '')}</p>
+      <p className="row-note"><strong>What the app knows about your ground.</strong> {level} {!used && (view?.lines.join(' ') ?? '')}</p>
       <p className="row-note">This part is optional. Copy the layers from the soil report, from the top down. Leave a box empty if the report does not give it. The app never fills in a value for you; a layer without a strength carries nothing.</p>
       <FromFile typed={any} now={any ? reads.find((r) => r.bore.name === bore.name && layersOf(r.bore.layers).length === list.length) : undefined} onRead={fill} />
       {(any || bores.length > 1) && (

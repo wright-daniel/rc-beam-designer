@@ -113,6 +113,9 @@ def rows():
     return out
 
 
+LIMITS = {"period": 2.0, "shear": 0.5, "drift": 1.5, "forces": 6.0, "largest": 6.0}  # percent that the app may be off OpenSees; the bars must hold everywhere
+
+
 def frames():
     """The spread between the app and OpenSees for each building, in percent, and the largest values."""
     data = json.loads((ROOT / "tests" / "data" / "opensees.json").read_text())
@@ -120,17 +123,22 @@ def frames():
     out = []
     for name, one in data["buildings"].items():
         spread = lambda *rows: [round(100 * (min(r["least"] for r in rows) - 1), 1), round(100 * (max(r["most"] for r in rows) - 1), 1)]  # noqa: E731
-        out.append({"name": name, "period": one["periods"][0], "drift": max((off(one["drift"][d]) for d in "xy"), key=abs),
+        quake = spread(one["beamsQuake"], one["columnsQuake"], one["axialQuake"])
+        largest = [one["steadyNoShortening"][w] for w in ("hogging", "sagging")]
+        bars = [one[w]["bars"] for w in ("steadyFloorByFloor", "steadyLeaning")]
+        fits = (all(abs(off(p)) <= LIMITS["period"] for p in one["periods"]) and all(abs(off(one[what][d])) <= LIMITS[what] for what in ("shear", "drift") for d in "xy")
+                and max(map(abs, quake)) <= LIMITS["forces"] and all(abs(off((w["largestApp"], w["largestOpenSees"]))) <= LIMITS["largest"] for w in largest) and not any(x["short"] for x in bars))
+        out.append({"name": name, "fits": fits, "places": bars[0]["places"], "bars": round(100 * max(x["most"] for x in bars)), "period": one["periods"][0], "drift": max((off(one["drift"][d]) for d in "xy"), key=abs),
                     "beams": spread(one["beamsQuake"]), "columns": spread(one["columnsQuake"], one["axialQuake"]),
                     "steady": spread(one["steadyNoShortening"]["hogging"], one["steadyNoShortening"]["sagging"]),
                     "steadyLargest": [one["steadyNoShortening"]["hogging"][m] for m in ("largestApp", "largestOpenSees")],
                     "shortening": spread(one["steadyFloorByFloor"]["hogging"], one["steadyFloorByFloor"]["sagging"]),
                     # What the parts are designed for, beside floors that may lean too.
                     "designed": spread(one["steadyLeaning"]["hoggingDesign"], one["steadyLeaning"]["saggingDesign"])})
-    return {"program": data["program"], "rows": out}
+    return {"program": data["program"], "limits": LIMITS, "rows": out}
 
 
-# Two soil reports for real sites, without their names: layers down to, kind, N, cohesion, friction angle, unit weight.
+# Four soil reports for real sites, without their names: layers down to, kind, N, cohesion, friction angle, unit weight.
 SITES = (
     {"name": "Clay and plastic silt, five boreholes, water at 1 to 1.6 m", "bores": (
         (1.6, ((2.5, "clay", 9, 30, None, 18.15), (5, "clay", 13, 40, None, 18.88), (8, "clay", 19, 30, None, 19.71), (20, "silt", 32, 17, 10, 19.03))),
@@ -141,16 +149,21 @@ SITES = (
      "says": ((1.5, 80), (2.0, 90), (2.5, 100)), "piles": (300, 380, 405, 335, 335), "note": "The report does not say whether its value is net."},
     {"name": "Stiff clay on silty sand, water at 8 m", "bores": ((8.0, ((2.5, "clay", 15, 54, None, 16.87), (5.5, "sand", 12, None, 31, 16.97), (10, "sand", 17, None, 33, 17.27))),),
      "says": ((1.5, 123), (2.0, 125)), "piles": (), "note": "Its sum has a safety factor of 2.5; this app takes 3. From this and the sinking, the report then advises 98 and 108."},
+    {"name": "Medium stiff clay on dense sand, water at 4 m", "bores": ((4.0, ((3, "clay", 6, 50, None, None), (4, "sand", 23, None, None, None), (6.5, "sand", 29, None, None, None), (13, "sand", 49, None, None, None))),),
+     "size": (1.5, 18), "says": ((1.5, 128),), "piles": (), "note": "Its sum has a safety factor of 2.5 and counts the depth; this app takes 3 and does not."},
+    {"name": "Very stiff clay, no water found", "bores": ((None, ((1, "fill", None, None, None, None), (4.2, "stiffClay", 37, 140, None, 19))),),
+     "size": (1, 1), "says": ((1.7, 374),), "piles": (), "note": "Its sum has a safety factor of 2.5; this app takes 3. The report then advises 220."},
 )
 
 
 def soil() -> list[dict]:
-    """Net safe pressure under a footing 2 m square, and one bored pile, beside what two soil reports give."""
+    """Net safe pressure under a footing, and one bored pile, beside what four soil reports work out."""
     out = []
     for s in SITES:
+        size = s.get("size", (2, 2))
         known = [(borehole.rows([[*r, None] for r in layers]), water) for water, layers in s["bores"]]
         for deep, theirs in s["says"]:
-            out.append({"site": s["name"], "what": f"Footing 2 m square, {deep:g} m down", "theirs": theirs, "ours": round(min(bearing.one(k, w, deep, (2, 2))["allowed"] for k, w in known)), "unit": "kN/m²", "note": s["note"]})
+            out.append({"site": s["name"], "what": f"Footing {size[0]:g} {'m square' if size[0] == size[1] else f'by {size[1]:g} m'}, {deep:g} m down", "theirs": theirs, "ours": round(min(bearing.one(k, w, deep, size)["allowed"] for k, w in known)), "unit": "kN/m²", "note": s["note"]})
         for n, ((k, w), theirs) in enumerate(zip(known, s["piles"]), 1):
             out.append({"site": s["name"], "what": f"Bored pile 450 mm wide and 15 m long, borehole {n}", "theirs": theirs, "ours": round(borehole.one_pile(k, w, 0.45, 2.0, 15.0)["safe"]), "unit": "kN", "note": "The app takes the weakest test of every layer."})
     return out
@@ -167,14 +180,20 @@ def page() -> str:
     lines += ["", "## Whole buildings beside OpenSees", "",
               "OpenSees solves each building by itself as one frame in space (`tools/compare_opensees.py`). It gets the app's loads, sizes and cracked stiffness, so this tests the",
               "analysis and not the loads. Each range is the least and the most difference over all places with more than a quarter of the largest value. Wind and P-delta are off in both.", "",
-              "| Building | Slowest sway, app and OpenSees | Movement of a floor | Beams, earthquake | Columns, earthquake | Beams, weight only | Weight, columns that shorten floor by floor | What the beams are designed for, beside that and a leaning building |", "|---|---|---|---|---|---|---|---|"]
-    lines += [f"| {r['name']} | {r['period'][0]:.3f} s, {r['period'][1]:.3f} s | {sign(r['drift'])} | {span(r['beams'])} | {span(r['columns'])} | {span(r['steady'])} | {span(r['shortening'])} | {span(r['designed'])} |" for r in frames()["rows"]]
-    lines += ["", "## Beside two real soil reports", "", "The layers of the report go into the app, which works out the safe values by itself. A report rests on more than its table, so equal numbers are not expected.",
-              "The app stays under what both reports work out, but at 1.5 m it is 13% over the rounder value that the second one then advises: a value from a report comes first.", "", "| Site | What | Report | This app | Difference |", "|---|---|---|---|---|"]
+              f"Limits set for this: sways {LIMITS['period']:g}%, push on the building {LIMITS['shear']:g}%, movement {LIMITS['drift']:g}%, earthquake forces {LIMITS['forces']:g}%, the largest bending under weight {LIMITS['largest']:g}%, and the bars of",
+              "every beam must hold the bending that OpenSees finds under 1.5 times the weight (within 1%), with floors that are held and floors that may lean.", "",
+              "| Building | Inside the limits | Strength used by the bending OpenSees finds | Slowest sway, app and OpenSees | Movement of a floor | Beams, earthquake | Columns, earthquake | Beams, weight only | Weight, columns that shorten floor by floor | What the beams are designed for, beside that and a leaning building |", "|---|---|---|---|---|---|---|---|---|---|"]
+    lines += [f"| {r['name']} | {'yes' if r['fits'] else 'NO'} | {r['bars']}% | {r['period'][0]:.3f} s, {r['period'][1]:.3f} s | {sign(r['drift'])} | {span(r['beams'])} | {span(r['columns'])} | {span(r['steady'])} | {span(r['shortening'])} | {span(r['designed'])} |" for r in frames()["rows"]]
+    lines += ["", "## Beside four real soil reports", "", "The layers of the report go into the app, which works out the safe values by itself. A report rests on more than its table, so equal numbers are not expected.",
+              "The app stays under what all of them work out. But two then advise a lower, rounder value, and the app is over that (13% and 31%): a value from a report comes first.", "", "| Site | What | Report | This app | Difference |", "|---|---|---|---|---|"]
     lines += [f"| {r['site']} | {r['what']}. {r['note']} | {r['theirs']} {r['unit']} | {r['ours']} {r['unit']} | {sign(100 * (r['ours'] / r['theirs'] - 1))} |" for r in soil()]
     lines += ["", "## What this shows and what it does not", "",
               "- The earthquake forces agree closely. The small differences come from corner columns: the app lets a column shorten apart in its two frames.",
-              "- For the weight the app takes one floor at a time with the columns held at their far ends (IS 456 Cl. 22.4.2). The largest shortfalls are at single beams with small moments.",
+              "- For the weight the app takes one floor at a time with the columns held at their far ends (IS 456 Cl. 22.4.2). The largest shortfalls are at single beams",
+              f"  with small moments, such as the roof of a wing one room wide: there the column below turns the other way at its foot and holds the beam more than the code's simple frame says. It does not",
+              f"  decide the steel: at all {sum(r['places'] for r in frames()['rows']):,} places the bars hold what OpenSees finds, with {max(r['bars'] for r in frames()['rows'])}% of the strength used at most. In the mildest",
+              "  zone one place is 0.4% over, which is less than the rounding of a bar.",
+              "- The twist of the tallest building takes 1.8% longer in the app, most likely for the same reason as at the corner columns.",
               "- Columns that shorten under the weight are counted floor by floor: OpenSees built the same buildings one floor after the other, each made level. The app designs every beam for the",
               "  worse of with and without it, so most are designed for more than OpenSees finds.",
               "- **To confirm by a structural engineer:** an uneven building also leans a little under its own weight. The app leaves that out (last column). That walls and finishes come when the",

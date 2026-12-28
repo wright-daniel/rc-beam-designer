@@ -3,7 +3,7 @@ stand.py
 
 Do the foundations stay where they are: can one slide on the soil, tip over its
 edge, or be lifted off the ground. Looked at after the footings are designed,
-from the same forces, without load factors as IS 1904:1986 Cl. 17 has it.
+from the same forces, without load factors as IS 1904:2021 Cl. 17 has it.
 
 - Sliding (Cl. 17.1.1): friction x what presses on the soil, over the sideways
   push of the columns on it. At least 1.75 under the building's own loads and
@@ -170,7 +170,7 @@ def look(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]], push
             p["fails"] = [*p["fails"], {"name": name, "status": "UNSAFE", "required": need, "provided": round(have, 2), "unit": "times safe"}]
             if p["verdict"] == "SAFE":
                 p.update(verdict="UNSAFE", reason=f"It can slide on the soil: {have:.2f} times safe with a friction of {mu:g}, and {need:g} is asked (IS 1904 Cl. 17.1.1). Beams in the ground to the footings beside it help." if slides
-                         else f"The sideways push can {'lift' if row['lifted'] else 'tip'} it. A bigger or heavier footing helps (IS 1904 Cl. 17.2).")
+                         else f"The sideways push can {'lift' if row['lifted'] else 'tip'} it. A bigger or heavier footing helps (IS 1904 Cl. 17.1.2).")
     out["rows"].sort(key=lambda x: (x["state"] == "ok", x["safe"] / x["need"]))
     return out
 

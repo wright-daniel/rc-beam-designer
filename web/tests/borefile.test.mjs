@@ -121,3 +121,38 @@ test('prose is no table, and pages are listed shortly', () => {
   assert.equal(file.readBores([{ name: '', rows }]).length, 0)
   assert.equal(file.pageList([3, 13, 14, 15, 20, 21]), '3, 13 to 15, 20, 21')
 })
+
+test('blows beside their sum, words that go on, a legend, and a test that bounced', () => {
+  const [got] = read('Depth (m),Description,Type,N value\n1.5,Medium stiff to stiff,SPT,3 4 5 9\n3,Silty clay,SPT,4 5 6 11\n4.5,Dense sand,SPT,9 14 17 31\n6,,SPT,Hammer rebound\n,VST with,,\n')
+  assert.deepEqual(cells(got).map((r) => r.slice(0, 3)), [['4.5', 'clay', '9'], ['6', 'sand', '31']])
+  assert.ok(got.notes.some((n) => /refused/.test(n)))
+  // Two samples aren't enough to tell a sum from a list of blows.
+  assert.equal(cells(read('Depth (m),Description,N value\n1.5,Clay,3 4 5 9\n3,Sand,4 5 6 11\n')[0])[0][2], '')
+  // Neither are blows without their sum.
+  assert.equal(cells(read('Depth (m),Description,N value\n1,Clay,3 4 5\n2,Clay,4 5 6\n3,Sand,5 8 12\n')[0])[0][2], '')
+})
+
+test('a borehole printed twice counts once, and its fuller table is used', () => {
+  const page = (all) => ({ name: 'BH-2', rows: file.csvRows(all) })
+  const got = file.readBores([page('Depth (m),Description,N value\n3,Clay,8\n7,Sand,22\n'), page('Depth (m),Description,N value,Cohesion (t/m2)\n3,Clay,8,4\n7,Sand,22,\n')])
+  assert.equal(got.length, 1)
+  assert.equal(cells(got[0])[0][3], '39.24')
+  assert.ok(got[0].notes.some((n) => /more than once/.test(n)))
+})
+
+test('units under the titles, and a weight in g/cc that does not say so', () => {
+  const [got] = read('Depth,Description,N,Dry density,Bulk density,Cohesion\nm,-,-,g/cc,g/cc,t/m2\n4,Clay,9,1.5,1.8,3\n')
+  assert.deepEqual(cells(got)[0], ['4', 'clay', '9', '29.43', '', '17.658', ''])
+  assert.equal(cells(read('Depth (m),Description,Unit weight\n4,Clay,1.8\n')[0])[0][5], '17.658')
+})
+
+test('sideways titles, and the bottom of a layer on its own line', () => {
+  const cell = (text, x0, x1, y, up) => ({ text, x0, x1, y, h: 9, ...(up ? { up } : {}) })
+  const rows = [[cell('Location: BH-5', 38, 110, 760)], [cell('Engineering Description of Soil', 123, 264, 700)],
+    [cell('R.L of Layer (m)', 46, 57, 640, true), cell('Depth of SPT below E.G.L (m)', 270, 309, 640, true), cell('0-15 cm', 318, 329, 640, true), cell('N-Value', 379, 390, 640, true)],
+    [cell('1.00', 285, 299, 600), cell('11', 322, 330, 600), cell('24', 383, 391, 600), cell('o', 400, 404, 600)], [cell('Brownish hard', 170, 219, 585)], [cell('silty clay', 170, 221, 570), cell('2.00', 285, 299, 570), cell('31', 383, 391, 570)],
+    [cell('3.20', 46, 60, 540)], [cell('Bore Hole Terminated at a depth of 3.20m', 146, 503, 500)], [cell('6', 302, 308, 460)]]
+  const [got] = file.readBores([{ name: '', rows }])
+  assert.equal(got.bore.name, 'BH-5')
+  assert.deepEqual(cells(got).map((r) => r.slice(0, 3)), [['3.2', 'stiffClay', '24']])
+})
