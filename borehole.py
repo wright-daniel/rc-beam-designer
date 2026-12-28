@@ -43,6 +43,7 @@ LIMITS = {"bottom": (0.2, 80, "m"), "n": (0, 200, ""), "cu": (5, 500, "kN/m²"),
 FIELDS = ("bottom", "kind", "n", "cu", "phi", "unit", "mv")
 WEAK = ("fill", "softClay", "looseSand", "blackCotton")
 SAFETY_STATIC, SAFETY_COUNT = 2.5, 4.0
+MOST = 40  # layers in a borehole
 BELOW = 3.0  # widths of soil that must be known under the tip
 USUAL = 18.0  # kN/m3 where the report gives no unit weight
 
@@ -50,8 +51,8 @@ USUAL = 18.0  # kN/m3 where the report gives no unit weight
 def problems(layers: list[list[Any]]) -> list[str]:
     """What is wrong with the layers as typed."""
     out, last = [], 0.0
-    if len(layers) > 20:
-        return ["Use at most 20 layers"]
+    if len(layers) > MOST:
+        return [f"Use at most {MOST} layers"]
     for k, row in enumerate(layers, 1):
         one = dict(zip(FIELDS, row))
         if one.get("kind") not in KINDS:

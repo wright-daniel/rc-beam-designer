@@ -169,3 +169,43 @@ def test_how_far_to_bore():
 def test_a_raft_on_soft_clay_may_sink_125_mm():
     """IS 1904:2021 Table 1; it was 100 in the edition of 1986."""
     assert run(layers=CLAYS, water=2, foot="raft")["loads"]["settle"]["limit"] == 125
+
+
+SOFT = [[1, "clay", 12, 72], [3, "clay", 8, 48], [12, "sand", 14], [19.5, "clay", 4, 24], [27, "sand", 22], [28.5, "sand", 50], [34, "rock"]]
+
+
+def test_deep_clay_without_a_squeeze_test_is_not_passed_over_in_silence():
+    """A slab that presses on soft clay far down: only the first part of the sinking can be worked out, so say what the rest could be."""
+    raft = run(xs=[4, 4, 4], ys=[4, 4, 4], floors=6, layers=SOFT, water=0, sbcSource="layers", foot="raft")["loads"]
+    s = raft["settle"]
+    assert s["state"] == "open" and s["high"] < s["limit"]  # what is known stays apart from the rough figure
+    assert s["doubt"]["mm"] > s["doubt"]["limit"] and "rough figure" in s["missing"][0] and "consolidation test" in s["missing"][0]
+    assert any("clay under the foundation" in o["why"] for o in raft["groundView"]["options"] if o["kind"] in ("raft", "pile"))
+    tested = [[*r, None, None, 0.05] if r[1] == "clay" else r for r in SOFT]
+    s = run(xs=[4, 4, 4], ys=[4, 4, 4], floors=6, layers=tested, water=0, sbcSource="layers", foot="raft")["loads"]["settle"]
+    assert s["doubt"] is None  # a test always wins over the rough figure
+
+
+def test_rough_squeeze_by_hand():
+    clay = lambda *r: borehole.rows([[30, "clay", *r]])[0]  # noqa: E731
+    assert settle._guess(clay(10, None)) == pytest.approx(1 / 4.5) == pytest.approx(settle._guess(clay(None, 45)))
+    got = settle.squeeze(borehole.rows([[30, "clay", 10, 45]]), 1.5, (2, 2), 600)
+    assert got["guess"] == pytest.approx(180 / 4.5, rel=0.01) and got["high"] == pytest.approx(1000 * 180 / 13500, rel=0.01)
+
+
+def test_piles_go_down_to_rock_that_is_near_and_hardly_sink():
+    got = run(xs=[4, 4, 4], ys=[4, 4, 4], floors=6, layers=SOFT, water=0, sbcSource="layers", foot="pile")["loads"]
+    assert got["piles"]["length"] == 27  # 1.5 m of cap and earth, then to the rock at 28.5 m
+    assert got["settle"]["state"] == "ok" and got["settle"]["high"] <= 5 and "shorter ones" in got["settle"]["text"]
+
+
+def test_a_slab_never_falls_back_on_a_typed_value_that_is_not_in_use():
+    short = [[3, "clay", 6, 36], [13, "sand", 30]]  # too short for a slab 12 m wide
+    use = lambda foot: run(xs=[4, 4, 4], ys=[4, 4, 4], layers=short, water=4, sbc=400, sbcSource="layers", footDepth=2, foot=foot)["loads"]["ground"]  # noqa: E731
+    feet, slab = use("single"), use("raft")
+    assert slab["sbc"] == feet["sbc"] < 400 and slab["source"] == "layers" and "go deeper" in slab["why"]
+
+
+def test_long_borehole_logs_fit():
+    assert not borehole.problems([[k + 1, "sand", 10] for k in range(40)])
+    assert borehole.problems([[k + 1, "sand", 10] for k in range(41)])

@@ -20,12 +20,16 @@ How much a building sinks, estimated from the layers of a borehole
   stiff foundation, which make it smaller, are left out.
 - Clay: at once, pressure / E with E = 300 cu; in the years after, mv times
   pressure (IS 8009 Part 1 Cl. 9.2.2.3). Without mv that second and larger part
-  is not known, and the app says so.
+  is not known, and the app says so. A rough figure is then set beside the
+  estimate: mv = 1 / (0.45 N) m2/MN (Stroud 1974), or 10 / cu, which is the same
+  for cu = 4.5 N. It never makes a foundation pass; it only warns where the clay
+  alone could sink it past the limit ("doubt").
 - Piles (IS 8009 Part 2 Cl. 8.3, Fig. 1): the group is a footing of its own size
   at two thirds of the length. Where it passes soft clay and stands in better
   soil, what the clay holds by friction presses from a third of the clay above
   that soil, and the whole load on top of it. The pile itself is squeezed too. For one pile alone
-  Vesic (1977) is worked out too, and the larger one counts.
+  Vesic (1977) is worked out too, and the larger one counts. Piles that stand on
+  rock only get shorter themselves; the hole must be cleaned out for that.
 - Limits: IS 1904:2021 Table 1 for concrete frames. Separate footings 50 mm on
   sand and hard clay, 75 mm on plastic clay; rafts 75 and 125 mm. Two columns
   beside each other: 0.0015 of the gap between them; too much only if both ends
@@ -47,6 +51,7 @@ REACH = 1.5
 SLICES = 40
 MODULUS = {"looseSand": (500, 15), "sand": (500, 15), "silt": (300, 6), "gravel": (1200, 6)}
 CLAY_E = 300  # times cu
+STROUD = 0.45  # MN/m2 per blow: 1 / mv of clay without a consolidation test
 YEARS = 1.5  # Burland and Burbidge, 30 years of steady load
 PLASTIC = ("softClay", "clay", "blackCotton")
 TIP = {**dict.fromkeys(borehole.CLAY, 0.06), "silt": 0.12, "looseSand": 0.18, "sand": 0.18, "gravel": 0.18}  # Vesic Cp, bored piles, the larger ones
@@ -71,6 +76,11 @@ def chart(n: float, wide: float, press: float, dry: float) -> float:
     return 1000 * one * borehole.curve(NARROW, wide) * press / KGF / (0.5 + 0.5 * min(max(dry / wide, 0.0), 1.0))
 
 
+def _guess(r: dict[str, Any]) -> float | None:
+    """A rough mv of clay that was not tested for it, m2/MN."""
+    return 1 / (STROUD * r["n"]) if r["n"] else 4.5 / STROUD / r["cu"] if r["cu"] else None
+
+
 def squeeze(known: list[dict[str, Any]], deep: float, size: tuple[float, float], load: float, others: list[tuple[float, float]] = (), *,
             water: float | None = None, until: float | None = None, piled: bool = False) -> dict[str, Any]:
     """mm that a footing size m across, deep m down, with load kN sinks. others: (distance m, kN) of the footings around it.
@@ -87,7 +97,7 @@ def squeeze(known: list[dict[str, Any]], deep: float, size: tuple[float, float],
     if until is not None:
         down = min(down, until)
     fixed = [r["n"] if n is None else n for r, n in zip(known, ground_view.corrected(known, water))]
-    total = clay = count = counted = later = 0.0
+    total = clay = count = counted = later = guess = soft = 0.0
     all_sand, missing = True, []
     step = (down - deep) / SLICES
     for n in range(SLICES if step > 0 else 0):
@@ -105,6 +115,9 @@ def squeeze(known: list[dict[str, Any]], deep: float, size: tuple[float, float],
             later += p * step * r["mv"]
         elif r["kind"] in borehole.CLAY:
             missing.append(("mv", r["top"], r["kind"]))
+            more = p * step * (_guess(r) or 0.0)
+            guess += more
+            soft += more if r["kind"] in PLASTIC else 0.0
         elif e is None:
             missing.append(("n", r["top"], r["kind"]))
         if r["kind"] in borehole.SAND and r["n"]:
@@ -121,7 +134,8 @@ def squeeze(known: list[dict[str, Any]], deep: float, size: tuple[float, float],
         ways.append(thin * (2 - thin) * shape * YEARS * load / (long * wide) * wide ** 0.7 * 1.71 / (count / (down - deep)) ** 1.4)
         if not piled:
             ways.append(chart(counted / (down - deep), wide, load / (long * wide), water - deep if water is not None else 0.0))
-    return {"low": min(ways), "high": max(ways), "plastic": clay > total / 2, "later": later, "missing": list(dict.fromkeys(missing))}
+    return {"low": min(ways), "high": max(ways), "plastic": clay > total / 2, "later": later, "missing": list(dict.fromkeys(missing)),
+            "guess": guess, "soft": clay + soft > (total + guess) / 2}
 
 
 def _pile(known, water, dia, top, length, load, n) -> float | None:
@@ -185,13 +199,18 @@ def _group(f, others, known, water, deep) -> dict[str, Any]:
     held = sum(p["skin"] for p in one["parts"] if p["bottom"] <= top + 1e-6) / max(one["skin"] + one["end"], 1e-9)
     clay = squeeze(known, top - (top - deep) / 3, f["group"], f["load"] * held, [(d, q * held) for d, q in others], until=top, piled=True)
     rest = squeeze(known, top, f["group"], f["load"], others, piled=True)
-    return {"low": clay["low"] + rest["low"], "high": clay["high"] + rest["high"], "plastic": clay["high"] > rest["high"], "later": clay["later"] + rest["later"], "missing": list(dict.fromkeys(clay["missing"] + rest["missing"]))}
+    return {"low": clay["low"] + rest["low"], "high": clay["high"] + rest["high"], "plastic": clay["high"] > rest["high"], "later": clay["later"] + rest["later"],
+            "guess": clay["guess"] + rest["guess"], "soft": clay["high"] + clay["guess"] > rest["high"] + rest["guess"], "missing": list(dict.fromkeys(clay["missing"] + rest["missing"]))}
 
 
 def _sink(f, feet, known, water, deep, fck) -> dict[str, Any]:
     others = [(math.dist(f["at"], o["at"]), o["load"]) for o in feet if o is not f]
     if "n" not in f:
         return squeeze(known, deep, f["size"], f["load"], others, water=water)
+    if any(r["kind"] == "rock" and abs(r["top"] - deep - f["length"]) < 0.11 for r in known):
+        # On rock only the piles themselves are squeezed: at most by the whole load down their whole length.
+        most = 1.5 * _shorter(f["dia"], f["length"], f["load"], f["n"], fck)
+        return {"low": 2 / 3 * most, "high": most, "plastic": False, "later": 0.0, "missing": [], "guess": 0.0, "soft": False}
     got = _group(f, others, known, water, deep)
     alone, more = _pile(known, water, f["dia"], deep, f["length"], f["load"], f["n"]), _shorter(f["dia"], f["length"], f["load"], f["n"], fck)
     return {**got, "low": got["low"] + more, "high": max(got["high"], alone or 0.0) + more}
@@ -208,12 +227,15 @@ def building(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
     if not bores or not feet:
         out["text"] = ("Your soil report expects " + f"{given:g} mm." if given else "Not worked out: the app has no soil layers. Passing the pressure check does not show how much the building sinks.")
         return out
+    rough: list[dict[str, Any]] = []
     for f in feet:
         tried = [{**_sink(f, feet, o["rows"], water, r["footDepth"], b.get("fck") or 25), "bore": o["name"]} for o in bores]
         worst = max(tried, key=lambda x: x["high"])
         limit = (125 if worst["plastic"] else 75) if f["slab"] else 75 if worst["plastic"] else 50
         out["feet"].append({"id": f["id"], "low": round(worst["low"]), "high": round(worst["high"]), "limit": limit, "bore": worst["bore"], "later": round(worst["later"])})
         for one in tried:
+            if one["guess"]:
+                rough.append({"mm": round(one["high"] + one["guess"]), "limit": (125 if one["soft"] else 75) if f["slab"] else 75 if one["soft"] else 50, "bore": one["bore"]})
             out["missing"] += _say(one["missing"], one["bore"])
     out["missing"] = list(dict.fromkeys(out["missing"]))
     # One borehole can say "stops at" for many depths: keep the deepest.
@@ -221,6 +243,11 @@ def building(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
         same = [m for m in out["missing"] if m.startswith(f"{o['name']} stops at")]
         keep = max(same, key=lambda m: float(m.split("about ")[1].split(" m")[0]), default=None)
         out["missing"] = [m for m in out["missing"] if m not in same or m == keep]
+    out["doubt"] = None
+    if rough and (most := max(rough, key=lambda g: g["mm"] / g["limit"]))["mm"] > most["limit"]:
+        out["doubt"] = most
+        out["missing"].insert(0, f"The clay in {most['bore']} could make it sink about {most['mm']} mm in the end, more than the {most['limit']} mm allowed. That is a rough figure from the N-value or the shear strength. "
+                                 "A soil engineer must test the clay (consolidation test) before this foundation is chosen.")
     known_short = out["short"] = bool(out["missing"])
     top = max(out["feet"], key=lambda f: f["high"] / f["limit"])
     out.update({k: top[k] for k in ("low", "high", "limit", "bore")}, worst=top["id"], piled=any("n" in f for f in feet))

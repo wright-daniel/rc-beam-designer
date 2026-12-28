@@ -57,10 +57,10 @@ export function Foundations({ now, chosen, design, cost, onChoose, settlement }:
           <li key={r.kind} className={chosen === r.kind ? 'now' : ''}>
             <div className="kind-head">
               <button type="button" className="link" disabled={!!busy} aria-pressed={chosen === r.kind} onClick={() => onChoose(r.kind)}>{NAMES[r.kind]}</button>
-              {best === r && <span className="tag">{r.settle === 'ok' ? 'Recommended' : 'Cheapest that passes so far'}</span>}
+              {best === r && <span className="tag">{r.doubt ? 'Test the clay first' : r.settle === 'ok' ? 'Recommended' : 'Cheapest that passes so far'}</span>}
               {base > 0 && best !== r && <span className="kind-cost">{r.cost >= base ? '+' : '−'}₹{fmt(Math.abs(r.cost - base), 0)}</span>}
             </div>
-            <p className={passes(r) ? 'kind-ok' : 'too-small'}>{r.bad ? `${r.bad} of ${r.count} do not pass${r.touch ? `; ${r.touch === r.bad ? 'they' : r.touch} touch or overlap` : ''}${r.soft ? '; the soil is pressed too hard' : ''}` : r.estimate ? 'Estimate only' : r.settle === 'over' ? 'Strong enough, but it sinks too much' : 'All checks pass'}</p>
+            <p className={passes(r) && !r.doubt ? 'kind-ok' : 'too-small'}>{r.bad ? `${r.bad} of ${r.count} do not pass${r.touch ? `; ${r.touch === r.bad ? 'they' : r.touch} touch or overlap` : ''}${r.soft ? '; the soil is pressed too hard' : ''}` : r.estimate ? 'Estimate only' : r.settle === 'over' ? 'Strong enough, but it sinks too much' : r.doubt ? 'Strong enough, but it may sink too much' : 'All checks pass'}</p>
             {!busy && <p>{verdict(r, best)}</p>}
             <dl>
               <div><dt>How many</dt><dd>{r.units}</dd></div>

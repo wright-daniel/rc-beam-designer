@@ -1469,6 +1469,15 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
     _pits(r, parts)
     _levels(r, parts)
     r["settle"] = settle.building(b, r, parts)
+    if (deep := _to_rock(b, r)) and (r["settle"]["state"] == "over" or r["settle"]["doubt"]):
+        longer = design({**b, "pileLength": deep}, clock=clock)
+        if not longer["done"]:
+            return longer
+        wrong = lambda ps: sum(p["state"] != "ok" for p in ps)  # noqa: E731
+        sinks = longer["loads"]["settle"]
+        if wrong(longer["parts"]) <= wrong(parts) and sinks["state"] != "over" and not sinks["doubt"]:
+            sinks["text"] += f" The piles go down to rock, because shorter ones of {r['piles']['length']:g} m would sink too much."
+            return longer
     r["groundView"] = ground_view.view(b, r, settle._feet(r, parts))
     r["bearing"] = bearing.building(b, r, parts)
     r["advice"] = ground_advice.look(b, r, parts)
@@ -1476,6 +1485,15 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
     r["basis"] = basis.look(b, r)
     r["quantities"]["earth"] = quantities.earth(b, r, parts)
     return {"done": True, "loads": r, "parts": parts, "todo": _todo(b, r, parts)}
+
+
+def _to_rock(b: dict[str, Any], r: dict[str, Any]) -> float | None:
+    """The length of piles that reach the highest rock, where the app chose shorter ones."""
+    if not r.get("piles") or not borehole.every(b) or any(b.get(k) is not None for k in ("pileLength", "pileSafe")):
+        return None
+    length = piles.lengths({"type": "layers", "bores": [o["rows"] for o in borehole.every(b)]}, r["piles"]["dia"], r["footDepth"], None)[-1]
+    rock = any(k["kind"] == "rock" and abs(k["top"] - r["footDepth"] - length) < 0.11 for o in borehole.every(b) for k in o["rows"])
+    return length if rock and length > r["piles"]["length"] + 0.11 else None
 
 
 def _levels(r: dict[str, Any], parts: list[dict[str, Any]]) -> None:

@@ -249,6 +249,11 @@ def ground(b) -> dict[str, Any]:
         if got and not got["why"]:
             out.update(sbc=got["sbc"], why=f"Estimated from the soil layers (IS 6403, safety factor {bearing.SAFETY:g}, and IS 1904 for sinking).")
             return out
+        # Boreholes made for footings often end too early for a slab as wide as the building.
+        feet = bearing.value({**b, "foot": None}) if got and not got.get("weak") and b.get("foot") == "raft" else None
+        if feet and not feet["why"]:
+            out.update(sbc=feet["sbc"], why=f"Estimated from the soil layers for footings, and used for the slab too: {got['why']} For a slab under everything the boreholes must go deeper.")
+            return out
         out["source"], out["why"] = "own", got["why"] if got else "No checked soil layers to work it out from."
     if out["sbc"] is not None and b.get("sbcNet") == "yes":
         typed, dug = out["sbc"], bearing.dug_out(b)
