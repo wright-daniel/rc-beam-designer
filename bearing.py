@@ -150,7 +150,7 @@ def one(known, water, deep, size, raft: bool = False) -> dict[str, Any]:
     by_strength, by_sinking = got["net"] / SAFETY, unit * limit / s["high"] if s["high"] > 0 else math.inf
     net = min(by_strength, by_sinking)
     return {**got, "strength": by_strength, "sinking": by_sinking, "limit": limit, "by": "strength" if by_strength <= by_sinking else "sinking",
-            "allowed": net, "safe": net + _over(known, deep), "open": bool(s["missing"])}
+            "allowed": net, "earth": _over(known, deep), "safe": net + _over(known, deep), "open": bool(s["missing"])}
 
 
 def worst(bores, water, deep, size, raft: bool = False) -> dict[str, Any]:
@@ -234,7 +234,7 @@ def building(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
         out["over"] += [f["id"]] if over else []
         out["notes"] += [f"{got['bore']}, {n}" if len(bores) > 1 else n[0].upper() + n[1:] for n in got["notes"]]
         out["rows"].append({"id": f["id"], "size": [size[0], size[1]], "atFailure": round(got["net"]), "strength": round(got["strength"]),
-                            "sinking": None if got["sinking"] == math.inf else round(got["sinking"]), "safe": round(got["safe"]), "press": round(press),
+                            "sinking": None if got["sinking"] == math.inf else round(got["sinking"]), "safe": round(got["safe"]), "earth": round(got["earth"]), "press": round(press),
                             "by": got["by"], "layer": got["layer"], "bore": got["bore"], "over": over, "open": got["open"]})
     out["notes"] = list(dict.fromkeys(out["notes"]))
     if water is None:

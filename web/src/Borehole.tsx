@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Bearing, BuildingLoads, Settle } from './api'
-import { LAYER_KINDS, PLACES, boreName, boresForm, boresOf, isClay, isSand, layersOf, layersText, reviewLayers, sticks } from './layers'
+import type { Bearing, BuildingLoads, Settle, Traced } from './api'
+import { LAYER_KINDS, PLACES, sourceOf, boreName, boresForm, boresOf, isClay, isSand, layersOf, layersText, reviewLayers, sticks } from './layers'
 import type { Bore, Layer } from './layers'
 import { fmt } from './shared'
 import { saveFile } from './engine'
 import type { Read, Report } from './boreFile'
 import type { Form } from './shared'
+import { pressures } from './pressures'
 
 const BY = { cu: 'shear strength', phi: 'friction angle', n: 'N-value' }
 const COLOUR: Record<string, string> = {
@@ -150,8 +151,27 @@ function Uneven({ sink }: { sink: Settle }) {
   )
 }
 
+const HOW = { report: '', worked: 'Worked out', assumed: 'Assumed', missing: 'Not given' }
+/** Every value of one borehole: where it came from and what it is used for. */
+function Values({ bore, name, rows }: { bore: Bore; name: string; rows: Traced[] }) {
+  const mine = rows.filter((x) => x.bore === name)
+  if (!mine.length) return null
+  return (
+    <details>
+      <summary>Where each value came from, {name}</summary>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Layer</th><th>Value</th><th>From</th><th>Used for</th></tr></thead>
+        <tbody>{mine.map((x, k) => (
+          <tr key={`${x.layer} ${x.what}`}><td>{x.layer !== mine[k - 1]?.layer && <>{x.layer}. {LAYER_KINDS[x.kind]}<small> {fmt(x.top, 1)} to {fmt(x.bottom, 1)} m</small></>}</td>
+            <td>{x.what}{x.value && <strong> {x.value}</strong>}</td><td>{x.how === 'report' ? `${x.note}; ${sourceOf(bore, x.layer, x.what)}` : `${HOW[x.how]}${x.note ? `. ${x.note}` : ''}`}</td><td>{x.use}</td></tr>))}</tbody>
+      </table></div>
+    </details>
+  )
+}
+
 /** What the layers allow under the footings, beside the figure in use. */
-function SafePressure({ look, source, several, set }: { look: Bearing; source: string; several: boolean; set: (changes: Record<string, string>) => void }) {
+function SafePressure({ look, loads, source, several, set }: { look: Bearing; loads: BuildingLoads; source: string; several: boolean; set: (changes: Record<string, string>) => void }) {
+  const four = pressures(loads)
   return (
     <div className="safe-soil">
       <h4>Safe soil pressure</h4>
@@ -159,6 +179,16 @@ function SafePressure({ look, source, several, set }: { look: Bearing; source: s
       {look.value !== null && (source === 'layers'
         ? <p className="row-note">The footings are designed with this estimate. <button type="button" className="link" onClick={() => set({ sbcSource: 'own' })}>Stop using it</button></p>
         : <button type="button" className="secondary" onClick={() => set({ sbcSource: 'layers' })}>Design with {fmt(look.value, 0)} kN/m² instead</button>)}
+      {four && (
+        <>
+          <div className="table-wrap"><table>
+            <thead><tr><th>kN/m²{four.footing && `, footing ${four.footing}`}</th><th className="num">Net</th><th className="num">Whole</th><th>From</th></tr></thead>
+            <tbody>{four.rows.map((x) => (
+              <tr key={x.name}><td>{x.used ? <strong>{x.name}</strong> : x.name}{x.used && <small> in use</small>}{x.note && <small> {x.note}</small>}</td><td className="num">{x.net === null ? '–' : fmt(x.net, 0)}</td><td className="num">{x.whole === null ? '–' : fmt(x.whole, 0)}</td><td>{x.from}</td></tr>))}</tbody>
+          </table></div>
+          <p className="row-note">These are different things. “Net” is over the weight of the earth dug out; “whole” adds that earth. Soil reports mostly give the net one. {four.note}</p>
+        </>
+      )}
       {look.rows.length > 0 && (
         <details>
           <summary>For each footing size, and how it is worked out</summary>
@@ -272,7 +302,8 @@ export function Borehole({ form, set, loads }: { form: Form; set: (changes: Form
             {sink && <li className={sink.state === 'over' ? 'too-small' : ''}><strong>Sinking.</strong> {sink.text}{sink.missing.map((t) => ` ${t}`)}</li>}
             {view.site.why && <li>{view.site.why}</li>}
           </ul>
-          {loads?.bearing?.text && <SafePressure look={loads.bearing} source={loads.ground.source} several={bores.length > 1} set={set} />}
+          {loads?.bearing?.text && <SafePressure look={loads.bearing} loads={loads} source={loads.ground.source} several={bores.length > 1} set={set} />}
+          {loads?.advice && <Values bore={bore} name={boreName(bore, now)} rows={loads.advice.trace} />}
           {sink && sink.pairs.length > 0 && <Uneven sink={sink} />}
           <p className="row-note">See <a href="#foundations">Compare kinds of foundation</a> for the ones worth a look on this soil.</p>
           {derived && derived.some((d) => d.n !== null || d.nq !== null) && (

@@ -605,6 +605,7 @@ export interface BuildingLoads {
   settle?: Settle
   groundView?: GroundView
   bearing?: Bearing
+  advice?: Advice
   whole?: WholeCheck[]
   stand?: Standing
   joints?: Joint[]
@@ -644,8 +645,13 @@ export interface WholeCheck { name: string; state: 'ok' | 'look' | 'bad'; text: 
 export interface Bearing {
   state: 'none' | 'ok' | 'open' | 'low'; used: number; value: number | null; by?: 'strength' | 'sinking'; text: string; over: string[]; notes: string[]
   /** size in m. atFailure, strength and sinking are net: over the weight of the earth dug out. safe and press are whole. */
-  rows: { id: string; size: [number, number]; atFailure: number; strength: number; sinking: number | null; safe: number; press: number; by: 'strength' | 'sinking'; layer: number; bore: string; over: boolean; open: boolean }[]
+  rows: { id: string; size: [number, number]; atFailure: number; strength: number; sinking: number | null; safe: number; /** Weight of the earth dug out. */ earth: number; press: number; by: 'strength' | 'sinking'; layer: number; bore: string; over: boolean; open: boolean }[]
 }
+
+/** What decides the foundation, how to dig for it, and where every soil value came from (ground_advice.py). open: not known. */
+export interface AdviceRow { what: string; state: 'ok' | 'look' | 'bad' | 'open'; text: string; clause: string }
+export interface Traced { bore: string; layer: number; top: number; bottom: number; kind: string; what: string; value: string; how: 'report' | 'worked' | 'assumed' | 'missing'; note: string; use: string }
+export interface Advice { factors: AdviceRow[]; digging: AdviceRow[]; trace: Traced[] }
 
 /** What the boreholes say (ground_view.py). n: corrected N. */
 export interface GroundView {

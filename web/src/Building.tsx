@@ -49,7 +49,7 @@ const ShakeView = lazy(() => import('./ShakeView'))
 
 const DEFAULTS: Form = {
   text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', bumps: '', slants: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
-  heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', feet: 'held', tieSet: '', foot: 'auto', pileDia: '', pileLength: '', pileSafe: '', pilePull: '', pilePush: '', layers: '', bores: '', boreName: '', borePlace: '', boreDate: '', layersOk: '', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
+  heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', feet: 'held', tieSet: '', foot: 'auto', pileDia: '', pileLength: '', pileSafe: '', pilePull: '', pilePush: '', layers: '', bores: '', boreName: '', borePlace: '', boreDate: '', boreFile: '', boreRead: '', layersOk: '', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   edgeLeft: '', edgeTop: '', edgeRight: '', edgeBottom: '',
   soilKind: 'unknown', sbcSource: 'report', sbcNet: '', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
   rateConcrete: '', rateSteel: '', rateForm: '', rateSpill: '', rateLaps: '',
@@ -209,7 +209,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const turn = useRef(0)
   useEffect(() => { onChange({ form, meta }) }, [form, meta, onChange])
 
-  const { text: words, sketch: _sketch, sketchFloors: _own, sketchAt: _at, sketchUsed: _used, mode, soilRef: _ref, soilNotes: _notes, boreDate: _date, ...rest } = form
+  const { text: words, sketch: _sketch, sketchFloors: _own, sketchAt: _at, sketchUsed: _used, mode, soilRef: _ref, soilNotes: _notes, boreDate: _date, boreFile: _file, boreRead: _read, ...rest } = form
   const shape = Object.fromEntries(Object.entries(rest).filter(([k]) => !COST_FIELDS.includes(k)))
   const who = levelOf(mode)
   const pro = who === 'engineer'
@@ -752,6 +752,13 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
     const file = await buildSummaryPdf(design, toInput(JSON.parse(key)), meta, known, estimate(design.loads.quantities!, form, todayText()))
     await saveFile(file.filename, file.bytes)
   }
+  async function saveGround() {
+    if (!design) return
+    const [{ buildGroundPdf }, { compareKinds }, { saveFile }] = await Promise.all([import('./groundReport'), import('./foundationRow'), import('./engine')])
+    const compared = await compareKinds({ now: design, chosen: form.foot, settlement: form.settlement, cost: priced, design: (foot) => designBuilding(toInput({ ...form, foot }), () => true, 'ahead') })
+    const file = await buildGroundPdf(design, toInput(JSON.parse(key)), form, meta, compared)
+    await saveFile(file.filename, file.bytes)
+  }
   return (
     <>
       <div className="dash-head">
@@ -1003,9 +1010,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
               {who === 'engineer' && <button type="button" onClick={() => goTo('review', 'f-checks')}>Every part and its use</button>}
             </> : tab === 'review' && design ? (
               <Downloads files={who === 'home' ? [
-                { name: 'Download a 2-page summary', make: saveSummary }, { name: 'Full report for your engineer', make: saveReport }, { name: 'Drawings for AutoCAD', make: saveDrawing },
+                { name: 'Download a 2-page summary', make: saveSummary }, { name: 'Full report for your engineer', make: saveReport }, { name: 'Soil and foundation report', make: saveGround }, { name: 'Drawings for AutoCAD', make: saveDrawing },
               ] : [
-                { name: 'Report (PDF)', make: saveReport }, { name: 'Drawings (DXF)', make: saveDrawing }, { name: '2-page summary', make: saveSummary },
+                { name: 'Report (PDF)', make: saveReport }, { name: 'Soil and foundation report (PDF)', make: saveGround }, { name: 'Drawings (DXF)', make: saveDrawing }, { name: '2-page summary', make: saveSummary },
               ]} />
             ) : null}
           </PanelHead>

@@ -17,6 +17,10 @@ Checked on 25 December 2026 against the printed standards at law.resource.org, a
 | Limits of sinking | `settle.py` | IS 1904:2021 Table 1, concrete structures: separate footings 50 mm on sand and hard clay, 75 mm on plastic clay; rafts 75 and 125 mm | Checked. For many-storey frames with infill walls the table allows 60 mm and 1 in 500; the app keeps the stricter 50 mm and 1 in 667 |
 | Load for sinking | `settle.py` | The steady dead and live load. IS 1904:2021 Cl. 15.3.3 can be read as asking for wind or earthquake too on sand | To confirm |
 | How many boreholes and how deep | `ground_view.py` | IS 1892:2021 Table 2 and Cl. 5.6.3.2, the lower end of each range | Checked |
+| Sides of the pit, machines beside it, footings next door | `ground_advice.py` | IS 3764:1992 Cl. 5.1.1, 8.2, 9.1 and 4.1.3 | Checked. The boards and struts are not designed |
+| Clay swelling up into the pit | `ground_advice.py` | 5.14 cu over the weight of the soil and 10 kN/m2 beside the pit; 1.5 is wanted | To confirm: common practice, not from a printed Indian Standard |
+| Water under a clay layer bursting the bottom | `ground_advice.py` | Weight of the clay left over the push of the water; 1.2 is wanted | To confirm. Water is taken to push as high as it was found |
+| How to keep the pit dry | `ground_advice.py` | IS 9759:1981 | Only which way suits the soil, no sizes |
 | Pile strength | `borehole.py` | IS 2911 (Part 1/Sec 2):2010 Annex B | Checked |
 | Pile group sinking | `settle.py` | IS 8009 (Part 2):1980 Fig. 1 | Checked |
 | Footing pressure, bending, shear, punching | `footing_*.py`, `raft.py` | IS 456:2000 Cl. 34 and 31.6 | Hand sums in the tests |

@@ -48,6 +48,7 @@ import bar_list
 import basis
 import bearing
 import borehole
+import ground_advice
 import ground_view
 import settle
 import stand
@@ -1470,6 +1471,7 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
     r["settle"] = settle.building(b, r, parts)
     r["groundView"] = ground_view.view(b, r, settle._feet(r, parts))
     r["bearing"] = bearing.building(b, r, parts)
+    r["advice"] = ground_advice.look(b, r, parts)
     r["whole"] = whole.look(b, r, parts, building._heights(b))
     r["basis"] = basis.look(b, r)
     r["quantities"]["earth"] = quantities.earth(b, r, parts)

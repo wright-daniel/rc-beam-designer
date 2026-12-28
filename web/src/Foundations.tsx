@@ -1,11 +1,20 @@
 import { useState } from 'react'
-import type { BuildingDesign } from './api'
-import { NAMES, rowOf } from './foundationRow'
+import type { AdviceRow, BuildingDesign } from './api'
+import { NAMES, bestOf, compareKinds, passes, verdict } from './foundationRow'
 import type { Kind, Row } from './foundationRow'
 import { fmt } from './shared'
 
 const KIND = { single: 'Separate footings', shared: 'Shared footings', raft: 'Raft', pile: 'Piles' }
-const passes = (r: Row) => !r.bad && r.settle !== 'over'
+const FOUND = { ok: 'Fine', look: 'Look at it', bad: 'A problem', open: 'Not sure yet' }
+
+/** Things that were looked at, with what was found. */
+export function Found({ rows }: { rows: AdviceRow[] }) {
+  return (
+    <ul className="ground-checks">
+      {rows.map((x) => <li key={x.what}><strong>{x.what}</strong><span className={`state ${x.state === 'ok' ? 'is-ok' : x.state === 'bad' ? 'is-fails' : 'is-open'}`}>{FOUND[x.state]}</span><p>{x.text}{x.clause && <small> {x.clause}</small>}</p></li>)}
+    </ul>
+  )
+}
 
 /** Kinds of foundation for this building side by side, each designed with the whole building. */
 export function Foundations({ now, chosen, design, cost, onChoose, settlement }: {
@@ -18,35 +27,17 @@ export function Foundations({ now, chosen, design, cost, onChoose, settlement }:
   const view = now?.loads.groundView
   const walls = !!now?.loads.lifts.some((l) => l.core)
   async function go() {
-    const found: Row[] = [], out: string[] = []
-    const same = (a: Row, b: Row) => a.units === b.units && Math.abs(a.concrete - b.concrete) < 0.05 && Math.abs(a.steel - b.steel) < 1
-    const run = async (kind: Kind) => {
-      setBusy(kind)
-      const d = await design(kind, () => true).catch(() => null)
-      if (!d?.loads.quantities) return null
-      const row = rowOf(kind, d, cost(d))
-      if (kind === 'raft' && !d.parts.some((p) => p.shape)) { out.push('A raft cannot be worked out for this plan.'); return null }
-      if (kind === 'auto' && d.parts.some((p) => p.shape)) return null // the raft, which has its own row
-      if (found.some((r) => same(r, row))) return row
-      found.push(row)
-      setRows([...found])
-      return row
-    }
     setRows([])
-    if (!walls) {
-      const single = await run('single')
-      if (single && !passes(single)) { await run('auto'); await run('x'); await run('y') } else out.push('Shared footings are not needed: separate ones pass and do not touch.')
-    } else out.push('Separate and shared footings are left out: the concrete lift walls need one slab to stand on.')
-    await run('raft')
-    const pile = view?.options.find((o) => o.kind === 'pile')
-    if (pile && pile.why.startsWith('Rock')) out.push('Piles are left out: rock carries footings well.')
-    else if (pile?.look || Number(settlement) > 50 || chosen === 'pile' || chosen === 'aim' || !found.some(passes)) await run('pile')
-    else out.push('Piles are left out: a cheaper foundation passes on this soil.')
+    const got = await compareKinds({ now, chosen, settlement, cost, design: (kind) => design(kind, () => true), step: (kind, found) => { setBusy(kind); setRows(found) } })
+    setRows(got.rows)
+    setLeft(got.left)
     setBusy(null)
-    setLeft(out)
   }
+  const advice = now?.loads.advice
   const worth = view && (
     <>
+      {advice && <details><summary>What decides it here {advice.factors.some((x) => x.state !== 'ok') && `(${advice.factors.filter((x) => x.state !== 'ok').length} to look at)`}</summary><Found rows={advice.factors} /></details>}
+      {advice && <details><summary>Digging the pit safely</summary><Found rows={advice.digging} /><p className="row-note">From the soil and water you gave, at the depth of this foundation. The one in charge on site must look at the sides every day, and after rain.</p></details>}
       <ul className="ground-checks">
         {view.options.map((o) => <li key={o.kind}><strong>{KIND[o.kind]}</strong><span className={`state ${o.look ? 'is-ok' : ''}`}>{o.look ? 'worth a look' : 'not first choice'}</span><p>{o.why}</p></li>)}
       </ul>
@@ -54,8 +45,7 @@ export function Foundations({ now, chosen, design, cost, onChoose, settlement }:
     </>
   )
   if (!rows) return <>{worth}<button type="button" className="secondary" disabled={!now} onClick={() => void go()}>Compare foundations</button></>
-  const fine = rows.filter(passes)
-  const best = !busy && fine.length ? fine.reduce((a, b) => (b.cost < a.cost ? b : a)) : null
+  const best = busy ? null : bestOf(rows)
   const base = best?.cost ?? 0
   const single = rows.find((r) => r.kind === 'single')
   const why = [single?.touch ? `${single.touch} separate footings would touch or overlap` : '', single?.soft ? `${single.soft} would press too hard on the soil` : '', single?.settle === 'over' ? 'they would sink more than is allowed' : '', walls ? 'the concrete lift walls need one slab to stand on' : ''].filter(Boolean)
@@ -70,7 +60,8 @@ export function Foundations({ now, chosen, design, cost, onChoose, settlement }:
               {best === r && <span className="tag">{r.settle === 'ok' ? 'Recommended' : 'Cheapest that passes so far'}</span>}
               {base > 0 && best !== r && <span className="kind-cost">{r.cost >= base ? '+' : '−'}₹{fmt(Math.abs(r.cost - base), 0)}</span>}
             </div>
-            <p className={r.bad ? 'too-small' : 'kind-ok'}>{r.bad ? `${r.bad} of ${r.count} do not pass${r.touch ? `; ${r.touch === r.bad ? 'they' : r.touch} touch or overlap` : ''}${r.soft ? '; the soil is pressed too hard' : ''}` : r.estimate ? 'Estimate only' : 'All checks pass'}</p>
+            <p className={passes(r) ? 'kind-ok' : 'too-small'}>{r.bad ? `${r.bad} of ${r.count} do not pass${r.touch ? `; ${r.touch === r.bad ? 'they' : r.touch} touch or overlap` : ''}${r.soft ? '; the soil is pressed too hard' : ''}` : r.estimate ? 'Estimate only' : r.settle === 'over' ? 'Strong enough, but it sinks too much' : 'All checks pass'}</p>
+            {!busy && <p>{verdict(r, best)}</p>}
             <dl>
               <div><dt>How many</dt><dd>{r.units}</dd></div>
               <div><dt>Size</dt><dd>{r.size}</dd></div>

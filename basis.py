@@ -39,6 +39,8 @@ CODES = [
      "The printed copy held no amendments. Hills, gusts on slender buildings, windows and light roofs are not worked out."),
     ("Safe pressure of soil", "IS 6403 and IS 1904", "1981 (amendments 1 and 2) and 2021", "partly", "Strength of the layers and limits of sinking.", "The safety factor, loads at a slant and beside a slope are for a soil engineer. Footings of the neighbours are not known to the app."),
     ("Soil tests", "IS 1892", "2021", "partly", "How many boreholes and how deep for this building.", "How the tests are done is the soil laboratory's work."),
+    ("Digging the pit", "IS 3764", "1992", "partly", "Sides deeper than 1.5 m, machines and piles of earth beside the pit, footings of the neighbours.", "The boards and struts themselves are not designed. Swelling and bursting of the bottom follow common practice, not this standard."),
+    ("Water in the pit", "IS 9759", "1981", "partly", "Which way of pumping suits the soil.", "The number of wells and the size of the pumps are not worked out."),
     ("Sinking", "IS 8009 (Parts 1 and 2)", "1976 and 1980", "confirm", "Sinking of footings, rafts and pile groups.", "The stiffness of clay and sand from the N value is an estimate."),
     ("Piles", "IS 2911 (Part 1/Sec 2)", "2010", "confirm", "Strength of bored piles in the layers.", "A load test on site must confirm it."),
 ]

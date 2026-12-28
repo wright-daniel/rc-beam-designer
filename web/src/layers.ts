@@ -54,7 +54,11 @@ export function reviewLayers(list: Layer[]): { problems: string[]; gaps: string[
 export const PLACES: Record<string, string> = { tl: 'Top left', t: 'Top middle', tr: 'Top right', l: 'Middle left', m: 'Middle', r: 'Middle right', bl: 'Bottom left', b: 'Bottom middle', br: 'Bottom right' }
 
 /** One borehole as typed. The first one lives in the old boxes `layers` and `water`, so that saved buildings keep working. */
-export interface Bore { name: string; place: string; date: string; water: string; layers: string }
+export interface Bore {
+  name: string; place: string; date: string; water: string; layers: string
+  /** Read from a file: its name with the page or sheet, and the layers as they were read, to see what was changed by hand. */
+  file?: string; read?: string
+}
 export type BoreInput = { name: string | null; place: string | null; water: number | null; layers: LayerInput[] }
 type Boxes = Record<string, string>
 
@@ -62,12 +66,21 @@ export function boresOf(f: Boxes): Bore[] {
   let more: Partial<Bore>[] = []
   try { const got: unknown = JSON.parse(f.bores || '[]'); if (Array.isArray(got)) more = got } catch { /* not ours */ }
   const text = (v: unknown) => (typeof v === 'string' ? v : '')
-  return [{ name: f.boreName || '', place: f.borePlace || '', date: f.boreDate || '', water: f.water || '', layers: f.layers || '' },
-    ...more.slice(0, 19).map((o) => ({ name: text(o.name), place: text(o.place), date: text(o.date), water: text(o.water), layers: text(o.layers) }))]
+  return [{ name: f.boreName || '', place: f.borePlace || '', date: f.boreDate || '', water: f.water || '', layers: f.layers || '', file: f.boreFile || '', read: f.boreRead || '' },
+    ...more.slice(0, 19).map((o) => ({ name: text(o.name), place: text(o.place), date: text(o.date), water: text(o.water), layers: text(o.layers), file: text(o.file), read: text(o.read) }))]
 }
 export const boresForm = ([first, ...more]: Bore[]): Boxes => ({
-  boreName: first.name, borePlace: first.place, boreDate: first.date, water: first.water, layers: first.layers, bores: more.length ? JSON.stringify(more) : '',
+  boreName: first.name, borePlace: first.place, boreDate: first.date, water: first.water, layers: first.layers, boreFile: first.file ?? '', boreRead: first.read ?? '', bores: more.length ? JSON.stringify(more) : '',
 })
 export const boreName = (o: Bore, k: number) => o.name || `Borehole ${k + 1}`
 /** For the engine: the boreholes after the first. */
 export const boresInput = (f: Boxes): BoreInput[] => boresOf(f).map((o, k) => ({ name: boreName(o, k), place: o.place || null, water: o.water ? Number(o.water) : null, layers: layersInput(o.layers) })).slice(1).filter((o) => o.layers.length)
+
+const CELL: Record<string, Exclude<keyof Layer, 'bottom' | 'kind'>> = { 'N-value': 'n', 'Shear strength': 'cu', 'Friction angle': 'phi', 'Squeeze mv': 'mv', 'Unit weight': 'unit' }
+/** Where a typed value of a layer came from: a page of a file, or the user. what: its name in ground_advice.py. */
+export function sourceOf(o: Bore, layer: number, what: string): string {
+  if (!o.file || !o.read) return 'typed by you'
+  const [now, was] = [layersOf(o.layers), layersOf(o.read)], f = CELL[what]
+  const same = now.length === was.length && now[layer - 1]?.bottom === was[layer - 1]?.bottom && (!f || Number(now[layer - 1][f]) === Number(was[layer - 1][f]))
+  return same ? o.file : `changed by you; read from ${o.file}`
+}

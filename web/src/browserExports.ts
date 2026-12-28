@@ -112,14 +112,14 @@ export function pdfText(s: string | null | undefined): string {
 }
 
 /** The warning and page number at the foot of every page. */
-export function footer(doc: AnyLib) {
+export function footer(doc: AnyLib, text = 'Preliminary design aid. Results must be checked and signed by a qualified structural engineer.') {
   const pages = doc.getNumberOfPages()
   const W = doc.internal.pageSize.getWidth()
   const H = doc.internal.pageSize.getHeight()
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i)
     doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(120)
-    doc.text('Preliminary design aid. Results must be checked and signed by a qualified structural engineer.', 15, H - 8)
+    doc.text(text, 15, H - 8)
     doc.text(`Page ${i} of ${pages}`, W - 15, H - 8, { align: 'right' })
   }
 }
