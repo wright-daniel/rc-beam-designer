@@ -18,13 +18,15 @@ const MOST_LAYERS = 20, MOST_BORES = 20, HEADER_ROWS = 6
 
 /** What a column holds, by its title. The first that fits counts. */
 const TITLES: [Field, RegExp][] = [
+  ['depth', /^depth of\b/],
+  ['to', /\b(r\.? ?l\.?|level|bottom) of (the )?(layer|stratum)/],
   ['bore', /^(bore ?hole|bore|bh)( ?(no|number|id|name)\.?)?$/],
   ['mv', /\bmv\b|compressib/],
   ['thick', /thick/],
   ['phi', /^\W*deg(ree)?s?\W*$|φ|ϕ|\bphi\b|friction|shearing resistance/],
   ['cu', /\bcu\b|\bsu\b|^c\b|cohesion|undrained|shear strength/],
   ['unit', /γ|gamma|unit w(eigh)?t|bulk (density|unit)|\bdensity/],
-  ['n', /\bspt\b|\bn\b ?-? ?val|^n\b|n-value|standard penetration/],
+  ['n', /\bspt\b|\bs\.p\.t\b|\bn\b['’”"]? ?-? ?val|^n\b|n-value|standard penetration/],
   ['symbol', /symbol|group|classification|\bis class/],
   ['soil', /soil|descri|strat|material|litholog|layer type/],
   ['from', /\bfrom\b|\btop\b/],
@@ -33,7 +35,7 @@ const TITLES: [Field, RegExp][] = [
 ]
 const plain = (s: string) => s.toLowerCase().replace(/[\s_]+/g, ' ').trim()
 /** Water content, corrected N, dry density and the like must not pass for the column that was asked for. */
-const OTHER = /dcpt|cone|water|moisture|content|dry|submerged|saturat|limit|index|gravity|void|recovery|rqd|corrected|sample|grain|pressure|capacity|reduced level/
+const OTHER = /dcpt|cone|water|moisture|content|dry|submerged|saturat|limit|index|gravity|void|recovery|rqd|corrected|sample|grain|pressure|capacity|reduced level|relative|consistency/
 const titleOf = (text: string): Field | null => {
   const t = plain(text).replace(/\b(from|below) (the )?(n\.? ?s\.? ?l\b\.?|e?\.?g\.? ?l\b\.?|natural ground|existing ground|ground|surface)/, 'below')
   if (!t || t.length > 60 || OTHER.test(t)) return null
@@ -55,7 +57,7 @@ const SYMBOLS: [RegExp, string][] = [[/^c[lih](-?[cm][lih])?$/, 'clay'], [/^m[li
 export function kindOf(said: string): string {
   const t = plain(said)
   if (/black cotton|expansive/.test(t)) return 'blackCotton'
-  if (/\bfill(ed)?\b|made ground|made-up|debris|rubbish/.test(t)) return 'fill'
+  if (/\bfill(ed|ing)?\b|made ground|made-up|debris|rubbish/.test(t)) return 'fill'
   // What comes after "with" is only mixed in.
   const main = t.split(/\b(?:with|having|containing|mixed|trace|traces|some|underlain|followed)\b/)[0]
   if (/rock|granite|basalt|(sand|lime|clay|silt|mud) ?stone|shale|gneiss|laterite|quartzite|schist|dolomite/.test(main)) return /weather|disintegrat|fractur|soft|laterite|fragment/.test(t) ? '' : 'rock'
@@ -67,7 +69,7 @@ export function kindOf(said: string): string {
   return noun ?? ''
 }
 
-const SPT = /\bspt\b|standard penetration/i
+const SPT = /\bs\.?p\.?t\b|standard penetration/i
 /** over: the title stands over the titles of several columns, so it is not a column itself. */
 interface Column { field: Field | null; title: string; x0: number; x1: number; over?: boolean; up?: boolean }
 
@@ -78,7 +80,7 @@ function header(rows: Cell[][], at: number): { columns: Column[]; next: number }
   const columns: Column[] = []
   for (let n = at; n < Math.min(at + HEADER_ROWS, rows.length); n++) {
     // A row that starts with a depth is data already.
-    if (n > at && (rows[n - 1][0].up || rows[n].some((c) => only(c.text) !== null || RANGE.test(c.text.trim())))) break
+    if (n > at && (rows[n - 1][0].up || rows[n].some((c) => !c.up && (only(c.text) !== null || RANGE.test(c.text.trim()))))) break
     const [last, here] = [rows[n - 1]?.[0], rows[n][0]]
     if (best && !here?.up && here?.y !== undefined && last.y! - here.y > 1.7 * here.h!) break // a wider gap ends the titles of a page
     for (const c of rows[n]) {
@@ -104,6 +106,16 @@ function header(rows: Cell[][], at: number): { columns: Column[]; next: number }
     if ((has('soil') || has('symbol')) && (has('to') || has('depth') || has('thick'))) best = { columns: named, next: n + 1 }
   }
   return best
+}
+
+const UNITS = /^(-|%|m|mm|cm|nos?\.?|deg(ree)?s?\.?|°|[a-z]{1,3} ?\/ ?(cc|sq\.? ?c?m|cu\.? ?c?m|c?m[²³23]?)|kpa)$/i
+/** A row of units under the titles belongs to them. */
+function unitRow(h: { columns: Column[]; next: number }, rows: Cell[][]) {
+  const row = rows[h.next]
+  if (!row || row.length < 3 || !row.every((c) => UNITS.test(c.text.trim())) || !row.some((c) => c.text.trim() !== '-')) return h
+  const columns = h.columns.map((c) => ({ ...c }))
+  for (const c of row) { const k = under(columns, c); if (k?.field) k.title += ` ${c.text}` }
+  return { columns, next: h.next + 1 }
 }
 
 /** The column a cell stands under. */
@@ -145,6 +157,9 @@ function middles(rows: number[], words: number[]): number[] | null {
 }
 
 const DEEP: Field[] = ['from', 'to', 'depth', 'thick']
+/** Words that only say how a soil looks or feels, without naming it. */
+const HOW = /^(?:(?:light|dark|yellow|brown|red|grey|gray|black|white|pale|whit)(?:d?ish)?|hard|(?:very )?(?:stiff|dense|loose|soft)|medium|very|fine|coarse|to|and|[\s,/&-])+$/i
+const END = /\b(bore ?hole|boring|bh)\b.{0,20}\bterminated\b|\bend of (the )?(bore|log)/i
 const FOOTER = /^(note|remark|end of|termination|terminated|checked|prepared)/i
 /** On a page the words for one layer can take several lines, above and below its numbers. Lines that stand close together are one text. */
 function joinWords(columns: Column[], given: Cell[][]): Cell[][] {
@@ -203,6 +218,9 @@ function boreOf(name: string, water: string, columns: Column[], rows: Row[]): Re
   const long = feet ? 0.3048 : 1
   const placed = rows.filter((r) => r.to !== null || r.thick !== null)
   const samples = !placed.length && rows.some((r) => r.depth !== null && !r.said && !r.symbol)
+  // Where the blows of a test stand beside their sum, three samples or more, the sum is the N-value.
+  const blows = rows.flatMap((r) => { const v = r.cells.n?.trim().split(/\s+/).map(Number); return v && v.length > 2 && v.every((x) => x >= 0) ? [v] : [] })
+  const summed = blows.length > 2 && blows.every((v) => v.slice(0, -1).some((a, i) => v.slice(i + 1, -1).some((b) => a + b === v.at(-1))))
   let deep = 0
   for (const r of rows) {
     const said = [r.said, r.symbol && !r.said ? r.symbol : ''].filter(Boolean).join(' ')
@@ -217,30 +235,47 @@ function boreOf(name: string, water: string, columns: Column[], rows: Row[]): Re
     let d = now
     const same = now && ((r.go && r.said === now.said) || (!r.said && r.symbol !== '' && (r.symbol === now.symbol || (samples && !now.symbol))))
     if (d && same) d.symbol ||= r.symbol
-    if (!d || (said && !same)) {
+    // The words can stand in the middle of their layer, below its first test.
+    if (d && said && !d.said && !d.symbol && drafts.length === 1) Object.assign(d, { said, symbol: r.symbol })
+    // "Brownish hard" on one line and "silty clay" on the next are one soil.
+    else if (d && said && !same && r.said && HOW.test(d.said)) d.said += ` ${r.said}`
+    else if (!d || (said && !same)) {
       d = { layer: { bottom: '', kind: '', n: '', cu: '', phi: '', unit: '', mv: '' }, said, symbol: r.symbol, ns: [], refused: false, lines: 1, depths: [] }
       drafts.push(d)
       if (r.from !== null && Math.abs(r.from * long - deep) > 0.011) notes.push(`Layer ${drafts.length} starts at ${text(r.from * long)} m in the file, but the one above it ends at ${text(deep)} m. The app takes it from ${text(deep)} m, so check that nothing is missing.`)
     }
     if (depth !== null) { deep = depth * long; d.layer.bottom = text(deep) }
     if (r.depth !== null) d.depths.push(r.depth * long)
-    const n = r.cells.n?.replace(/^n\s*(?=[=>≥])/i, '')
+    const n = (summed && /^\d+(\s+\d+){2,}$/.test(r.cells.n?.trim() ?? '') ? r.cells.n!.trim().split(/\s+/).at(-1)! : r.cells.n)?.replace(/^n\s*(?=[=>≥])/i, '').replace(/\s+[ox*•●]$/i, '') // a mark of the graph beside it
     if (n !== undefined) {
       const v = only(n)
       if (v !== null && v >= 0) { d.ns.push(v); if (/[>≥+]/.test(n)) notes.push(`Layer ${drafts.length}: N is "${n}" in the file. The app uses ${v}.`) }
-      else if (/^r$|refus/i.test(n)) d.refused = true
-      else notes.push(`Layer ${drafts.length}: the N-value "${n}" is not one number, so it was left out.`)
+      else if (/^r$|refus|rebound/i.test(n)) d.refused = true
+      else if (/\d/.test(n)) notes.push(`Layer ${drafts.length}: the N-value "${n}" is not one number, so it was left out.`)
     }
     for (const f of ['cu', 'phi', 'unit', 'mv'] as const) {
       const cell = r.cells[f]
       if (cell === undefined) continue
       const v = only(cell), by = f === 'phi' ? 1 : units[f].by
-      if (v === null || by === null) { if (v === null) notes.push(`Layer ${drafts.length}: "${cell}" is not one number, so it was left out.`); continue }
-      const next = v * by
+      if (v === null || by === null) { if (v === null && /\d/.test(cell)) notes.push(`Layer ${drafts.length}: "${cell}" is not one number, so it was left out.`); continue }
+      // No soil or rock weighs under 5 kN/m³, so such a number is in g/cc.
+      const light = f === 'unit' && by === 1 && v < 5
+      if (light) notes.push('The unit weight was in g/cc and is now in kN/m³.')
+      const next = v * (light ? 9.81 : by)
       // Of several tests in one layer the weakest counts, and for the squeeze the largest.
       if (d.layer[f] !== '' && Number(d.layer[f]) !== Number(text(next, 3))) notes.push(`Layer ${drafts.length} has more than one ${{ cu: 'shear strength', phi: 'friction angle', unit: 'unit weight', mv: 'squeeze value' }[f]}. The ${f === 'mv' ? 'largest' : 'smallest'} is used.`)
       d.layer[f] = text(d.layer[f] === '' ? next : (f === 'mv' ? Math.max : Math.min)(Number(d.layer[f]), next), 3)
     }
+  }
+  // Words of a legend or a footer have no depth and no value. They aren't layers.
+  const real = drafts.filter((d) => d.layer.bottom || d.depths.length || d.ns.length || d.refused || d.layer.cu || d.layer.phi || d.layer.unit)
+  if (real.length > 1 && real.length < drafts.length) {
+    const kept = notes.splice(0).flatMap((t) => {
+      const id = /^Layer (\d+)/.exec(t), k = id ? real.indexOf(drafts[Number(id[1]) - 1]) : -1
+      return !id ? [t] : k < 0 ? [] : [t.replace(id[0], `Layer ${k + 1}`)]
+    })
+    notes.push(...kept, `Words without a depth were left out: ${drafts.filter((d) => !real.includes(d)).map((d) => `"${d.said.slice(0, 40)}"`).slice(0, 4).join(', ')}. Compare the layers with the file.`)
+    drafts.splice(0, drafts.length, ...real)
   }
   if (!drafts.length) return null
   if (samples) drafts.forEach((d, k) => {
@@ -332,12 +367,16 @@ export function readBores(pages: Page[]): Read[] {
     for (let k = 0; k < rows.length; k++) {
       // A heading above the table can look like a title, so the start with the most columns counts.
       const count = (h: ReturnType<typeof header>) => new Set(h?.columns.map((c) => c.field).filter(Boolean)).size
+      const titled = (h: ReturnType<typeof header>) => (h?.columns.some((c) => c.up) ? h.columns.filter((c) => c.field).length : 0)
       const starts = Array.from({ length: Math.min(HEADER_ROWS, rows.length - k) }, (_, n) => ({ at: k + n, h: header(rows, k + n) }))
-      const { at, h } = starts.reduce((a, b) => (count(b.h) > count(a.h) ? b : a))
-      if (h && starts[0].h) { tables.push({ at, ...h }); k = h.next - 1 }
+      const { at, h } = starts.reduce((a, b) => (count(b.h) > count(a.h) || (count(b.h) === count(a.h) && titled(b.h) > titled(a.h)) ? b : a))
+      if (h && starts[0].h) { const whole = unitRow(h, rows); tables.push({ at, ...whole }); k = whole.next - 1 }
     }
     tables.forEach((t, n) => {
-      const before = rows.slice(n ? tables[n - 1].next : 0, t.at + 1), after = rows.slice(t.next, tables[n + 1]?.at)
+      const before = rows.slice(n ? tables[n - 1].next : 0, t.at + 1), below = rows.slice(t.next, tables[n + 1]?.at)
+      // What stands under "borehole terminated at" is a page number or a caption.
+      const end = t.columns.some((c) => c.field === 'bore') ? -1 : below.findIndex((r) => END.test(r.map((c) => c.text).join(' ')))
+      const after = end > 0 ? below.slice(0, end) : below
       const page = after.some((r) => r[0]?.y !== undefined)
       const data = joinWords(t.columns, after).map((cells) => rowOf(t.columns, cells))
       const groups = new Map<string, Row[]>()
@@ -346,7 +385,7 @@ export function readBores(pages: Page[]): Read[] {
       for (const [key, mine] of groups) {
         if (!real(mine, page)) continue
         const title = key ? (/^\d+$/.test(key) ? `BH-${key}` : key) : nameIn(before) || nameIn([[{ text: sheet, x0: 0, x1: 1 }]])
-        const water = groups.size > 1 ? '' : waterIn(before) || waterIn(after)
+        const water = groups.size > 1 ? '' : waterIn(before) || waterIn(below)
         const last = found.find((f) => page && title && f.name === title), depth = (r: Row | undefined) => r?.to ?? r?.depth ?? null
         const [end, first] = [depth(last?.rows.findLast((r) => depth(r) !== null)), depth(mine.find((r) => depth(r) !== null))]
         if (last && end !== null && first !== null && first > end) { last.rows.push({ ...mine[0], go: true }, ...mine.slice(1)); last.water ||= water }
@@ -355,7 +394,14 @@ export function readBores(pages: Page[]): Read[] {
     })
   }
   const waters = waterList(pages)
-  const out = found.flatMap((f) => boreOf(f.name.slice(0, 40), f.water || (waters.get(f.name) ?? ''), f.columns, f.rows) ?? [])
+  const read = found.flatMap((f) => boreOf(f.name.slice(0, 40), f.water || (waters.get(f.name) ?? ''), f.columns, f.rows) ?? [])
+  // Reports print a borehole as a log and again in a summary. The one that says more counts.
+  const says = (r: Read) => r.bore.layers.split(/[;,\n]/).filter((v) => v.trim()).length / Math.max(r.said.length, 1)
+  const out = read.filter((r, k) => !r.bore.name || !read.some((o, j) => j !== k && o.bore.name === r.bore.name && (says(o) > says(r) || (says(o) === says(r) && j < k))))
+  for (const r of out) {
+    const twin = read.find((o) => o !== r && o.bore.name !== '' && o.bore.name === r.bore.name)
+    if (twin) { r.bore.water ||= twin.bore.water; r.notes.push(`${r.bore.name} stands in the file more than once. The table that says the most is used.`) }
+  }
   if (out.length > MOST_BORES) out[0].notes.unshift(`The file has ${out.length} boreholes. The app takes the first ${MOST_BORES}.`)
   return out.slice(0, MOST_BORES)
 }

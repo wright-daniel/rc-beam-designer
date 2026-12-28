@@ -151,3 +151,21 @@ def test_the_reasons_follow_the_soil():
 def test_the_api_takes_old_and_new_layers():
     got = BuildingInput(**{**BASE, "layers": SANDS, "bores": [{"name": "B", "layers": CLAYS}]}).model_dump()
     assert len(got["layers"][0]) == 6 and len(got["bores"][0]["layers"][0]) == 7
+
+
+def test_how_far_to_bore():
+    """IS 1892:2021 Table 2 and Cl. 5.6.3.2."""
+    lines = lambda **k: " ".join(run(**k)["loads"]["groundView"]["lines"])  # noqa: E731
+    small = lines(floors=2, foot="single")
+    assert "at least 1 borehole," in small and "IS 1892:2021" in small
+    assert "at least 2 boreholes" in lines(floors=3, foot="single")
+    shallow = lines(floors=3, layers=[[4, "sand", 30, None, None, 19]], foot="single")
+    assert "You gave 1 borehole." in shallow and "Borehole 1 stops at 4 m" in shallow
+    assert "stops at" not in lines(floors=3, layers=[[4, "sand", 30, None, None, 19], [6, "rock"]], foot="single")
+    deep = lines(floors=3, layers=[[12, "sand", 30, None, None, 19]], foot="pile", pileDia=450, pileLength=12)
+    assert "piles like these" in deep and "about 18 m" in deep  # 1.5 deep, 12 long and 5 more
+
+
+def test_a_raft_on_soft_clay_may_sink_125_mm():
+    """IS 1904:2021 Table 1; it was 100 in the edition of 1986."""
+    assert run(layers=CLAYS, water=2, foot="raft")["loads"]["settle"]["limit"] == 125

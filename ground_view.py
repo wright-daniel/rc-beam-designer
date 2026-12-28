@@ -16,6 +16,10 @@ each of them.
 - Soil class (IS 1893 Part 1:2016 Cl. 6.4.2.1 and Table 4): the average of the
   corrected N over the upper 30 m: over 30 hard, 10 to 30 medium, under 10
   soft. Rock counts as 50. The borehole must reach 30 m or rock.
+- How far to bore (IS 1892:2021 Cl. 5.6.2 and 5.6.3): one borehole in the middle
+  for one or two floors, at least two and none further apart than 50 m for more,
+  three for over 50 m of height. Down to two widths of the largest footing below
+  it, one width of a raft (6 m at least), 5 m or five diameters under a pile.
 - Liquid sand (IS 1893 Table 1 note 4): under water, the corrected N should be
   at least 15 down to 5 m and 25 from 10 m in zones III to V; 10 and 20 in II.
 """
@@ -106,6 +110,32 @@ def _firm(known, deep: float) -> dict[str, Any] | None:
     return next((r for r in known if r["bottom"] > deep and (r["kind"] == "rock" or (r["n"] or 0) >= FIRM or (r["cu"] or 0) >= 100)), None)
 
 
+def _probe(b, r, bores, feet) -> list[str]:
+    """How many boreholes this building asks for and how deep, beside what there is."""
+    if not feet:
+        return []
+    across, down, storeys = sum(b["xs"]), sum(b["ys"]), b["floors"]
+    along = lambda side: math.ceil(side / 50) + 1 if side > 50 else 1  # noqa: E731
+    count = 3 if sum({int(s): h for s, h in b.get("heights") or []}.get(s, b["storeyHeight"]) for s in range(1, int(storeys) + 1)) > 50 else 1 if storeys <= 2 else max(2, along(across) * along(down))
+    deep = r["footDepth"]
+    if "n" in feet[0]:
+        reach, under = max(deep + f["length"] + max(5.0, 5 * f["dia"]) for f in feet), "piles like these"
+    elif feet[0]["slab"]:
+        reach, under = deep + max(6.0, min(feet[0]["size"])), "one slab"
+    else:
+        reach, under = deep + 2 * max(min(f["size"]) for f in feet), "footings like these"
+    asks = f"at least {count} borehole{'s' if count > 1 else ''}, about {math.ceil(reach)} m deep for {under} (IS 1892:2021)"
+    if not bores:
+        return [f"When you order a soil test, ask for {asks}."]
+    out = []
+    if len(bores) < count:
+        out.append(f"You gave {len(bores)} borehole{'s' if len(bores) > 1 else ''}. This building asks for {asks}.")
+    short = [o for o in bores if o["rows"][-1]["kind"] != "rock" and o["rows"][-1]["bottom"] < reach - 0.05]
+    if short:
+        out.append(f"{' and '.join(o['name'] for o in short[:3])} {'stops' if len(short) == 1 else 'stop'} at {min(o['rows'][-1]['bottom'] for o in short):g} m. For {under} IS 1892:2021 asks for about {reach:.0f} m, or down to rock.")
+    return out
+
+
 def _differ(bores, deep) -> list[str]:
     if len(bores) < 2:
         return []
@@ -159,7 +189,8 @@ def _options(b, r, bores, differ) -> list[dict[str, Any]]:
     return [{"kind": k, "look": look, "why": why} for k, look, why in out]
 
 
-def view(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
+def view(b: dict[str, Any], r: dict[str, Any], feet: list[dict[str, Any]] = ()) -> dict[str, Any]:
+    """feet: the footings as designed, from settle.py."""
     bores, water, deep = borehole.every(b), borehole.highest(b), r["footDepth"]
     differ = _differ(bores, deep)
     lines = []
@@ -172,6 +203,7 @@ def view(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
                      + (f"; firm soil starts at {firm['top']:g} m." if firm and firm is not here else "." if firm else "; no firm soil was found below."))
     if bores and water is not None:
         lines.append(f"Ground water at {water:g} m" + (", above the underside of the footings." if water < deep else "."))
+    lines += _probe(b, r, bores, feet)
     derived = [{"name": o["name"], "layers": [{"n": n, "nq": round(borehole._bearing(x["phi"])[0], 1) if x["phi"] is not None else None, "ny": round(borehole._bearing(x["phi"])[1], 1) if x["phi"] is not None else None}
                                               for x, n in zip(o["rows"], corrected(o["rows"], water))]} for o in bores]
     return {"lines": lines, "differ": differ, "site": site(b), "options": _options(b, r, bores, differ), "derived": derived}

@@ -238,6 +238,4 @@ def warnings(known: list[dict[str, Any]], deep: float) -> list[str]:
         soft = next((r for r in known if r["top"] >= here["bottom"] - 1e-9 and r["top"] < deep + 5 and r["kind"] in WEAK and here["kind"] not in WEAK), None)
         if soft:
             out.append(f"Weaker soil ({KINDS[soft['kind']].lower()}) starts at {soft['top']:g} m, under the footings. The safe bearing capacity in the report must allow for it.")
-    if known[-1]["kind"] != "rock" and known[-1]["bottom"] < deep + 5:
-        out.append(f"The borehole goes only {known[-1]['bottom'] - deep:.1f} m below the footings. IS 1892 asks for about one and a half times the width of the foundation.")
     return out

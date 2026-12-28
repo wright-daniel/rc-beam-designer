@@ -25,7 +25,7 @@ wherever it says "exact". It then counts as met.
 - Leaning (P-delta): the stability index of IS 456 Annex E-2. Over 0.04 the columns
   count as swaying and frame.py raises the sideways forces by 1 / (1 - Q).
   Over 0.2 that sum is no longer good enough.
-- Sliding and falling over: safety 1.5 (IS 1904:1986 Cl. 17.1.1 and 17.2),
+- Sliding and falling over: safety 1.5 (IS 1904:2021 Cl. 17.1.1 and 17.1.2),
   with the friction of stand.py for the kind of soil, assumed, and no help from
   the earth beside the footings. Each footing by itself is in stand.py.
 
@@ -187,7 +187,7 @@ def _stands(r, sway, size, deep, mu) -> list[dict[str, str]]:
     first = _row("Sliding", "ok" if min(slide) >= SAFE or piled else "look", "The piles hold it sideways; they are checked one by one." if piled else
                  f"{min(slide):.1f} times safe with a friction of {mu:g} on the soil (assumed). At least {SAFE:g} is asked.", "IS 1904 Cl. 17.1.1",
                  "Deeper footings or beams in the ground help, because the earth beside them then holds too. That help is not counted here.")
-    return [first, _row("Falling over", "ok" if min(fall) >= SAFE else "bad", f"{min(fall):.1f} times safe. At least {SAFE:g} is asked.", "IS 1904 Cl. 17.2", "The building is too narrow for its height. Make the plan wider.")]
+    return [first, _row("Falling over", "ok" if min(fall) >= SAFE else "bad", f"{min(fall):.1f} times safe. At least {SAFE:g} is asked.", "IS 1904 Cl. 17.1.2", "The building is too narrow for its height. Make the plan wider.")]
 
 
 def look(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]], heights: dict[tuple[int, int], int]) -> list[dict[str, str]]:

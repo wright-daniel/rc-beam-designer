@@ -26,8 +26,8 @@ How much a building sinks, estimated from the layers of a borehole
   soil, what the clay holds by friction presses from a third of the clay above
   that soil, and the whole load on top of it. The pile itself is squeezed too. For one pile alone
   Vesic (1977) is worked out too, and the larger one counts.
-- Limits: IS 1904:1986 Table 1 for concrete frames. Separate footings 50 mm on
-  sand and hard clay, 75 mm on plastic clay; rafts 75 and 100 mm. Two columns
+- Limits: IS 1904:2021 Table 1 for concrete frames. Separate footings 50 mm on
+  sand and hard clay, 75 mm on plastic clay; rafts 75 and 125 mm. Two columns
   beside each other: 0.0015 of the gap between them; too much only if both ends
   of the range say so, open if one does.
 
@@ -211,7 +211,7 @@ def building(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
     for f in feet:
         tried = [{**_sink(f, feet, o["rows"], water, r["footDepth"], b.get("fck") or 25), "bore": o["name"]} for o in bores]
         worst = max(tried, key=lambda x: x["high"])
-        limit = (100 if worst["plastic"] else 75) if f["slab"] else 75 if worst["plastic"] else 50
+        limit = (125 if worst["plastic"] else 75) if f["slab"] else 75 if worst["plastic"] else 50
         out["feet"].append({"id": f["id"], "low": round(worst["low"]), "high": round(worst["high"]), "limit": limit, "bore": worst["bore"], "later": round(worst["later"])})
         for one in tried:
             out["missing"] += _say(one["missing"], one["bore"])
@@ -246,7 +246,7 @@ def building(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]]) 
     over = top["high"] > top["limit"] or (uneven and out["apart"]["sure"])
     out["state"] = "over" if over else "open" if out["missing"] else "ok"
     about = f"{top['low']} to {top['high']} mm" if top["high"] > top["low"] else f"{top['high']} mm"
-    text = f"Estimated from the soil layers: {'at least ' if known_short else ''}{about}" + (f" at {top['id'].split('/')[0]}" if len(feet) > 1 else "") + f". IS 1904 allows about {top['limit']} mm here."
+    text = f"Estimated from the soil layers: {'at least ' if known_short else ''}{about}" + (f" at {top['id'].split('/')[0]}" if len(feet) > 1 else "") + f". IS 1904:2021 allows about {top['limit']} mm here."
     if out["apart"]:
         d = out["apart"]
         text += f" Columns {d['a']} and {d['b']} may sink {d['mm']} mm differently; about {d['limit']:g} mm is allowed."

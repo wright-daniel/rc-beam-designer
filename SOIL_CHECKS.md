@@ -1,20 +1,22 @@
 # Soil, settlement and foundation calculations: what is worked out, and from what
 
-Checked on 25 December 2026 against the printed standards at law.resource.org. "To confirm" is work for a soil engineer.
+Checked on 25 December 2026 against the printed standards at law.resource.org, and on 28 December 2026 against IS 6403:1981 with amendments 1 and 2, IS 1904:2021 and IS 1892:2021. "To confirm" is work for a soil engineer.
 
 | Calculation | File | Source and edition | Status |
 |---|---|---|---|
-| Safe soil pressure from the layers | `bearing.py` | IS 6403:1981 Cl. 5.1 to 5.3, Tables 1 to 3, Fig. 1; IS 1904:1986 for sinking | Formulas and tables read from the printed page, tested by hand sums |
+| Safe soil pressure from the layers | `bearing.py` | IS 6403:1981 Cl. 5.1 to 5.3, Tables 1 to 3, Fig. 1; IS 1904:2021 for sinking | Formulas and tables read from the printed page, tested by hand sums |
 | Strength of silt that sticks | `bearing.py` | IS 6403:1981 Table 1 with cohesion and friction together, when a layer has both | Compared with two real soil reports: the app gives 10 to 31% less |
 | Safety factor 3 on that strength | `bearing.py` | IS 6403 asks for "a suitable factor" and gives no number | To confirm; 2.5 to 3 is usual |
 | Local failure mixed in from 36 down to 28 degrees | `bearing.py` | IS 6403 Table 3 mixes by density; the angles are the borders in its Fig. 1 | To confirm |
 | Friction angle for N 4 to 10 | `bearing.py` | Fig. 1 starts at N = 10; the line is carried on to 28 degrees at N = 4 | To confirm |
-| Weaker layer below | `bearing.py` | Load spread 2 down to 1 out, then the lower layer as a larger footing. The chart of IS 6403 for two clays (Fig. 3) is not used | To confirm |
-| Assumed soil strength without any data | `building.py` | Table of an older edition of IS 1904. The 1986 edition has no such table and asks for a calculation (Cl. 18.1) | Always shown as assumed |
+| Weaker layer below | `bearing.py` | Load spread 2 down to 1 out, then the lower layer as a larger footing. Compared with the chart of IS 6403 for two clays (Fig. 3) | Gives 15 to 50% less than the chart for strips on softer clay below |
+| Assumed soil strength without any data | `building.py` | Table of an older edition of IS 1904. The 1986 and 2021 editions have no such table and ask for a calculation | Always shown as assumed |
 | Corrected N | `ground_view.py` | IS 2131:1981 | Checked |
 | Sinking, sand | `settle.py` | IS 8009 (Part 1):1976 Fig. 9; Bowles; Burland and Burbidge | Fig. 9 checked, the other two to confirm |
 | Sinking, clay | `settle.py` | IS 8009 (Part 1):1976 Cl. 9.2.2.3; at once with E = 300 cu | The second part to confirm |
-| Limits of sinking | `settle.py` | IS 1904:1986 Table 1 | Checked |
+| Limits of sinking | `settle.py` | IS 1904:2021 Table 1, concrete structures: separate footings 50 mm on sand and hard clay, 75 mm on plastic clay; rafts 75 and 125 mm | Checked. For many-storey frames with infill walls the table allows 60 mm and 1 in 500; the app keeps the stricter 50 mm and 1 in 667 |
+| Load for sinking | `settle.py` | The steady dead and live load. IS 1904:2021 Cl. 15.3.3 can be read as asking for wind or earthquake too on sand | To confirm |
+| How many boreholes and how deep | `ground_view.py` | IS 1892:2021 Table 2 and Cl. 5.6.3.2, the lower end of each range | Checked |
 | Pile strength | `borehole.py` | IS 2911 (Part 1/Sec 2):2010 Annex B | Checked |
 | Pile group sinking | `settle.py` | IS 8009 (Part 2):1980 Fig. 1 | Checked |
 | Footing pressure, bending, shear, punching | `footing_*.py`, `raft.py` | IS 456:2000 Cl. 34 and 31.6 | Hand sums in the tests |
@@ -33,6 +35,22 @@ Checked on 25 December 2026 against the printed standards at law.resource.org. "
 - Swelling clay, sand that turns liquid (only a warning), and slopes.
 - The soil between two boreholes: the worst borehole counts for every footing.
 
+- Footings and pits of the neighbours. IS 1904:2021 Cl. 14 wants a clear gap as wide as the wider footing, or a study of the effect.
+- Footings at different levels beside each other (Cl. 8.1).
+
+## Compared with real soil reports
+
+The safe strength from the layers was set beside what the engineers worked out in five reports. Net values in kN/m², with the water where the report has it or at the ground:
+
+| Ground | Report, by strength | App, by strength | Advised in the report |
+|---|---|---|---|
+| Two reports on silt and clay | | 10 to 31% less | |
+| Dense sand, footing 2 m, two boreholes | 565 and 703 | 274 to 580 and 215 to 461, by where the water is | 150 |
+| Medium stiff clay, strip 1.5 m | 128 (factor 2.5) | 87 (factor 3, no gain for depth) | piles or a strip |
+| Very stiff clay, footing 1 to 2 m | 374 (factor 2.5) | 288 (factor 3) | 220 |
+
+So the app stays under the worked strength of the reports, but an engineer can still advise less than both, for reasons that the layers do not show.
+
 ## Tests that are still wanted
 
 A plate load test, and the same building in an established program.
@@ -43,5 +61,5 @@ A plate load test, and the same building in an established program.
 |---|---|---|---|
 | Soft and weak floor, weight, steps, inner corners | `whole.py` | IS 1893 (Part 1):2016 Tables 5 and 6, amendments 1 and 2 | Read from the print |
 | Leaning (P-delta) | `frame.py` | Stability index of IS 456 Annex E-2; forces times 1 / (1 - Q) above 0.04 | The factor is common practice, to confirm |
-| Sliding and falling over | `whole.py` | IS 1904:1986 Cl. 17 | Checked; friction 0.4 is assumed |
-| Uneven sinking | `settle.py` | IS 1904:1986 Table 1 | Checked |
+| Sliding and falling over | `whole.py` | IS 1904:2021 Cl. 17 | Checked; friction 0.4 is assumed |
+| Uneven sinking | `settle.py` | IS 1904:2021 Table 1 | Checked |

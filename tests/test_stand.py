@@ -1,4 +1,4 @@
-"""Sliding, tipping and lifting of the footings (stand.py), IS 1904:1986 Cl. 17."""
+"""Sliding, tipping and lifting of the footings (stand.py), IS 1904:2021 Cl. 17."""
 
 import pytest
 

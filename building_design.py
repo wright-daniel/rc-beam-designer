@@ -1468,7 +1468,7 @@ def design(b: dict[str, Any], seconds: float | None = None, clock: Clock | None 
     _pits(r, parts)
     _levels(r, parts)
     r["settle"] = settle.building(b, r, parts)
-    r["groundView"] = ground_view.view(b, r)
+    r["groundView"] = ground_view.view(b, r, settle._feet(r, parts))
     r["bearing"] = bearing.building(b, r, parts)
     r["whole"] = whole.look(b, r, parts, building._heights(b))
     r["basis"] = basis.look(b, r)
