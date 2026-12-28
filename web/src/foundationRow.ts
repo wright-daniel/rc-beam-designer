@@ -29,3 +29,49 @@ export function rowOf(kind: Kind, d: BuildingDesign, cost: number): Row {
       : slab ? ['Worked out as a stiff slab. An engineer should confirm it with a plate analysis.'] : [],
   }
 }
+
+export const passes = (r: Row) => !r.bad && r.settle !== 'over'
+/** The cheapest kind that passes. */
+export const bestOf = (rows: Row[]) => rows.filter(passes).reduce<Row | null>((a, b) => (!a || b.cost < a.cost ? b : a), null)
+
+/** Why a kind is first choice here, or why it is not. */
+export function verdict(r: Row, best: Row | null): string {
+  if (!passes(r)) {
+    const why = [r.touch ? `${r.touch} of the footings touch or overlap` : '', r.soft ? `${r.soft === 1 && r.count === 1 ? 'it presses' : `${r.soft} press`} too hard on the soil` : '', r.settle === 'over' ? 'it sinks too much or too unevenly' : '',
+      r.bad && !r.touch && !r.soft ? `${r.bad} of ${r.count} do not pass their checks` : ''].filter(Boolean)
+    return `Not possible as it is: ${why.join(', and ')}.`
+  }
+  const unsure = r.settle === 'ok' ? '' : r.settle === 'none' ? ' How much it sinks is not known.' : ' How much it sinks is not certain.'
+  if (r === best || !best) return `Passes all its checks and costs the least of the kinds that do.${unsure}`
+  return `Passes too, but costs ₹${Math.round(r.cost - best.cost).toLocaleString('en-IN')} more.${unsure}`
+}
+
+export interface Compared { rows: Row[]; /** Kinds left out, and why. */ left: string[] }
+/** Designs the whole building with every kind of foundation that makes sense here. */
+export async function compareKinds({ now, chosen, settlement, design, cost, step }: {
+  now: BuildingDesign | null; chosen: string; settlement: string
+  design: (foot: Kind) => Promise<BuildingDesign | null>; cost: (d: BuildingDesign) => number; step?: (busy: Kind, rows: Row[]) => void
+}): Promise<Compared> {
+  const rows: Row[] = [], left: string[] = []
+  const same = (a: Row, b: Row) => a.units === b.units && Math.abs(a.concrete - b.concrete) < 0.05 && Math.abs(a.steel - b.steel) < 1
+  const run = async (kind: Kind) => {
+    step?.(kind, [...rows])
+    const d = await design(kind).catch(() => null)
+    if (!d?.loads.quantities) return null
+    const row = rowOf(kind, d, cost(d))
+    if (kind === 'raft' && !d.parts.some((p) => p.shape)) { left.push('A raft cannot be worked out for this plan.'); return null }
+    if (kind === 'auto' && d.parts.some((p) => p.shape)) return null // the raft, which has its own row
+    if (!rows.some((r) => same(r, row))) rows.push(row)
+    return row
+  }
+  if (!now?.loads.lifts.some((l) => l.core)) {
+    const single = await run('single')
+    if (single && !passes(single)) { await run('auto'); await run('x'); await run('y') } else left.push('Shared footings are not needed: separate ones pass and do not touch.')
+  } else left.push('Separate and shared footings are left out: the concrete lift walls need one slab to stand on.')
+  await run('raft')
+  const pile = now?.loads.groundView?.options.find((o) => o.kind === 'pile')
+  if (pile?.why.startsWith('Rock')) left.push('Piles are left out: rock carries footings well.')
+  else if (pile?.look || Number(settlement) > 50 || chosen === 'pile' || chosen === 'aim' || !rows.some(passes)) await run('pile')
+  else left.push('Piles are left out: a cheaper foundation passes on this soil.')
+  return { rows, left }
+}

@@ -151,11 +151,17 @@ def _differ(bores, deep) -> list[str]:
     return out
 
 
+def cover(b: dict[str, Any], r: dict[str, Any]) -> float:
+    """Share of the ground under the building that footings need."""
+    gone = [list(o)[:3] for o in b.get("off") or []]
+    ground = sum(b["xs"][i] * b["ys"][j] for i in range(len(b["xs"])) for j in range(len(b["ys"])) if [i, j, 1] not in gone)
+    return (r["total"]["dead"] + r["total"]["live"]) / r["ground"]["sbc"] / ground
+
+
 def _options(b, r, bores, differ) -> list[dict[str, Any]]:
     """Kinds of foundation, whether each is worth looking at, and why."""
-    deep, sbc, load = r["footDepth"], r["ground"]["sbc"], r["total"]["dead"] + r["total"]["live"]
-    ground = sum(b["xs"][i] * b["ys"][j] for i in range(len(b["xs"])) for j in range(len(b["ys"])) if [i, j, 1] not in [list(o)[:3] for o in b.get("off") or []])
-    cover = load / sbc / ground
+    deep, sbc = r["footDepth"], r["ground"]["sbc"]
+    part = cover(b, r)
     here = [h for o in bores if (h := borehole.at(o["rows"], deep))]
     fill = any(h["kind"] == "fill" for h in here) or (not bores and b.get("soilKind") == "fill")
     rock = all(h["kind"] == "rock" for h in here) if here else b.get("soilKind") == "rock"
@@ -164,7 +170,7 @@ def _options(b, r, bores, differ) -> list[dict[str, Any]]:
     deeper = len(firm) == len(bores) and bool(bores) and all(f["top"] > deep + 1 for f in firm)
     walls = any(one.get("core") for one in r["lifts"])
     sinks = r.get("settle", {}).get("state") == "over"
-    share = f"At {sbc:g} kN/m² the footings need about {100 * cover:.0f}% of the ground under the building"
+    share = f"At {sbc:g} kN/m² the footings need about {100 * part:.0f}% of the ground under the building"
     out = []
     if walls:
         out.append(("single", False, "The concrete lift walls need one slab to stand on."))
@@ -173,16 +179,16 @@ def _options(b, r, bores, differ) -> list[dict[str, Any]]:
         out.append(("single", False, f"There is filled ground at {deep:g} m. Footings must stand on natural soil."))
         out.append(("shared", False, f"There is filled ground at {deep:g} m."))
     else:
-        out.append(("single", cover < 0.8, share + (", so there is room for separate ones." if cover < 0.5 else ", so some may touch." if cover < 0.8 else ", so they would touch.") + (" " + weak[0] if weak else "")))
-        out.append(("shared", 0.5 <= cover < 0.9, "Joining the footings that touch can help." if 0.5 <= cover < 0.9 else "Only needed where two columns stand so close that their footings touch." if cover < 0.5 else "Too much of the ground is needed; one slab is simpler."))
-    raft = [t for t, on in (("the lift walls need it", walls), ("the footings need more than half of the ground", cover > 0.5), ("weaker soil lies under the footings, and a slab spreads the load", bool(weak)),
+        out.append(("single", part < 0.8, share + (", so there is room for separate ones." if part < 0.5 else ", so some may touch." if part < 0.8 else ", so they would touch.") + (" " + weak[0] if weak else "")))
+        out.append(("shared", 0.5 <= part < 0.9, "Joining the footings that touch can help." if 0.5 <= part < 0.9 else "Only needed where two columns stand so close that their footings touch." if part < 0.5 else "Too much of the ground is needed; one slab is simpler."))
+    raft = [t for t, on in (("the lift walls need it", walls), ("the footings need more than half of the ground", part > 0.5), ("weaker soil lies under the footings, and a slab spreads the load", bool(weak)),
                             ("the boreholes differ, and a slab evens out the sinking", bool(differ)), ("the footings chosen now sink too much", sinks)) if on]
     out.append(("raft", bool(raft) and not (fill and not walls), f"Look at it because {'; '.join(raft)}." if raft and not (fill and not walls) else "Filled ground cannot carry a slab either." if fill else "Nothing here asks for one slab: it usually costs more."))
     if rock:
         out.append(("pile", False, "Rock carries footings well."))
     else:
         top = max((f["top"] for f in firm), default=0)
-        need = [t for t, on in (("there is filled ground under the footings", fill), ("the footings need most of the ground", cover > 0.8), ("the footings chosen now sink too much", sinks), ("weaker soil lies under the footings", bool(weak))) if on]
+        need = [t for t, on in (("there is filled ground under the footings", fill), ("the footings need most of the ground", part > 0.8), ("the footings chosen now sink too much", sinks), ("weaker soil lies under the footings", bool(weak))) if on]
         why = f"Look at them because {'; '.join(need)}." if need else "Shallow foundations look possible here, and piles usually cost more."
         why += f" Firm soil starts at about {top:g} m." if deeper else " The boreholes found no firm soil deeper down, so the piles would work mostly by friction." if bores and need and not firm else " No borehole shows what lies deeper." if not bores and need else ""
         out.append(("pile", bool(need), why))

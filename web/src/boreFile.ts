@@ -11,7 +11,7 @@ import type { Bore, Layer } from './layers'
 export interface Cell { text: string; x0: number; x1: number; y?: number; h?: number; up?: boolean }
 export interface Page { name: string; rows: Cell[][] }
 /** A borehole as read. said: the words of the report for each layer. */
-export interface Read { bore: Bore; said: string[]; notes: string[] }
+export interface Read { bore: Bore; said: string[]; notes: string[]; /** Pages of the file with its table, from 1, or the name of the sheet. */ pages?: number[]; sheet?: string }
 
 type Field = 'bore' | 'from' | 'to' | 'depth' | 'thick' | 'soil' | 'symbol' | 'n' | 'cu' | 'phi' | 'unit' | 'mv'
 const MOST_LAYERS = 20, MOST_BORES = 20, HEADER_ROWS = 6
@@ -361,8 +361,8 @@ function real(rows: Row[], page: boolean): boolean {
 
 /** Every borehole that the pages of a file show. */
 export function readBores(pages: Page[]): Read[] {
-  const found: { name: string; water: string; columns: Column[]; rows: Row[] }[] = []
-  for (const { name: sheet, rows } of pages) {
+  const found: { name: string; water: string; columns: Column[]; rows: Row[]; pages: number[]; sheet: string }[] = []
+  for (const [at0, { name: sheet, rows }] of pages.entries()) {
     const tables: { at: number; next: number; columns: Column[] }[] = []
     for (let k = 0; k < rows.length; k++) {
       // A heading above the table can look like a title, so the start with the most columns counts.
@@ -388,13 +388,13 @@ export function readBores(pages: Page[]): Read[] {
         const water = groups.size > 1 ? '' : waterIn(before) || waterIn(below)
         const last = found.find((f) => page && title && f.name === title), depth = (r: Row | undefined) => r?.to ?? r?.depth ?? null
         const [end, first] = [depth(last?.rows.findLast((r) => depth(r) !== null)), depth(mine.find((r) => depth(r) !== null))]
-        if (last && end !== null && first !== null && first > end) { last.rows.push({ ...mine[0], go: true }, ...mine.slice(1)); last.water ||= water }
-        else found.push({ name: title, water, columns: t.columns, rows: mine })
+        if (last && end !== null && first !== null && first > end) { last.rows.push({ ...mine[0], go: true }, ...mine.slice(1)); last.water ||= water; last.pages.push(at0 + 1) }
+        else found.push({ name: title, water, columns: t.columns, rows: mine, pages: [at0 + 1], sheet })
       }
     })
   }
   const waters = waterList(pages)
-  const read = found.flatMap((f) => boreOf(f.name.slice(0, 40), f.water || (waters.get(f.name) ?? ''), f.columns, f.rows) ?? [])
+  const read = found.flatMap((f) => { const r = boreOf(f.name.slice(0, 40), f.water || (waters.get(f.name) ?? ''), f.columns, f.rows); return r ? [{ ...r, pages: [...new Set(f.pages)], sheet: f.sheet }] : [] })
   // Reports print a borehole as a log and again in a summary. The one that says more counts.
   const says = (r: Read) => r.bore.layers.split(/[;,\n]/).filter((v) => v.trim()).length / Math.max(r.said.length, 1)
   const out = read.filter((r, k) => !r.bore.name || !read.some((o, j) => j !== k && o.bore.name === r.bore.name && (says(o) > says(r) || (says(o) === says(r) && j < k))))
@@ -612,6 +612,10 @@ export async function readFile(file: File): Promise<{ got: Read[]; report?: Repo
     throw e instanceof Unreadable ? e : new Unreadable('The app could not open this file. It may be damaged or locked with a password.')
   }
   const got = readBores(pages)
+  for (const r of got) {
+    const at = kind === 'pdf' ? `, page ${pageList(r.pages ?? [])}` : r.sheet ? `, sheet ${r.sheet}` : ''
+    r.bore = { ...r.bore, file: `${file.name.slice(0, 60)}${at}`, read: r.bore.layers }
+  }
   if (got.length) return { got, report }
   const none = 'No table of layers was found. It needs a row of titles with a depth and a soil description, and the layers below it.'
   if (!report) throw new Unreadable(none)
