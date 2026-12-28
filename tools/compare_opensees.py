@@ -16,11 +16,13 @@ It writes tests/data/opensees.json, which tests/test_against_opensees.py reads.
 
 import json
 import math
+import multiprocessing
 import pathlib
 
 import openseespy.opensees as ops
 
 import building
+import building_design
 import earthquake as quake
 import frame
 
@@ -32,6 +34,13 @@ BUILDINGS = {
     "Columns 230 x 450 and 600 x 300, tall ground floor, zone IV": {**HOME, "xs": [4, 5], "ys": [4, 4.5], "floors": 4, "zone": "IV", "heights": [[1, 4.2]],
                                                                    "sizes": {"A1": [230, 450], "B1": [230, 450], "C1": [230, 450], "A3": [600, 300]}},
     "Hard soil, 8 floors, zone III": {**HOME, "xs": [5, 5, 5], "ys": [5, 4], "floors": 8, "zone": "III", "soil": "hard"},
+    "Upper floors set back, 5 floors, zone IV": {**HOME, "xs": [4, 4, 4], "ys": [4, 4], "floors": 5, "zone": "IV", "off": [[2, 0, 2], [2, 1, 2]]},
+    "U shape, 3 floors, zone V": {**HOME, "xs": [4, 3.5, 4], "ys": [4, 4, 4], "floors": 3, "zone": "V", "off": [[1, 1], [1, 2]]},
+    "Offices with long spans, 4 floors, zone III": {**HOME, "xs": [6, 6], "ys": [6, 5], "floors": 4, "zone": "III", "use": "office"},
+    "House, 2 floors, zone III": {**HOME, "xs": [3.5, 4], "ys": [3, 4.5], "floors": 2, "zone": "III"},
+    "Light walls, 10 floors, zone III": {**HOME, "xs": [4.5, 4.5, 4.5], "ys": [4.5, 4.5, 4.5], "floors": 10, "zone": "III", "walls": "block"},
+    "Every storey its own height, soft soil, zone IV": {**HOME, "xs": [4, 4.5], "ys": [4, 4], "floors": 4, "zone": "IV", "soil": "soft", "heights": [[1, 4], [2, 3.4], [4, 2.8]]},
+    "L shape in the mildest zone, 3 floors, zone II": {**HOME, "xs": [4.5, 5, 4], "ys": [4.5, 4, 5], "floors": 3, "zone": "II", "off": [[2, 1], [2, 2]]},
 }
 FACES = 1e-4  # torsion of the beams and columns is left out in frame.py, so it is next to nothing here
 
@@ -212,7 +221,8 @@ def compare(b):
         # The least push of Cl. 7.6, worked out again from the total weight.
         length = model.x[-1] if d == "x" else model.y[-1]
         t = min(0.075 * h ** 0.75, 0.09 * h / math.sqrt(length))
-        ah = max(quake.ZONE_FACTOR[b["zone"]] / 2 * r["importance"] / 5 * quake.spectrum(t, b["soil"]), quake.MIN_PERCENT[b["zone"]] / 100)
+        less = quake.RESPONSE_REDUCTION if b["zone"] != "II" else 3.0  # an ordinary frame there
+        ah = max(quake.ZONE_FACTOR[b["zone"]] / 2 * r["importance"] / less * quake.spectrum(t, b["soil"]), quake.MIN_PERCENT[b["zone"]] / 100)
         total = sum(model.weight)
         squares = [w * z * z for w, z in zip(model.weight, model.z[1:])]
         base[d] = {"static": ah * total, "push": [ah * total * s / sum(squares) for s in squares]}
@@ -278,13 +288,14 @@ def steady(b, r):
     """Dead and live load: hogging at the faces and sagging of every span, live load where it is worst. Full sections.
     Columns that do not shorten, all weight put on the finished frame at once, and floor by floor: with floors that cannot move sideways, as in the
     app, and with floors that are free to lean, as an uneven building does a little under its own weight."""
-    out = {}
+    out: dict = {}
     shorten, ways = frame._shorten, frame._dead_ways
     frame._shorten = lambda *a: {name: dict.fromkeys(shorten(*a)["dead"], 0.0) for name in ("dead", "live")}
     held = frame.analyse(b, r, apart=True)
     frame._shorten, frame._dead_ways = shorten, lambda s: [{**s, "dead": s["sunk"]}]
     sunk = frame.analyse(b, r, apart=True)
     frame._dead_ways = ways
+    bars = {p["id"]: p["holds"] for p in building_design.design(b)["parts"] if p["kind"] == "beam"}
     for name, stiff in (("steady", False), ("steadyNoShortening", True), ("steadyFloorByFloor", False), ("steadyLeaning", False)):
         staged, stay = name in ("steadyFloorByFloor", "steadyLeaning"), int(name == "steadyFloorByFloor")
         model = Model(b, r, cracked=False, stiff_columns=stiff, held=stay)
@@ -324,6 +335,11 @@ def steady(b, r):
             spots = [(m["id"], row["level"]) for m in model.beams for row in m["levels"]]
             for what, rows in (("hogging", hogs), ("sagging", sags)):
                 out[name][what + "Design"] = pick([(safe[one][level]["steady"][what][0], o) for (one, level), (_, o) in zip(spots, rows)])
+            # What decides in the end: do the bars that the app puts there hold the bending that OpenSees finds?
+            uses = [(o / bars[one][what], one, level, what) for what, rows in (("hogging", hogs), ("sagging", sags)) for (one, level), (_, o) in zip(spots, rows)]
+            worst = max(uses)
+            out[name]["bars"] = {"places": len(uses), "short": sum(u > 1.01 for u, *_ in uses), "most": round(worst[0], 3), "at": [*worst[1:]],
+                                 "bending": {one: [round(max(o for (n, _), (_, o) in zip(spots, rows) if n == one), 2) for rows in (hogs, sags)] for one in dict.fromkeys(n for n, _ in spots)}}
     return out
 
 
@@ -339,7 +355,9 @@ def _watch(*a, **k):
 if __name__ == "__main__":
     frame._sideways = _watch
     frame.SWAY_LIMIT = 9.0  # P-delta off
-    result = {"program": f"OpenSees {ops.version()}", "buildings": {name: {"input": b, **compare(b)} for name, b in BUILDINGS.items()}}
+    with multiprocessing.get_context("fork").Pool() as pool:  # each building in a process of its own
+        found = pool.map(compare, BUILDINGS.values(), chunksize=1)
+    result = {"program": f"OpenSees {ops.version()}", "buildings": {name: {"input": b, **one} for (name, b), one in zip(BUILDINGS.items(), found)}}
     path = pathlib.Path(__file__).parent.parent / "tests" / "data" / "opensees.json"
     path.write_text(json.dumps(result, indent=1) + "\n")
     for name, one in result["buildings"].items():

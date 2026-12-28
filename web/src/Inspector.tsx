@@ -9,12 +9,10 @@ import { nearby } from './nearby'
 import { fmt } from './shared'
 import { LOOK_NAMES, lookOf, partKey } from './status'
 import type { Parts } from './status'
+import { answer, concreteOf, facts as sizeFacts, failing, judge, name, shortOf, smaller, steelOf } from './why'
+import type { Smaller } from './why'
 
 const KIND: Record<Pick['kind'], string> = { slab: 'Slab', beam: 'Beam', column: 'Column', balcony: 'Balcony', stair: 'Stair', lift: 'Lift', tank: 'Water tank', tie: 'Beam in the ground' }
-const steelOf = (d: BuildingDesign) => d.loads.quantities!.kinds.reduce((t, k) => t + k.steel.reduce((s, x) => s + x.kg, 0), 0)
-const concreteOf = (d: BuildingDesign) => d.loads.quantities!.kinds.reduce((t, k) => t + (k.kind === 'bed' ? 0 : k.concrete), 0)
-const failing = (d: BuildingDesign) => d.parts.filter((p) => p.state !== 'ok')
-const name = (p: Part) => `${p.kind} ${p.id.replace(/\/.*/, '')}`
 
 interface Tried { size: number[]; design: BuildingDesign | null }
 
@@ -82,6 +80,50 @@ function OtherSizes({ kind, id, size, auto, now, design, cost, onUse }: {
       })}
       {tried.length < sizes.length ? <p className="row-note" role="status">Checking {sizes[tried.length].join(' × ')} mm… ({tried.length + 1} of {sizes.length})</p>
         : <p className="row-note">Tap a size to compare it. Costs are for the whole building at your rates.{kind === 'column' ? ' The first number is the side across the plan, the second the side down it.' : ''}</p>}
+    </div>
+  )
+}
+
+/** Seconds after which no further size is tried. */
+const LONGEST = 120
+
+/** Why a beam or column has its size: what it carries, and what goes wrong one size smaller, found by designing the building again. */
+function WhySize({ part, size, now, design, cost }: {
+  part: Part; size: number[]; now: BuildingDesign
+  design: (id: string, size: number[], live: () => boolean) => Promise<BuildingDesign | null>; cost: (d: BuildingDesign) => number
+}) {
+  const kind = part.kind as 'beam' | 'column'
+  const [tried, setTried] = useState<Smaller[]>([])
+  const [state, setState] = useState<'busy' | 'done' | 'stopped'>(part.state === 'ok' ? 'busy' : 'done')
+  useEffect(() => {
+    if (part.state !== 'ok') return
+    let live = true
+    const until = Date.now() + LONGEST * 1000
+    void (async () => {
+      for (const s of smaller(kind, size)) {
+        const d = await design(part.id, s, () => live && Date.now() < until).catch(() => null)
+        if (!live) return
+        const seen = d && judge(now, d, kind, part.id, s, cost(d) - cost(now))
+        if (!seen) { setState('stopped'); return }
+        setTried((t) => [...t, seen])
+        if (!seen.passes) break
+      }
+      setState('done')
+    })()
+    return () => { live = false }
+    // The panel is made anew for every design, so this runs once.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const next = smaller(kind, size)[tried.length]
+  return (
+    <div className="others">
+      <h4>Why {size.join(' × ')} mm</h4>
+      <ul className="notes small">{sizeFacts(now.loads, part).map((t) => <li key={t}>{t}</li>)}</ul>
+      {part.state !== 'ok' && <p className="too-small">This size does not pass yet. {shortOf(part)} Tap Other sizes to see which ones do.</p>}
+      {tried.map((t) => <p key={t.size.join()} className={t.passes ? '' : 'too-small'}><strong>At {t.size.join(' × ')} mm:</strong> {t.text}</p>)}
+      {state === 'busy' && next && <p className="row-note" role="status">Trying {next.join(' × ')} mm on the whole building…</p>}
+      {state === 'done' && part.state === 'ok' && <p>{answer(tried, true)}</p>}
+      {state === 'stopped' && <p className="row-note">{answer(tried, false)} The next smaller size could not be checked in time.</p>}
     </div>
   )
 }
@@ -156,6 +198,7 @@ export function Inspector({ loads, design, parts, picked, level, way, following,
   onSize: (id: string, size: number[]) => void; tryOne: (id: string, size: number[], live: () => boolean) => Promise<BuildingDesign | null>; cost: (d: BuildingDesign) => number
 }) {
   const [others, setOthers] = useState(false)
+  const [why, setWhy] = useState(false)
   const beam = picked.kind === 'beam' ? loads.beams.find((b) => b.id === picked.id) : undefined
   const column = picked.kind === 'column' ? loads.columns.find((c) => c.id === picked.id) : undefined
   const balcony = picked.kind === 'balcony' ? loads.balconies.find((b) => b.id === picked.id) : undefined
@@ -181,10 +224,12 @@ export function Inspector({ loads, design, parts, picked, level, way, following,
       <dl className="shake-facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       {impact && <InQuake impact={impact} picked={picked} />}
       <div className="inspector-do">
+        {size && part && <button type="button" className="secondary" aria-pressed={why} disabled={!design} onClick={() => setWhy(!why)}>Why this size</button>}
         {size && <button type="button" className="secondary" aria-pressed={others} disabled={!design} onClick={() => setOthers(!others)}>Other sizes</button>}
         {picked.kind !== 'tie' && <button type="button" className="secondary" aria-pressed={following} onClick={() => onFollow(!following)}>Where its load goes</button>}
         <button type="button" className="secondary" onClick={onFull}>Full details</button>
       </div>
+      {why && size && part && design && <WhySize key={`${picked.kind} ${picked.id} ${size.join()}`} part={part} size={size} now={design} design={tryOne} cost={cost} />}
       {others && size && (design ? <OtherSizes key={`${picked.kind} ${picked.id} ${size.join()}`} kind={beam ? 'beam' : 'column'} id={picked.id} size={size} auto={beam ? beam.auto : [column!.auto, column!.auto]} now={design} design={tryOne} cost={cost} onUse={onSize} />
         : <p className="row-note" role="status">Checking the whole building again…</p>)}
       {following && (way ? <Way way={way} onPick={onPick} /> : <p className="row-note">This part has no load of its own to follow. Tap a slab, beam or column.</p>)}
