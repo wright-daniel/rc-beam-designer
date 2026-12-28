@@ -970,7 +970,9 @@ TIES = [(230, d) for d in range(300, 501, 50)] + [(300, d) for d in range(450, 6
 
 def tie_choices(b, span) -> list[tuple[int, int]]:
     """Usual sizes of a beam in the ground. As for other beams, short ones get wide instead of deep."""
-    deepest = max(int((span * 1000 - _least_column(True)) / 4 // 50 * 50), 250) if b["zone"] != "II" else 9999
+    deepest = max(int((span * 1000 - _least_column(True)) / 4 // 50 * 50), 300 if span >= 1.5 else 250) if b["zone"] != "II" else 9999
+    if b["zone"] != "II" and span * 1000 - _least_column(True) < 4 * 250:
+        return [(230, 250)]  # as in beam_choices
     fit = [s for s in TIES if s[1] <= deepest]
     most = max((w * d for w, d in fit), default=0)
     return fit + [(w, max(deepest // 50 * 50, 250)) for w in (230, 300, 400, 500, 600) if b["zone"] != "II" and deepest < 450 and w * deepest > most]
@@ -1067,7 +1069,7 @@ def _ground_beams(b, shape, depth, mine, sizes) -> tuple[list[dict[str, Any]], d
         choices = tie_choices(b, span)
         least = tuple(b["least"].get(name, choices[0]))
         first = choices.index(least) if least in choices else 0
-        fits = lambda s: s[1] >= span * 1000 / 15 and 1.5 * total * span ** 2 / 10 * 1e6 <= 0.11 * b["fck"] * s[0] * (s[1] - 65) ** 2  # noqa: E731
+        fits = lambda s: name in b.get("slim", {}) or s[1] >= span * 1000 / 15 and 1.5 * total * span ** 2 / 10 * 1e6 <= 0.11 * b["fck"] * s[0] * (s[1] - 65) ** 2  # noqa: E731
         auto = sizes[name] = next((s for s in choices[first:] if fits(s)), choices[-1])
         out.append({"id": name, "kind": t["kind"], "name": tie_beams.NAMES[t["kind"]], "why": t["why"], "hand": t["hand"], "at": key[:3], "from": _ends(key)[0], "to": _ends(key)[1],
                     "span": span, "b": size[0], "D": size[1], "auto": auto, "mine": name in mine, "own": own, "wall": sum(w * (z - a) for a, z, w in t["walls"]) / span,
@@ -1166,6 +1168,8 @@ def beam_choices(b, span) -> list[tuple[int, int]]:
     earthquake beam within a quarter of its clear span, so short ones get wider instead."""
     if b["zone"] == "II":
         return BEAMS
+    if span * 1000 - _least_column(True) < 4 * 250:
+        return [(230, 250)]  # no size passes, and a stiffer one only draws more of the earthquake
     deepest = max(int((span * 1000 - _least_column(True)) / 4 // 50 * 50), 250)
     fit = [s for s in BEAMS if s[1] <= deepest]
     most = max((w * d for w, d in fit), default=0)

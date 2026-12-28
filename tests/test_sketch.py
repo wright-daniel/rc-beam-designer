@@ -5,6 +5,7 @@ import math
 import pytest
 
 import building
+import building_design
 from sketch import SketchError, structure
 
 REST = dict(floors=2, storeyHeight=3, use="home", walls="brick", zone="III", soil="medium", sbc=200)
@@ -201,3 +202,13 @@ def test_a_long_slant_steps_back_at_least_a_metre_at_a_time():
 def test_eight_sides():
     c, r, out = build([[2, 0, 6, 0], [6, 0, 8, 2], [8, 2, 8, 6], [8, 6, 6, 8], [6, 8, 2, 8], [2, 8, 0, 6], [0, 6, 0, 2], [0, 2, 2, 0]])
     assert len(c["off"]) == 4 and len({(x, y) for x, y in out["frame"]["columns"]} & {(0, 0), (8, 0), (0, 8), (8, 8)}) == 0
+
+
+@pytest.mark.parametrize("step", [0.6, 1.0, 1.2])
+def test_a_small_step_out_gets_no_columns_of_its_own(step):
+    """A beam as short as that passes no earthquake check, so the floor sticks out to the wall instead."""
+    out = structure([[[3, 0, 11, 0], [11, 0, 11, 11.5], [11, 11.5, 3 - step, 11.5], [3 - step, 11.5, 3 - step, 8], [3 - step, 8, 11, 8], [3, 0, 3, 8]], box(3, 0, 11, 8)])
+    b = {**REST, **out["changes"]}
+    assert building.validate(b) == [] and min(b["xs"] + b["ys"]) > 1.4
+    assert {(o[3], o[4]) for o in b["bumps"]} == {(1, step)}
+    assert all(p["state"] == "ok" for p in building_design.design(b)["parts"])
