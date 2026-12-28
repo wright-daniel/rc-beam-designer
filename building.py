@@ -175,8 +175,8 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     if b.get("layers"):
         for message in borehole.problems(b["layers"]):
             err("layers", message)
-    if len(b.get("bores") or []) > 9:
-        err("layers", "Use at most 10 boreholes")
+    if len(b.get("bores") or []) > 19:
+        err("layers", "Use at most 20 boreholes")
     for k, o in enumerate(b.get("bores") or [], 2):
         for message in borehole.problems(o["layers"]):
             err("layers", f"{o.get('name') or f'Borehole {k}'}: {message}")

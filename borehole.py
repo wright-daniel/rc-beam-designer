@@ -61,13 +61,15 @@ def problems(layers: list[list[Any]]) -> list[str]:
             v = one.get(name)
             if v is None and name != "bottom":
                 continue
+            if name == "phi" and one["kind"] == "silt" and one.get("cu") is not None:
+                low = 0  # tested without letting the water out, silt that sticks shows hardly any friction
             if v is None or not math.isfinite(v) or not low <= v <= high:
                 out.append(f"Layer {k}: {dict(bottom='its underside', n='the N-value', cu='the shear strength', phi='the friction angle', unit='the unit weight', mv='the squeeze mv')[name]} must be {low:g} to {high:g} {unit}".rstrip())
         if one.get("bottom") is not None and one["bottom"] <= last:
             out.append(f"Layer {k} must end deeper than the one above it")
         last = one.get("bottom") or last
-        if one.get("cu") is not None and one["kind"] not in CLAY:
-            out.append(f"Layer {k}: the shear strength cu is for clay only")
+        if one.get("cu") is not None and one["kind"] not in (*CLAY, "silt"):
+            out.append(f"Layer {k}: the shear strength cu is for clay and silt only")
         if one.get("mv") is not None and one["kind"] not in CLAY:
             out.append(f"Layer {k}: the squeeze mv is for clay only")
         if one.get("phi") is not None and one["kind"] not in SAND:
@@ -80,7 +82,7 @@ def rows(layers: list[list[Any]]) -> list[dict[str, Any]]:
     for row in layers:
         one = {**dict.fromkeys(FIELDS), **dict(zip(FIELDS, row))}
         one["top"], top = top, one["bottom"]
-        one["by"] = "cu" if one["kind"] in CLAY and one["cu"] is not None else "phi" if one["kind"] in SAND and one["phi"] is not None else "n" if one["kind"] in SAND and one["n"] is not None else None
+        one["by"] = "cu" if one["cu"] is not None and (one["kind"] in CLAY or one["kind"] == "silt" and (one["phi"] or 0) < 20) else "phi" if one["kind"] in SAND and one["phi"] is not None else "n" if one["kind"] in SAND and one["n"] is not None else None
         out.append(one)
     return out
 

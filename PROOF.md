@@ -42,6 +42,24 @@ analysis and not the loads. Each range is the least and the most difference over
 | Columns 230 x 450 and 600 x 300, tall ground floor, zone IV | 1.110 s, 1.108 s | -0.7% | -2.2% to +0.9% | -0.9% to +5.5% | -8.9% to +13.7% | -6.1% to +13.1% | -13.9% to +80.3% |
 | Hard soil, 8 floors, zone III | 1.602 s, 1.602 s | -0.8% | -1.9% to +1.0% | -1.4% to +1.4% | -4.6% to +8.6% | -9.8% to +11.1% | -10.9% to +43.8% |
 
+## Beside two real soil reports
+
+The layers of the report go into the app, which works out the safe values by itself. A report rests on more than its table, so equal numbers are not expected.
+What counts is that the app does not promise more than the soil engineer did.
+
+| Site | What | Report | This app | Difference |
+|---|---|---|---|---|
+| Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Footing 2 m square, 1.5 m down. The report does not say whether its value is net. | 80 kN/m² | 62 kN/m² | -22.5% |
+| Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Footing 2 m square, 2 m down. The report does not say whether its value is net. | 90 kN/m² | 62 kN/m² | -31.1% |
+| Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Footing 2 m square, 2.5 m down. The report does not say whether its value is net. | 100 kN/m² | 76 kN/m² | -24.0% |
+| Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Bored pile 450 mm wide and 15 m long, borehole 1. The app takes the weakest test of every layer. | 300 kN | 212 kN | -29.3% |
+| Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Bored pile 450 mm wide and 15 m long, borehole 2. The app takes the weakest test of every layer. | 380 kN | 270 kN | -28.9% |
+| Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Bored pile 450 mm wide and 15 m long, borehole 3. The app takes the weakest test of every layer. | 405 kN | 280 kN | -30.9% |
+| Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Bored pile 450 mm wide and 15 m long, borehole 4. The app takes the weakest test of every layer. | 335 kN | 287 kN | -14.3% |
+| Clay and plastic silt, five boreholes, water at 1 to 1.6 m | Bored pile 450 mm wide and 15 m long, borehole 5. The app takes the weakest test of every layer. | 335 kN | 177 kN | -47.2% |
+| Stiff clay on silty sand, water at 8 m | Footing 2 m square, 1.5 m down. Its sum has a safety factor of 2.5; this app takes 3. The report then advises 100 and 110. | 125 kN/m² | 111 kN/m² | -11.2% |
+| Stiff clay on silty sand, water at 8 m | Footing 2 m square, 2 m down. Its sum has a safety factor of 2.5; this app takes 3. The report then advises 100 and 110. | 127 kN/m² | 111 kN/m² | -12.6% |
+
 ## What this shows and what it does not
 
 - The earthquake forces agree closely. The small differences come from corner columns: the app lets a column shorten apart in its two frames.

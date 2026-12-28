@@ -376,5 +376,87 @@
     ]
    }
   ]
- }
+ },
+ "soil": [
+  {
+   "site": "Clay and plastic silt, five boreholes, water at 1 to 1.6 m",
+   "what": "Footing 2 m square, 1.5 m down",
+   "theirs": 80,
+   "ours": 62,
+   "unit": "kN/m²",
+   "note": "The report does not say whether its value is net."
+  },
+  {
+   "site": "Clay and plastic silt, five boreholes, water at 1 to 1.6 m",
+   "what": "Footing 2 m square, 2 m down",
+   "theirs": 90,
+   "ours": 62,
+   "unit": "kN/m²",
+   "note": "The report does not say whether its value is net."
+  },
+  {
+   "site": "Clay and plastic silt, five boreholes, water at 1 to 1.6 m",
+   "what": "Footing 2 m square, 2.5 m down",
+   "theirs": 100,
+   "ours": 76,
+   "unit": "kN/m²",
+   "note": "The report does not say whether its value is net."
+  },
+  {
+   "site": "Clay and plastic silt, five boreholes, water at 1 to 1.6 m",
+   "what": "Bored pile 450 mm wide and 15 m long, borehole 1",
+   "theirs": 300,
+   "ours": 212,
+   "unit": "kN",
+   "note": "The app takes the weakest test of every layer."
+  },
+  {
+   "site": "Clay and plastic silt, five boreholes, water at 1 to 1.6 m",
+   "what": "Bored pile 450 mm wide and 15 m long, borehole 2",
+   "theirs": 380,
+   "ours": 270,
+   "unit": "kN",
+   "note": "The app takes the weakest test of every layer."
+  },
+  {
+   "site": "Clay and plastic silt, five boreholes, water at 1 to 1.6 m",
+   "what": "Bored pile 450 mm wide and 15 m long, borehole 3",
+   "theirs": 405,
+   "ours": 280,
+   "unit": "kN",
+   "note": "The app takes the weakest test of every layer."
+  },
+  {
+   "site": "Clay and plastic silt, five boreholes, water at 1 to 1.6 m",
+   "what": "Bored pile 450 mm wide and 15 m long, borehole 4",
+   "theirs": 335,
+   "ours": 287,
+   "unit": "kN",
+   "note": "The app takes the weakest test of every layer."
+  },
+  {
+   "site": "Clay and plastic silt, five boreholes, water at 1 to 1.6 m",
+   "what": "Bored pile 450 mm wide and 15 m long, borehole 5",
+   "theirs": 335,
+   "ours": 177,
+   "unit": "kN",
+   "note": "The app takes the weakest test of every layer."
+  },
+  {
+   "site": "Stiff clay on silty sand, water at 8 m",
+   "what": "Footing 2 m square, 1.5 m down",
+   "theirs": 125,
+   "ours": 111,
+   "unit": "kN/m²",
+   "note": "Its sum has a safety factor of 2.5; this app takes 3. The report then advises 100 and 110."
+  },
+  {
+   "site": "Stiff clay on silty sand, water at 8 m",
+   "what": "Footing 2 m square, 2 m down",
+   "theirs": 127,
+   "ours": 111,
+   "unit": "kN/m²",
+   "note": "Its sum has a safety factor of 2.5; this app takes 3. The report then advises 100 and 110."
+  }
+ ]
 }
