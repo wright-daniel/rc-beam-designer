@@ -40,6 +40,7 @@ import { floorsOf, floorsText, planOf, wallsOf } from './walls'
 import { designOnly } from './versions'
 
 import type { View3d } from './Scene'
+import { BarList } from './BarList'
 import { ConstructionCost } from './ConstructionCost'
 import { Versions } from './Versions'
 import { ALL_IN, CITIES, COST_FIELDS, ELSEWHERE, placeOf, PERCENTS, estimate, todayText } from './cost'
@@ -1151,6 +1152,9 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
           <div hidden={tab !== 'review'}>
             <Fold id="f-cost" title="Construction cost, prices and quantities">
               {design && <ConstructionCost design={design} form={form} set={set} meta={meta} onCompare={compareLayouts} onRange={() => goTo('improve', 'f-range')} />}
+            </Fold>
+            <Fold id="f-bars" title="Bar cutting list">
+              {design && <BarList design={design} meta={meta} />}
             </Fold>
             <Fold id="f-checks" title="Every check of the building">
               {loads && <Checks design={design} pro={pro} onPick={show} onSize={(id, size) => { onSize(id, size); toast('Applied. The whole building is being checked again.', { label: 'Undo', go: () => back.current() }) }} onAuto={(list) => {

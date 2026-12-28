@@ -38,6 +38,7 @@ import math
 from typing import Any
 
 from code_limits import _check
+from cuts import cut
 from database import get_development_length, get_tau_c_max
 
 E_SHEAR = 0.4   # shear modulus, x E
@@ -87,6 +88,10 @@ def through_door(b: float, D: float, clear: float, storey: float, s: dict[str, A
     return front / (front + back)
 
 
+def _hoop(what: str, clear: float, gap: float, legs: int, b: float, D: float) -> dict[str, Any]:
+    return cut(what, "Closed link, 135 deg hooks", 10, (clear * 1000 / gap + 1) * legs / 2, 2 * (b + D) / 1000)
+
+
 def door(i: dict[str, Any]) -> dict[str, Any]:
     """b, D (mm), clear, storey (m), section, shear (kN, the largest along the back wall in one storey), load (kN/m, factored), fck, fy."""
     b, D, clear, fck, fy = i["b"], i["D"], i["clear"], i["fck"], i["fy"]
@@ -123,11 +128,10 @@ def door(i: dict[str, Any]) -> dict[str, Any]:
             f"with {legs}-legged 10 mm hoops @ {gap} mm c/c over the door")
     if cross:
         text += f", and {cross[0]}-{cross[1]} mm crossing bars each way from corner to corner"
-    kg: dict[int, float] = {dia: 2 * n * _area(dia) * (clear + 2 * grip / 1000) * 7850e-6}
-    kg[10] = kg.get(10, 0.0) + (clear * 1000 / gap + 1) * legs / 2 * 2 * (b + D) / 1000 * _area(10) * 7850e-6
+    steel = [cut("Beam over the lift door, top and bottom", "Straight", dia, 2 * n, clear + 2 * grip / 1000), _hoop("Hoops over the lift door", clear, gap, legs, b, D)]
     if cross:
-        kg[cross[1]] = kg.get(cross[1], 0.0) + 2 * cross[0] * _area(cross[1]) * (math.hypot(clear, D / 1000) + 2 * grip / 1000) * 7850e-6
-    return {"checks": c, "text": text, "kg": kg, "share": share, "push": push, "shear": shear, "cross": cross, "bars": (n, dia)}
+        steel.append(cut("Crossing bars over the lift door", "Straight, from corner to corner", cross[1], 2 * cross[0], math.hypot(clear, D / 1000) + 2 * grip / 1000))
+    return {"checks": c, "text": text, "cuts": steel, "share": share, "push": push, "shear": shear, "cross": cross, "bars": (n, dia)}
 
 
 def meeting(i: dict[str, Any]) -> dict[str, Any]:
@@ -138,7 +142,7 @@ def meeting(i: dict[str, Any]) -> dict[str, Any]:
     legs, gap, hold, enough = _hoops(shear, b, D, i["dia"], i["fy"])
     most = get_tau_c_max(i["fck"])
     return {"shear": shear, "legs": legs, "gap": gap, "hold": hold, "tau": tau, "most": most, "ok": enough and tau <= most,
-            "kg": {10: (i["clear"] * 1000 / gap + 1) * legs / 2 * 2 * (b + D) / 1000 * _area(10) * 7850e-6}}
+            "cuts": [_hoop("Hoops from the wall to the column", i["clear"], gap, legs, b, D)]}
 
 
 def tie(pull: float, slab: float, fck: float, fy: float) -> dict[str, Any]:

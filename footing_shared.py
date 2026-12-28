@@ -32,6 +32,7 @@ from typing import Any
 
 import earthquake as quake
 from code_limits import MIN_RC_GRADE, _check
+from cuts import cut, weigh
 from column_design_rc import breakdown, verdict
 from database import get_development_length, interpolate_tau_c
 from footing_pad import (_GROUPS, BARS, CONCRETE_COST, MAX_SPACING, MAX_THICK, MIN_SPACING, MIN_THICK, STEEL_COST, STEP, _cases, _cover_weight, _punching, _transfer)
@@ -214,7 +215,10 @@ def _try(i, cols, soil, rows, xs, start, L, B, D, dia, along) -> dict[str, Any]:
     r = {"L": L, "B": B, "D": D, "start": start, "barDia": dia, "along": along, "tau": tau, "bottom": bottom, "top": top, "side": side, "rest": rest, "punching": punch, "transfers": transfers,
          "ends": min((xs[0] - start) * 1000 - cols[0]["colD"] / 2, (start - xs[-1]) * 1000 + L - cols[-1]["colD"] / 2), "soil": _soil(i, soil, start, l, b, D)}
     strips = min(sum(side["strip"] for _ in cols), L) / 1000
-    kg = 7850e-6 * (l * b * (bottom["astProvided"] + top["astProvided"] + 0.5 * rest["astProvided"]) + b * (strips * side["astProvided"] + (l - strips) * rest["astProvided"]))
+    bars = lambda what, s, over, long: cut(what, "Straight", dia, over * 1000 / max(s["spacing"], 10), long)  # noqa: E731
+    r["cuts"] = [bars("Bottom bars along", bottom, b, l), bars("Top bars along", top, b, l), bars("Bottom bars across, under the columns", side, strips, b),
+                 bars("Bottom bars across, elsewhere", rest, l - strips, b), bars("Top bars across", rest, l / 2, b)]
+    kg = sum(weigh(r["cuts"]).values())
     r["steel"], r["cost"] = kg, l * b * D / 1000 * CONCRETE_COST + kg * STEEL_COST
     r["checks"] = _checks(i, cols, r)
     r["verdictBreakdown"] = breakdown(r["checks"], _GROUPS)
