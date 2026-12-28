@@ -22,6 +22,9 @@ or estimated here for a regular building:
 The estimate suits a first design of a regular building. It leaves out
 twisting of the building in plan and soft storeys.
 
+Up and down (Cl. 6.3.3 and 6.4.6): vertical(). In a whole building 30% of it acts
+with every sideways push (Cl. 6.3.4), and what sticks out gets five times it.
+
 Combinations (gravity 1.5 (DL + LL) is done in beam_loads):
     1.2 (DL + LL +/- EL),  1.5 (DL +/- EL),  0.9 DL +/- 1.5 EL
 """
@@ -37,7 +40,14 @@ MIN_PERCENT = {"II": 0.7, "III": 1.1, "IV": 1.6, "V": 2.4}          # Table 7
 SOIL = {"hard": (0.40, 1.0), "medium": (0.55, 1.36), "soft": (0.67, 1.67)}  # Cl. 6.4.2
 IMPORTANCE = (1.0, 1.2, 1.5)
 RESPONSE_REDUCTION = 5.0  # special moment-resisting frame, Table 9
-OTHER_WAY = 0.3  # share of the other direction, IS 1893 Cl. 6.3.2.2
+ORDINARY = 3.0  # frame without IS 13920 detailing, allowed in zone II only, Table 9
+OTHER_WAY = 0.3  # share of the other directions, IS 1893 Cl. 6.3.4.1
+STICKS_OUT = 5.0  # times the up and down shake, for balconies and the like, Cl. 7.12.2.2
+
+
+def vertical(zone: str, importance: float) -> float:
+    """Av: the share of its weight by which a building is shaken up and down, Cl. 6.4.6. The spectrum is always at its top, 2.5."""
+    return 2 / 3 * ZONE_FACTOR[zone] / 2 * 2.5 * importance / (ORDINARY if zone == "II" else RESPONSE_REDUCTION)
 
 
 def direction(axis: str, other: float) -> str:

@@ -128,12 +128,12 @@ def test_single_span_envelope_by_hand():
     m = {"span": 5.0, "from": (0, 0), "to": (1, 0)}
     s = {"dead": (20.0, 20.0), "live": [(10.0, 10.0)], "own": 0, "wd": 12.0, "pd": [], "wl": 6.0, "pl": []}
     side = {(0, 0): (0.4, 0.4), (1, 0): (0.4, 0.4)}
-    got = frame._envelope(m, s, (0.0, 0.0), side)
+    got = frame._envelope(m, s, (0.0, 0.0), side, 0.0)
     at = lambda w, end, x: w * x * (5 - x) / 2 - end  # noqa: E731
     assert got["gravitySagging"] == pytest.approx(1.5 * (at(12, 20, 2.5) + at(6, 10, 2.5)))
     assert got["gravityHogging"] == pytest.approx(-1.5 * (at(12, 20, 0.2) + at(6, 10, 0.2)))
     assert got["gravityShear"] == pytest.approx(1.5 * 18 * 2.3)
-    shaken = frame._envelope(m, s, (50.0, 50.0), side)
+    shaken = frame._envelope(m, s, (50.0, 50.0), side, 0.0)
     # 1.5 (DL + EL) at the face, where the sway moment is 50 x (1 - 2 x 0.04)
     assert shaken["hogging"] == pytest.approx(max(-1.5 * at(12, 20, 0.2) + 1.5 * 46, -1.2 * (at(12, 20, 0.2) + at(6, 10, 0.2)) + 1.2 * 46))
     assert shaken["shear"] == pytest.approx(max(1.5 * 12 * 2.3 + 1.5 * 20, 1.2 * 18 * 2.3 + 1.2 * 20))
@@ -191,3 +191,12 @@ def test_a_short_beam_with_hardly_any_moment_does_not_fail_deflection():
     _, r = run_design({"b": 600, "D": 650, "cover": 30, "mainBarDia": 16, "fck": 25, "fy": 500, "span": 3.0, "supportType": "simply_supported", "mu": 2.0, "vu": 10.0})
     assert r["checks"]["deflection"]["status"] == "SAFE"
     assert r["checks"]["deflection"]["breakdown"]["modificationFactorTension"] == 2
+
+
+def test_the_ground_shakes_up_and_down_too():
+    """IS 1893:2016 Cl. 6.4.6 and 6.3.4.1: 0.3 of the upright push joins the sideways one."""
+    m = {"span": 5.0, "from": (0, 0), "to": (1, 0)}
+    s = {"dead": (0.0, 0.0), "live": [(0.0, 0.0)], "own": 0, "wd": 12.0, "pd": [], "wl": 0.0, "pl": []}
+    side = {(0, 0): (0.4, 0.4), (1, 0): (0.4, 0.4)}
+    still, shaken = (frame._envelope(m, s, (50.0, 50.0), side, j) for j in (0.0, 0.1))
+    assert shaken["shear"] == pytest.approx(still["shear"] + 1.5 * 0.1 * 12 * 2.3)

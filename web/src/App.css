@@ -633,6 +633,13 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 .levels dd { margin: 0; text-align: right; }
 .bore-says h4, .bore-read h4 { margin: 12px 0 4px; }
 .bore-file { margin: 8px 0; }
+.bore-page-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.bore-page-bar button { width: auto; min-height: 36px; padding: 4px 12px; margin: 0; }
+.bore-page-bar label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.bore-page-bar input { width: 64px; }
+.bore-paper { max-height: 70vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.bore-paper canvas { display: block; width: 100%; }
+.bore-paper canvas.big { width: 200%; }
 .bore-file > button { width: auto; margin-right: 10px; }
 .bore-choice button { width: auto; margin: 0 8px 6px 0; }
 .bore-read { padding: 2px 12px 8px; border: 1px solid var(--line); border-radius: 6px; }

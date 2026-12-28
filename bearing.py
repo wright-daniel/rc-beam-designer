@@ -12,9 +12,10 @@ report is never replaced by it, only compared with it.
    above the weight of the earth dug out (net):
      sand, gravel, silt:  q (Nq - 1) sq + 0.5 B unit Ny sy W'
      clay:                5.14 cu sc
-   Nq and Ny from Table 1. The friction angle is the one typed, or read from
+     silt that sticks, with c and phi of one test:  c Nc sc is added to the first
+   Nc, Nq and Ny from Table 1. The friction angle is the one typed, or read from
    Fig. 1 with the corrected N. Loose soil gives way locally first: factors for
-   atan(0.67 tan phi). Between 28 and 36 degrees, the borders of loose and dense
+   atan(0.67 tan phi) and two thirds of c. Between 28 and 36 degrees, the borders of loose and dense
    in Fig. 1, the two are mixed (Table 3). Shape factors of a rectangle
    (Table 2). W' is 0.5 with water at the footing, 1 from one width below. q is
    the effective weight of the soil above. Depth factors, which help, are left
@@ -50,6 +51,7 @@ SAFETY = 3.0
 TABLE = ((0, 1.00, 0.00), (5, 1.57, 0.45), (10, 2.47, 1.22), (15, 3.94, 2.65), (20, 6.40, 5.39), (25, 10.66, 10.88), (30, 18.40, 22.40), (35, 33.30, 48.03),
          (40, 64.20, 109.41), (45, 134.88, 271.76), (50, 319.07, 762.89))  # Table 1: phi, Nq, Ny
 NC = 5.14
+NC_TABLE = ((0, 5.14), (5, 6.49), (10, 8.35), (15, 10.98), (20, 14.83), (25, 20.72), (30, 30.14), (35, 46.12), (40, 75.31), (45, 138.88), (50, 266.89))  # Table 1: phi, Nc
 FIG1 = ((4, 28), (10, 30), (17, 32), (23, 34), (30, 36), (38, 38), (47, 40), (57, 42), (70, 44))  # corrected N, phi. Fig. 1 starts at 10; 4 is the border of very loose
 LOOSE, DENSE = 28.0, 36.0  # degrees
 DEEP = 2.0  # widths below the footing that count
@@ -64,13 +66,13 @@ def factors(phi: float) -> tuple[float, float]:
     return q * (r / q) ** t, y * (z / y) ** t if y else z * t
 
 
-def _fails(q: float, half: float, phi: float, flat: float, water: float) -> float:
-    """Net pressure at failure of soil without cohesion. half: 0.5 B unit; flat: B / L."""
-    def one(angle):
+def _fails(q: float, half: float, phi: float, flat: float, water: float, c: float = 0.0) -> float:
+    """Net pressure at failure of soil with friction. half: 0.5 B unit; flat: B / L; c: cohesion."""
+    def one(angle, c):
         nq, ny = factors(angle)
-        return q * (nq - 1) * (1 + 0.2 * flat) + half * ny * (1 - 0.4 * flat) * water
+        return c * borehole.curve(NC_TABLE, angle) * (1 + 0.2 * flat) + q * (nq - 1) * (1 + 0.2 * flat) + half * ny * (1 - 0.4 * flat) * water
     share = min(max((phi - LOOSE) / (DENSE - LOOSE), 0.0), 1.0)
-    return share * one(phi) + (1 - share) * one(math.degrees(math.atan(0.67 * math.tan(math.radians(phi)))))
+    return share * one(phi, c) + (1 - share) * one(math.degrees(math.atan(0.67 * math.tan(math.radians(phi)))), 2 / 3 * c)
 
 
 def _angle(r: dict[str, Any], fixed: float | None) -> float | None:
@@ -111,13 +113,14 @@ def strength(known: list[dict[str, Any]], water: float | None, deep: float, size
                 return {"why": f"gives no shear strength for {name}"}
             q = NC * r["cu"] * (1 + 0.2 * w / h)
         else:
-            phi = _angle(r, fixed)
+            sticks = r["kind"] == "silt" and r["cu"] is not None
+            phi = (r["phi"] or 0.0) if sticks else _angle(r, fixed)
             if phi is None:
                 return {"why": f"gives an N-value under {FIG1[0][0]} for {name}, too loose for the formulas" if r["n"] is not None else f"gives no N-value or friction angle for {name}"}
             if r["phi"] is None and fixed is None:
                 notes.append(f"{name}: N is used as typed. Correcting it needs the unit weights and the water depth.")
             above = borehole._pressure(known, wet, z, 1000)
-            q = _fails(above, 0.5 * w * (r["unit"] or borehole.USUAL), phi, w / h, 0.5 + 0.5 * min(max((wet - z) / w, 0.0), 1.0))
+            q = _fails(above, 0.5 * w * (r["unit"] or borehole.USUAL), phi, w / h, 0.5 + 0.5 * min(max((wet - z) / w, 0.0), 1.0), r["cu"] if sticks else 0.0)
         if r["unit"] is None:
             notes.append(f"{name}: no unit weight, so {borehole.USUAL:g} kN/m³ is taken.")
         if best is None or q * spread < best[0]:

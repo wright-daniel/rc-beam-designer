@@ -4,24 +4,24 @@
  * is used until the user has compared it with the report (Borehole.tsx). Fits any table with a
  * header row; the rules for the numbers themselves are in borehole.py.
  */
-import { isClay, isSand, layersText } from './layers'
+import { isClay, isSand, layersText, sticks } from './layers'
 import type { Bore, Layer } from './layers'
 
-/** A piece of text in a row. x0 and x1: where it stands, in columns of a sheet or points of a page. y and h: the height it stands at on a page, upwards, and its own height. */
-export interface Cell { text: string; x0: number; x1: number; y?: number; h?: number }
+/** A piece of text in a row. x0 and x1: where it stands, in columns of a sheet or points of a page. y and h: the height it stands at on a page, upwards, and its own height. up: a title written upwards. */
+export interface Cell { text: string; x0: number; x1: number; y?: number; h?: number; up?: boolean }
 export interface Page { name: string; rows: Cell[][] }
 /** A borehole as read. said: the words of the report for each layer. */
 export interface Read { bore: Bore; said: string[]; notes: string[] }
 
 type Field = 'bore' | 'from' | 'to' | 'depth' | 'thick' | 'soil' | 'symbol' | 'n' | 'cu' | 'phi' | 'unit' | 'mv'
-const MOST_LAYERS = 20, MOST_BORES = 10, HEADER_ROWS = 6
+const MOST_LAYERS = 20, MOST_BORES = 20, HEADER_ROWS = 6
 
 /** What a column holds, by its title. The first that fits counts. */
 const TITLES: [Field, RegExp][] = [
   ['bore', /^(bore ?hole|bore|bh)( ?(no|number|id|name)\.?)?$/],
   ['mv', /\bmv\b|compressib/],
   ['thick', /thick/],
-  ['phi', /φ|ϕ|\bphi\b|friction|shearing resistance/],
+  ['phi', /^\W*deg(ree)?s?\W*$|φ|ϕ|\bphi\b|friction|shearing resistance/],
   ['cu', /\bcu\b|\bsu\b|^c\b|cohesion|undrained|shear strength/],
   ['unit', /γ|gamma|unit w(eigh)?t|bulk (density|unit)|\bdensity/],
   ['n', /\bspt\b|\bn\b ?-? ?val|^n\b|n-value|standard penetration/],
@@ -33,9 +33,9 @@ const TITLES: [Field, RegExp][] = [
 ]
 const plain = (s: string) => s.toLowerCase().replace(/[\s_]+/g, ' ').trim()
 /** Water content, corrected N, dry density and the like must not pass for the column that was asked for. */
-const OTHER = /water|moisture|content|dry|submerged|saturat|limit|index|gravity|void|recovery|rqd|corrected|sample|grain|pressure|capacity|reduced level/
+const OTHER = /dcpt|cone|water|moisture|content|dry|submerged|saturat|limit|index|gravity|void|recovery|rqd|corrected|sample|grain|pressure|capacity|reduced level/
 const titleOf = (text: string): Field | null => {
-  const t = plain(text)
+  const t = plain(text).replace(/\b(from|below) (the )?(n\.? ?s\.? ?l\b\.?|e?\.?g\.? ?l\b\.?|natural ground|existing ground|ground|surface)/, 'below')
   if (!t || t.length > 60 || OTHER.test(t)) return null
   return TITLES.find(([, r]) => r.test(t))?.[0] ?? null
 }
@@ -45,9 +45,11 @@ const EMPTY = /^(-+|–|—|nil|na|n\/a|np|\*)?$/i
 const only = (s: string) => (/^[<>≥≤~+]?\s*-?\d+(\.\d+)?\s*(°|m|kn\/m[²³23]|kpa|deg\.?)?$/i.test(s.trim()) ? Number(NUMBER.exec(s)![0]) : null)
 /** "0-7", "0.0 to 3.5 m" */
 const RANGE = /^(\d+(?:\.\d+)?)\s*m?\s*(?:-|–|—|to)\s*(\d+(?:\.\d+)?)\s*m?$/i
+/** One title over two columns of depths. */
+const PAIR = /^(\d+\.\d+)\s+(\d+\.\d+)$/
 const text = (v: number, digits = 2) => String(Number(v.toFixed(digits)))
 
-const SYMBOLS: [RegExp, string][] = [[/^c[lih](-?m[lih])?$/, 'clay'], [/^m[lih]$/, 'silt'], [/^s[wpmc](-?s[wpmc])?$/, 'sand'], [/^g[wpmc](-?g[wpmc])?$/, 'gravel']]
+const SYMBOLS: [RegExp, string][] = [[/^c[lih](-?[cm][lih])?$/, 'clay'], [/^m[lih](-?[cm][lih])?$/, 'silt'], [/^s[wpmc](-?s[wpmc])?$/, 'sand'], [/^g[wpmc](-?g[wpmc])?$/, 'gravel']]
 
 /** The kind of soil in the app's list for the words of a report, or '' where they leave it open. */
 export function kindOf(said: string): string {
@@ -56,7 +58,7 @@ export function kindOf(said: string): string {
   if (/\bfill(ed)?\b|made ground|made-up|debris|rubbish/.test(t)) return 'fill'
   // What comes after "with" is only mixed in.
   const main = t.split(/\b(?:with|having|containing|mixed|trace|traces|some|underlain|followed)\b/)[0]
-  if (/rock|granite|basalt|sandstone|limestone|shale|gneiss|laterite/.test(main)) return /weather|disintegrat|fractur|soft|laterite|fragment/.test(t) ? '' : 'rock'
+  if (/rock|granite|basalt|(sand|lime|clay|silt|mud) ?stone|shale|gneiss|laterite|quartzite|schist|dolomite/.test(main)) return /weather|disintegrat|fractur|soft|laterite|fragment/.test(t) ? '' : 'rock'
   const nouns = main.match(/\b(clay|silt|sand|gravel)s?\b/g)?.map((s) => s.replace(/s$/, '')) ?? []
   if (new Set(nouns).size > 1) return '' // "sand and clay": the report must say which one counts
   const noun = nouns[0] ?? SYMBOLS.find(([r]) => main.split(/[\s(),/]+/).some((w) => r.test(w)))?.[1]
@@ -65,7 +67,9 @@ export function kindOf(said: string): string {
   return noun ?? ''
 }
 
-interface Column { field: Field | null; title: string; x0: number; x1: number }
+const SPT = /\bspt\b|standard penetration/i
+/** over: the title stands over the titles of several columns, so it is not a column itself. */
+interface Column { field: Field | null; title: string; x0: number; x1: number; over?: boolean; up?: boolean }
 
 /** The titles, over as many rows as they take, or null if no table starts here. */
 function header(rows: Cell[][], at: number): { columns: Column[]; next: number } | null {
@@ -74,16 +78,28 @@ function header(rows: Cell[][], at: number): { columns: Column[]; next: number }
   const columns: Column[] = []
   for (let n = at; n < Math.min(at + HEADER_ROWS, rows.length); n++) {
     // A row that starts with a depth is data already.
-    if (n > at && rows[n].some((c) => only(c.text) !== null || RANGE.test(c.text.trim()))) break
+    if (n > at && (rows[n - 1][0].up || rows[n].some((c) => only(c.text) !== null || RANGE.test(c.text.trim())))) break
     const [last, here] = [rows[n - 1]?.[0], rows[n][0]]
-    if (best && here?.y !== undefined && last.y! - here.y > 1.7 * here.h!) break // a wider gap ends the titles of a page
+    if (best && !here?.up && here?.y !== undefined && last.y! - here.y > 1.7 * here.h!) break // a wider gap ends the titles of a page
     for (const c of rows[n]) {
+      if (c.up && /^(observed|field|corrected)\b/i.test(c.text) && columns.some((k) => SPT.test(k.title))) {
+        columns.push({ field: null, title: `SPT ${c.text}`, x0: c.x0, x1: c.x1, up: true })
+        continue
+      }
       const over = columns.find((k) => k.x0 < c.x1 && c.x0 < k.x1)
       if (over && c.x1 - c.x0 <= 1.6 * (over.x1 - over.x0) && over.x1 - over.x0 <= 1.6 * (c.x1 - c.x0)) Object.assign(over, { title: `${over.title} ${c.text}`, x0: Math.min(over.x0, c.x0), x1: Math.max(over.x1, c.x1) })
-      else if (over && n > at) { if (over.x1 - over.x0 > c.x1 - c.x0) { if (titleOf(over.title) === 'depth') over.title = ''; columns.push({ field: null, title: c.text, x0: c.x0, x1: c.x1 }) } else over.title += ` ${c.text}` }
-      else columns.push({ field: null, title: c.text, x0: c.x0, x1: c.x1 })
+      else if (over && n > at) { if (over.x1 - over.x0 > c.x1 - c.x0) {
+        // One title over several: N observed and N corrected stand under SPT.
+        const above = titleOf(over.title), spt = SPT.test(over.title) && /observ|field|corrected|\bn\b/i.test(c.text)
+        columns.push({ field: null, title: spt ? `SPT ${c.text}` : c.text, x0: c.x0, x1: c.x1, up: c.up })
+        if (above === 'depth') over.title = ''
+        if (spt) over.title = 'SPT group index'
+      } else over.title += ` ${c.text}` }
+      else columns.push({ field: null, title: c.text, x0: c.x0, x1: c.x1, up: c.up })
     }
-    const named = columns.map((c) => ({ ...c, field: titleOf(c.title) }))
+    const split = columns.some((c) => /^SPT ./.test(c.title) && titleOf(c.title) === 'n')
+    const named = columns.map((c) => ({ ...c, field: split && /^spt$/i.test(c.title) ? null : titleOf(c.title) }))
+    named.forEach((c, k) => { if (named.filter((m, j) => j > k && m.x0 < c.x1 && c.x0 < m.x1 && m.x1 - m.x0 < c.x1 - c.x0).reduce((a, m) => a + (m.up && !c.up ? 2 : 1), 0) > 1) Object.assign(c, { over: true, field: null }) })
     const has = (f: Field) => named.some((c) => c.field === f)
     if ((has('soil') || has('symbol')) && (has('to') || has('depth') || has('thick'))) best = { columns: named, next: n + 1 }
   }
@@ -93,11 +109,12 @@ function header(rows: Cell[][], at: number): { columns: Column[]; next: number }
 /** The column a cell stands under. */
 function under(columns: Column[], c: Cell): Column | null {
   const away = (k: Column) => Math.max(k.x0 - c.x1, c.x0 - k.x1, 0) + Math.abs(k.x0 + k.x1 - c.x0 - c.x1) / 1000
-  const near = columns.reduce((a, b) => (away(b) < away(a) ? b : a))
+  const near = columns.filter((k) => !k.over).reduce((a, b) => (away(b) < away(a) ? b : a))
   return away(near) < 60 && !(Number.isInteger(c.x0) && c.x1 === c.x0 + 0.9 && away(near) > 0.5) ? near : null
 }
 
-interface Row { bore: string; from: number | null; to: number | null; depth: number | null; thick: number | null; said: string; symbol: string; cells: Partial<Record<Field, string>> }
+/** go: the first row of a table that goes on from the page before. */
+interface Row { go?: boolean; bore: string; from: number | null; to: number | null; depth: number | null; thick: number | null; said: string; symbol: string; cells: Partial<Record<Field, string>> }
 
 function rowOf(columns: Column[], cells: Cell[]): Row {
   const got: Partial<Record<Field, string>> = {}
@@ -106,19 +123,45 @@ function rowOf(columns: Column[], cells: Cell[]): Row {
     if (f && !EMPTY.test(c.text.trim())) got[f] = got[f] ? `${got[f]} ${c.text.trim()}` : c.text.trim()
   }
   const number = (f: Field) => (got[f] === undefined ? null : only(got[f]!))
-  const range = RANGE.exec(got.depth ?? '')
+  const two = PAIR.exec(got.depth ?? ''), range = RANGE.exec(got.depth ?? '') ?? (two && Number(two[2]) > Number(two[1]) ? two : null)
   return {
     bore: got.bore ?? '', from: range ? Number(range[1]) : number('from'), to: range ? Number(range[2]) : number('to'), depth: range ? null : number('depth'), thick: number('thick'),
     said: got.soil ?? '', symbol: got.symbol ?? '', cells: got,
   }
 }
 
+/** Where one cell with words stands beside several rows, its words stand in the middle of them. So the middles tell which row each cell starts at. Null if they do not fit. */
+function middles(rows: number[], words: number[]): number[] | null {
+  const starts: number[] = [], pitch = (rows[0] - rows.at(-1)!) / Math.max(rows.length - 1, 1)
+  let at = 0
+  for (const y of words) {
+    if (at >= rows.length) return null
+    const end = rows.reduce((a, r, k) => (k >= at && Math.abs((rows[at] + r) / 2 - y) < Math.abs((rows[at] + rows[a]) / 2 - y) ? k : a), at)
+    if (Math.abs((rows[at] + rows[end]) / 2 - y) > (words.length === 1 ? 0.6 : 0.3) * pitch) return null
+    starts.push(at)
+    at = end + 1
+  }
+  return at === rows.length && words.length < rows.length ? starts : null
+}
+
+const DEEP: Field[] = ['from', 'to', 'depth', 'thick']
 const FOOTER = /^(note|remark|end of|termination|terminated|checked|prepared)/i
 /** On a page the words for one layer can take several lines, above and below its numbers. Lines that stand close together are one text. */
-function joinWords(columns: Column[], rows: Cell[][]): Cell[][] {
+function joinWords(columns: Column[], given: Cell[][]): Cell[][] {
+  // "MI-" above the numbers and "MH" below them are one symbol.
+  const alone = (r: Cell[]) => r[0]?.y !== undefined && r.every((c) => ['symbol', 'soil'].includes(under(columns, c)?.field ?? '')), rows = given.map((r) => [...r])
+  for (const r of rows.filter(alone)) {
+    for (const c of r.filter((k) => under(columns, k)?.field === 'symbol')) {
+      const near = rows.filter((k) => k.length && !alone(k)).reduce((a: Cell[] | null, k) => (!a || Math.abs(k[0].y! - c.y!) < Math.abs(a[0].y! - c.y!) ? k : a), null)
+      if (!near || Math.abs(near[0].y! - c.y!) > 3 * c.h!) continue
+      r.splice(r.indexOf(c), 1)
+      const own = near.find((k) => under(columns, k)?.field === 'symbol')
+      if (own) own.text = `${own.text}${c.text}`; else near.push(c)
+    }
+  }
   const words = (c: Cell) => under(columns, c)?.field === 'soil'
   const lines = rows.flatMap((r, k) => r.filter(words).map((c) => ({ c, k }))).filter(({ c }) => c.y !== undefined && !FOOTER.test(c.text)).sort((a, b) => b.c.y! - a.c.y!)
-  if (!lines.length) return rows
+  if (!lines.length) return rows.filter((r) => r.length)
   const numbers = rows.map((r) => r.filter((c) => !words(c))), data = rows.flatMap((_, k) => (numbers[k].length ? [k] : []))
   if (!data.length) return rows
   const tall = Math.max(...lines.map(({ c }) => c.h!))
@@ -128,6 +171,12 @@ function joinWords(columns: Column[], rows: Cell[][]): Cell[][] {
   gaps.forEach((g, k) => { if (lead <= 1.7 * tall && g <= 1.25 * lead) blocks.at(-1)!.push(lines[k + 1]); else blocks.push([lines[k + 1]]) })
   const texts = blocks.flatMap((b) => (b.length > 1 && b.every(({ k }) => numbers[k].length) ? b.map((one) => [one]) : [b]))
   const out = numbers.map((r) => [...r])
+  const deep = data.filter((k) => numbers[k].some((c) => DEEP.includes(under(columns, c)?.field as Field) && /\d/.test(c.text)))
+  const firsts = deep.length ? middles(deep.map((k) => numbers[k][0].y!), blocks.map((b) => (b[0].c.y! + b.at(-1)!.c.y!) / 2)) : null
+  if (firsts) {
+    blocks.forEach((b, n) => out[deep[firsts[n]]].push({ ...b[0].c, text: b.map(({ c }) => c.text).join(' ') }))
+    return out.filter((r) => r.length)
+  }
   for (const b of texts) {
     const top = b[0].c.y!, low = b.at(-1)!.c.y!
     const away = (k: number) => { const y = numbers[k][0].y!; return Math.max(y - top, low - y, 0) }
@@ -145,7 +194,7 @@ function unitsOf(columns: Column[], f: 'cu' | 'unit' | 'mv'): { by: number | nul
   return /cm|kg/.test(t) ? { by: null, note: 'The squeeze values are not in m²/MN, so they were left out.' } : /kn/.test(t) ? { by: 1000, note: 'The squeeze was in m²/kN and is now in m²/MN.' } : { by: 1, note: '' }
 }
 
-interface Draft { layer: Layer; said: string; ns: number[]; refused: boolean; lines: number; depths: number[] }
+interface Draft { layer: Layer; said: string; symbol: string; ns: number[]; refused: boolean; lines: number; depths: number[] }
 
 function boreOf(name: string, water: string, columns: Column[], rows: Row[]): Read | null {
   const notes: string[] = [], drafts: Draft[] = []
@@ -166,14 +215,16 @@ function boreOf(name: string, water: string, columns: Column[], rows: Row[]): Re
     }
     if (alone && !said && !r.cells.n) continue
     let d = now
-    if (!d || said) {
-      d = { layer: { bottom: '', kind: '', n: '', cu: '', phi: '', unit: '', mv: '' }, said, ns: [], refused: false, lines: 1, depths: [] }
+    const same = now && ((r.go && r.said === now.said) || (!r.said && r.symbol !== '' && (r.symbol === now.symbol || (samples && !now.symbol))))
+    if (d && same) d.symbol ||= r.symbol
+    if (!d || (said && !same)) {
+      d = { layer: { bottom: '', kind: '', n: '', cu: '', phi: '', unit: '', mv: '' }, said, symbol: r.symbol, ns: [], refused: false, lines: 1, depths: [] }
       drafts.push(d)
       if (r.from !== null && Math.abs(r.from * long - deep) > 0.011) notes.push(`Layer ${drafts.length} starts at ${text(r.from * long)} m in the file, but the one above it ends at ${text(deep)} m. The app takes it from ${text(deep)} m, so check that nothing is missing.`)
     }
     if (depth !== null) { deep = depth * long; d.layer.bottom = text(deep) }
     if (r.depth !== null) d.depths.push(r.depth * long)
-    const n = r.cells.n
+    const n = r.cells.n?.replace(/^n\s*(?=[=>≥])/i, '')
     if (n !== undefined) {
       const v = only(n)
       if (v !== null && v >= 0) { d.ns.push(v); if (/[>≥+]/.test(n)) notes.push(`Layer ${drafts.length}: N is "${n}" in the file. The app uses ${v}.`) }
@@ -192,20 +243,31 @@ function boreOf(name: string, water: string, columns: Column[], rows: Row[]): Re
     }
   }
   if (!drafts.length) return null
+  if (samples) drafts.forEach((d, k) => {
+    // Samples only: the soil changed somewhere between two of them.
+    const last = d.depths.at(-1), next = drafts[k + 1]?.depths[0]
+    if (d.layer.bottom || last === undefined) return
+    // One last sample, just under the soil above it: that soil then ends at its own last sample.
+    const final = k === drafts.length - 2 && drafts[k + 1].depths.length === 1
+    d.layer.bottom = text(final ? last : next ?? last)
+  })
+  if (samples) notes.push('The file gives depths of samples, not where one soil ends. The app ends each layer at the first sample of the next soil, and the last layer at the last sample. Correct this if the report says it better.')
   drafts.forEach((d, k) => {
     const l = d.layer, id = `Layer ${k + 1}`
-    l.kind = kindOf(d.said)
+    l.kind = kindOf(d.said) || (/rock|stone/i.test(d.said) ? '' : kindOf(d.symbol))
     if (l.kind === 'rock') l.n = l.cu = l.phi = l.unit = l.mv = ''
     else if (d.ns.length) {
       l.n = String(Math.min(...d.ns))
       if (new Set(d.ns).size > 1) notes.push(`${id} has the N-values ${d.ns.join(', ')}. The smallest is used.`)
     }
     if (d.refused) notes.push(`${id} says that the test was refused. That is not a number, so it was left out.`)
-    if (l.kind && !isClay(l.kind)) l.cu = l.mv = ''
+    if (l.kind && !isClay(l.kind)) l.mv = ''
+    if ((l.kind && !sticks(l.kind)) || (l.kind === 'silt' && !Number(l.cu))) l.cu = ''
     if (l.kind && !isSand(l.kind)) l.phi = ''
-    if (!l.bottom && d.depths.length) notes.push(`${id} was sampled at ${d.depths.map((v) => text(v)).join(', ')} m, but the file does not say where it ends. Type that from the report.`)
   })
   if (!placed.length && !samples && rows.some((r) => r.depth !== null)) notes.push('The file gives one depth for each layer. The app takes it as the bottom of the layer. If it is the depth of a sample, correct it.')
+  const cone = columns.find((c) => /dcpt|cone/i.test(c.title))
+  if (cone) notes.push('The blow counts in this table come from a cone test (DCPT), not from the standard test (SPT). The two are not the same number, so they were left out. Ask who made the report for N-values, or for the safe pressure.')
   if (feet) notes.push('The depths were in feet and are now in metres.')
   for (const f of ['cu', 'unit', 'mv'] as const) if (units[f].note && rows.some((r) => r.cells[f] !== undefined)) notes.push(units[f].note)
   if (drafts.some((d) => d.layer.cu)) notes.push('Shear strength must be the undrained one, cu. Check that the report means that by its cohesion.')
@@ -215,7 +277,14 @@ function boreOf(name: string, water: string, columns: Column[], rows: Row[]): Re
 }
 
 const NAME = /\b(?:bh|bore ?hole)\s*(?:no\.?|number|id)?\s*[-:. ]*\s*([a-z]?-?\d+[a-z]?)\b/i
-const nameIn = (rows: Cell[][]) => { for (const row of [...rows].reverse()) { const m = NAME.exec(row.map((c) => c.text).join(' ')); if (m) return `BH-${m[1].replace(/^-/, '').toUpperCase()}` } return '' }
+const nameIn = (rows: Cell[][]) => {
+  // "Bore Hole" in one box and its number in the box below.
+  for (const [k, row] of rows.entries()) {
+    const box = row.length > 1 && row.find((c) => c.y !== undefined && /^(bh|bore ?hole)( ?(no|number)\.?)?$/i.test(c.text))
+    const id = box && rows.slice(k + 1, k + 4).flat().find((c) => c.x0 < box.x1 && box.x0 < c.x1 && /^[a-z]{0,2}-?\d+[a-z]?$/i.test(c.text))
+    if (id) return `BH-${id.text.replace(/^bh-?/i, '').toUpperCase()}`
+  }
+  for (const row of [...rows].reverse()) { const m = NAME.exec(row.map((c) => c.text).join(' ')); if (m) return `BH-${m[1].replace(/^-/, '').toUpperCase()}` } return '' }
 /** The depth of the water in m, or ''. Only where the words and the number stand together. */
 function waterIn(rows: Cell[][]): string {
   for (const row of rows) {
@@ -230,9 +299,34 @@ function waterIn(rows: Cell[][]): string {
   return ''
 }
 
+/** A list of boreholes with the depth of the water in each, which reports often print apart. */
+function waterList(pages: Page[]): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const { rows } of pages) {
+    for (let k = 0; k < rows.length; k++) {
+      if (!rows[k].some((c) => /depth.*water|water.*(depth|table|level)/i.test(c.text)) || rows[k].some((c) => c.text.length > 60)) continue
+      for (const r of rows.slice(k + 1, k + 60)) {
+        const id = r.length === 2 ? nameIn([[r[0]]]) : '', v = id ? only(r[1].text) : null
+        if (v !== null && v <= 50) out.set(id, text(v))
+        else if (out.size) break
+      }
+    }
+  }
+  return out
+}
+
+/** Prose and lists of numbers can look like a table. Depths go down the page and stand in most rows. */
+function real(rows: Row[], page: boolean): boolean {
+  if (!page) return true
+  const deep = rows.flatMap((r) => { const v = r.to ?? r.depth ?? r.thick; return v === null ? [] : [v] })
+  const thick = rows.some((r) => r.thick !== null)
+  return deep.length >= Math.max(1, rows.length / 3) && deep.at(-1)! <= 200 && (thick || deep.every((v, k) => !k || v >= deep[k - 1]))
+    && rows.some((r) => kindOf(r.said) || kindOf(r.symbol) || /rock|soil|strata|murr?um/i.test(r.said)) && rows.every((r) => r.said.length < 200)
+}
+
 /** Every borehole that the pages of a file show. */
 export function readBores(pages: Page[]): Read[] {
-  const out: Read[] = []
+  const found: { name: string; water: string; columns: Column[]; rows: Row[] }[] = []
   for (const { name: sheet, rows } of pages) {
     const tables: { at: number; next: number; columns: Column[] }[] = []
     for (let k = 0; k < rows.length; k++) {
@@ -243,18 +337,26 @@ export function readBores(pages: Page[]): Read[] {
       if (h && starts[0].h) { tables.push({ at, ...h }); k = h.next - 1 }
     }
     tables.forEach((t, n) => {
-      const before = rows.slice(n ? tables[n - 1].next : 0, t.at), after = rows.slice(t.next, tables[n + 1]?.at)
+      const before = rows.slice(n ? tables[n - 1].next : 0, t.at + 1), after = rows.slice(t.next, tables[n + 1]?.at)
+      const page = after.some((r) => r[0]?.y !== undefined)
       const data = joinWords(t.columns, after).map((cells) => rowOf(t.columns, cells))
       const groups = new Map<string, Row[]>()
       let id = ''
       for (const r of data) { id = r.bore || id; groups.set(id, [...(groups.get(id) ?? []), r]) }
       for (const [key, mine] of groups) {
+        if (!real(mine, page)) continue
         const title = key ? (/^\d+$/.test(key) ? `BH-${key}` : key) : nameIn(before) || nameIn([[{ text: sheet, x0: 0, x1: 1 }]])
-        const got = boreOf(title.slice(0, 40), groups.size > 1 ? '' : waterIn(before) || waterIn(after), t.columns, mine)
-        if (got) out.push(got)
+        const water = groups.size > 1 ? '' : waterIn(before) || waterIn(after)
+        const last = found.find((f) => page && title && f.name === title), depth = (r: Row | undefined) => r?.to ?? r?.depth ?? null
+        const [end, first] = [depth(last?.rows.findLast((r) => depth(r) !== null)), depth(mine.find((r) => depth(r) !== null))]
+        if (last && end !== null && first !== null && first > end) { last.rows.push({ ...mine[0], go: true }, ...mine.slice(1)); last.water ||= water }
+        else found.push({ name: title, water, columns: t.columns, rows: mine })
       }
     })
   }
+  const waters = waterList(pages)
+  const out = found.flatMap((f) => boreOf(f.name.slice(0, 40), f.water || (waters.get(f.name) ?? ''), f.columns, f.rows) ?? [])
+  if (out.length > MOST_BORES) out[0].notes.unshift(`The file has ${out.length} boreholes. The app takes the first ${MOST_BORES}.`)
   return out.slice(0, MOST_BORES)
 }
 
@@ -279,6 +381,8 @@ export function csvRows(all: string): Cell[][] {
 const cellsOf = (row: (string | undefined)[]): Cell[] => row.flatMap((t, k) => (t?.trim() ? [{ text: t.replace(/\s+/g, ' ').trim(), x0: k, x1: k + 0.9 }] : []))
 
 export class Unreadable extends Error {}
+/** A PDF whose pages can be shown beside the boxes. scans: the pages that are pictures, without text. */
+export interface Report { pages: number; scans: number[]; draw: (n: number, turn: number, on: HTMLCanvasElement) => Promise<void> }
 
 /** The files inside a zip, which is what an .xlsx file is. */
 async function unzip(bytes: Uint8Array<ArrayBuffer>, wanted: (name: string) => boolean): Promise<Map<string, string>> {
@@ -328,53 +432,145 @@ export async function xlsxPages(bytes: Uint8Array<ArrayBuffer>): Promise<Page[]>
   }))
 }
 
+export interface Piece { str: string; x: number; y: number; width: number; height: number; /** 1: written upwards, -1: downwards */ turn?: 1 | -1 }
+
+/** A page whose words mostly run up or down was put in sideways. This turns it. */
+function upright(items: Piece[]): Piece[] {
+  const count = (t: Piece['turn']) => items.filter((i) => i.turn === t).reduce((a, i) => a + i.str.trim().length, 0)
+  const flat = count(undefined), side = count(1) > count(-1) ? 1 : -1
+  if (count(side) <= 1.5 * flat) return items
+  // Text that runs upwards on the page runs to the right after a turn to the right.
+  return items.map((i) => ({ ...i, x: side * i.y, y: -side * i.x, turn: i.turn === side ? undefined : i.turn ? undefined : side === 1 ? -1 : 1 }))
+}
+
+/** Titles written upwards, each as one cell at the foot of its band of titles. */
+function sideTitles(items: Piece[]): { cell: Cell; top: number }[] {
+  interface Line { text: string; x: number; lo: number; hi: number; h: number; turn: 1 | -1 }
+  const lines: Line[] = []
+  for (const i of [...items].sort((a, b) => a.turn! - b.turn! || a.turn! * (a.y - b.y))) {
+    const lo = i.turn === 1 ? i.y : i.y - i.width, hi = lo + i.width
+    const on = lines.find((l) => l.turn === i.turn && Math.abs(l.x - i.x) < 0.5 * l.h && (i.turn === 1 ? lo - l.hi : l.lo - hi) < 0.8 * l.h && (i.turn === 1 ? lo - l.hi : l.lo - hi) > -0.3 * l.h)
+    if (on) { on.text += ((i.turn === 1 ? lo - on.hi : on.lo - hi) > 0.12 * on.h ? ' ' : '') + i.str; on.lo = Math.min(on.lo, lo); on.hi = Math.max(on.hi, hi) }
+    else lines.push({ text: i.str, x: i.x, lo, hi, h: i.height, turn: i.turn! })
+  }
+  const titles: (Line & { last: number })[] = []
+  for (const l of lines.sort((a, b) => a.turn * a.x - b.turn * b.x)) {
+    // A unit in brackets ends a title.
+    const t = titles.find((k) => !k.text.endsWith(')') && k.turn === l.turn && Math.abs(l.x - k.last) <= 1.3 * k.h && l.lo < k.hi && k.lo < l.hi)
+    if (t) { t.text += ` ${l.text}`; t.lo = Math.min(t.lo, l.lo); t.hi = Math.max(t.hi, l.hi); t.last = l.x }
+    else titles.push({ ...l, last: l.x })
+  }
+  return titles.map((t) => {
+    const [a, b] = [Math.min(t.x, t.last), Math.max(t.x, t.last)]
+    return { cell: { text: t.text.replace(/\s+/g, ' ').trim(), x0: t.turn === 1 ? a - t.h : a, x1: t.turn === 1 ? b : b + t.h, y: t.lo, h: t.h, up: true }, top: t.hi }
+  })
+}
+
+/** Some programs write the numbers of several columns as one piece of text. */
+function apartOf(i: Piece): Piece[] {
+  const words = i.str.trim().split(/\s+/)
+  if (words.length < 2 || !(words.every((w) => AMOUNT.test(w)) || words.every((w) => w === '-'))) return [i]
+  let at = 0
+  return words.map((str) => {
+    const k = i.str.indexOf(str, at), wide = i.width / i.str.length
+    at = k + str.length
+    return { ...i, str, x: i.x + k * wide, width: str.length * wide }
+  })
+}
+
+const AMOUNT = /^[<>≥]?-?\d+(\.\d+)?$/
 /** Pieces of text on a page of a PDF, put together to lines and cells. y grows upwards. */
-export function pageRows(items: { str: string; x: number; y: number; width: number; height: number }[]): Cell[][] {
-  const lines: { y: number; items: typeof items }[] = []
-  for (const it of items.filter((i) => i.str.trim()).sort((a, b) => b.y - a.y)) {
+export function pageRows(given: Piece[]): Cell[][] {
+  // Bold letters are often made by printing the same words twice.
+  const all: Piece[] = []
+  for (const i of upright(given.filter((p) => p.str.trim()))) if (!all.some((k) => k.str === i.str && Math.abs(k.x - i.x) < 1 && Math.abs(k.y - i.y) < 1)) all.push(i)
+  const lines: { y: number; items: Piece[] }[] = []
+  for (const it of all.filter((i) => !i.turn).flatMap(apartOf).sort((a, b) => b.y - a.y)) {
     const line = lines.at(-1)
     if (line && Math.abs(line.y - it.y) <= Math.max(2, 0.4 * it.height)) line.items.push(it)
     else lines.push({ y: it.y, items: [it] })
   }
-  return lines.map(({ items: line }) => {
+  let rows = lines.map(({ items: line }) => {
     const cells: Cell[] = []
+    let before = ''
     for (const it of line.sort((a, b) => a.x - b.x)) {
-      const last = cells.at(-1), gap = last ? it.x - last.x1 : Infinity
-      if (last && gap < 0.45 * it.height) { last.text += (gap > 0.12 * it.height ? ' ' : '') + it.str; last.x1 = it.x + it.width }
+      const last = cells.at(-1), gap = last ? it.x - last.x1! : Infinity
+      const apart = gap > 0.12 * it.height && AMOUNT.test(it.str.trim()) && AMOUNT.test(before) // two numbers side by side are two cells
+      if (last && gap < 0.45 * it.height && !apart) { last.text += (gap > 0.12 * it.height ? ' ' : '') + it.str; last.x1 = it.x + it.width }
       else cells.push({ text: it.str, x0: it.x, x1: it.x + it.width, y: it.y, h: it.height })
+      before = it.str.trim()
     }
     return cells.map((c) => ({ ...c, text: c.text.replace(/\s+/g, ' ').trim() }))
   })
+  const bands: { lo: number; hi: number; cells: Cell[] }[] = []
+  for (const { cell, top } of sideTitles(all.filter((i) => i.turn))) {
+    const on = bands.find((b) => cell.y! < b.hi && b.lo < top)
+    if (on) { on.cells.push(cell); on.lo = Math.min(on.lo, cell.y!); on.hi = Math.max(on.hi, top) } else bands.push({ lo: cell.y!, hi: top, cells: [cell] })
+  }
+  for (const b of bands.filter((k) => k.cells.length > 1)) {
+    // Numbers among the titles belong to a graph.
+    rows = rows.map((r) => (r[0].y! < b.hi && r[0].y! > b.lo - 0.8 * r[0].h! ? r.filter((c) => !AMOUNT.test(c.text)) : r)).filter((r) => r.length)
+    const at = rows.findIndex((r) => r[0].y! < b.lo - 0.8 * r[0].h!)
+    rows.splice(at < 0 ? rows.length : at, 0, b.cells.map((c) => ({ ...c, y: b.lo })))
+  }
+  return rows
 }
 
-async function pdfPages(bytes: Uint8Array<ArrayBuffer>): Promise<Page[]> {
+/** The text of one page as it is seen, with the turn of the page taken into account. */
+export function piecesOf(items: { str: string; transform: number[]; width: number; height: number }[], view: number[], high: number): Piece[] {
+  return items.map((i) => {
+    const [a, b, , , e, f] = i.transform, along = [view[0] * a + view[2] * b, view[1] * a + view[3] * b]
+    const steep = Math.abs(along[1]) > 2 * Math.abs(along[0])
+    return { str: i.str, x: view[0] * e + view[2] * f + view[4], y: high - (view[1] * e + view[3] * f + view[5]), width: i.width, height: i.height || 8, ...(steep ? { turn: along[1] < 0 ? 1 as const : -1 as const } : {}) }
+  })
+}
+
+async function openPdf(bytes: Uint8Array<ArrayBuffer>) {
   const pdf = await import('pdfjs-dist/legacy/build/pdf.mjs')
   pdf.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/legacy/build/pdf.worker.min.mjs', import.meta.url).href
-  const task = pdf.getDocument({ data: bytes })
-  try {
-    const doc = await task.promise, pages: Page[] = []
-    for (let n = 1; n <= Math.min(doc.numPages, 200); n++) {
-      const { items } = await (await doc.getPage(n)).getTextContent()
-      pages.push({ name: '', rows: pageRows(items.flatMap((i) => ('str' in i ? [{ str: i.str, x: i.transform[4], y: i.transform[5], width: i.width, height: i.height || 8 }] : []))) })
-    }
-    if (!pages.some((p) => p.rows.length)) throw new Unreadable('This PDF is a scan: a picture of the page without any text in it. Type the layers by hand, or ask for the report as Excel.')
-    return pages
-  } finally { void task.destroy() }
+  return await pdf.getDocument({ data: bytes }).promise
 }
 
-export async function readFile(file: File): Promise<Read[]> {
-  if (file.size > 3e7) throw new Unreadable('This file is larger than 30 MB. Keep only the pages with the borehole tables.')
+async function pdfPages(bytes: Uint8Array<ArrayBuffer>): Promise<{ pages: Page[]; report: Report }> {
+  const doc = await openPdf(bytes), pages: Page[] = []
+  for (let n = 1; n <= Math.min(doc.numPages, 200); n++) {
+    const page = await doc.getPage(n), { items } = await page.getTextContent(), view = page.getViewport({ scale: 1 })
+    pages.push({ name: '', rows: pageRows(piecesOf(items.flatMap((i) => ('str' in i ? [i] : [])), view.transform, view.height)) })
+  }
+  return {
+    pages, report: {
+      pages: doc.numPages, scans: pages.flatMap((p, k) => (p.rows.length ? [] : [k + 1])),
+      async draw(n, turn, on) {
+        const page = await doc.getPage(n), size = page.getViewport({ scale: 1, rotation: page.rotate + turn })
+        const view = page.getViewport({ scale: Math.min(1600 / size.width, 3), rotation: page.rotate + turn })
+        on.width = view.width; on.height = view.height
+        await page.render({ canvas: on, viewport: view }).promise
+      },
+    },
+  }
+}
+
+/** "13, 15 to 21" */
+export const pageList = (list: number[]) => list.reduce((a: number[][], n) => { if (a.at(-1)?.at(-1) === n - 1) a.at(-1)!.push(n); else a.push([n]); return a }, []).map((r) => (r.length > 2 ? `${r[0]} to ${r.at(-1)}` : r.join(', '))).join(', ')
+
+/** What a file says. With a PDF comes the report itself, to look at. */
+export async function readFile(file: File): Promise<{ got: Read[]; report?: Report; error?: string }> {
+  if (file.size > 6e7) throw new Unreadable('This file is larger than 60 MB. Keep only the pages with the borehole tables.')
   const bytes = new Uint8Array(await file.arrayBuffer()), kind = /\.(\w+)$/.exec(file.name)?.[1].toLowerCase() ?? ''
   if (kind === 'xls') throw new Unreadable('This is the old Excel format. Open it in Excel, save it as .xlsx or .csv, and try again.')
-  let pages: Page[]
+  let pages: Page[], report: Report | undefined
   try {
-    pages = kind === 'pdf' ? await pdfPages(bytes) : kind === 'xlsx' || kind === 'xlsm' ? await xlsxPages(bytes) : [{ name: '', rows: csvRows(new TextDecoder().decode(bytes).replace(/^\uFEFF/, '')) }]
+    if (kind === 'pdf') ({ pages, report } = await pdfPages(bytes))
+    else pages = kind === 'xlsx' || kind === 'xlsm' ? await xlsxPages(bytes) : [{ name: '', rows: csvRows(new TextDecoder().decode(bytes).replace(/^\uFEFF/, '')) }]
   } catch (e) {
     throw e instanceof Unreadable ? e : new Unreadable('The app could not open this file. It may be damaged or locked with a password.')
   }
   const got = readBores(pages)
-  if (!got.length) throw new Unreadable('No table of layers was found. It needs a row of titles with a depth and a soil description, and the layers below it.')
-  return got
+  if (got.length) return { got, report }
+  const none = 'No table of layers was found. It needs a row of titles with a depth and a soil description, and the layers below it.'
+  if (!report) throw new Unreadable(none)
+  const scans = report.scans
+  return { got, report, error: !scans.length ? none : `${scans.length === report.pages ? 'Every page of this report is a picture' : `Pages ${pageList(scans)} of this report are pictures`}, which the app cannot read. Type the layers yourself, with the page in view below.` }
 }
 
 export const TEMPLATE = `${['Borehole', 'From (m)', 'To (m)', 'Soil description', 'SPT N', 'cu (kN/m2)', 'Friction angle (deg)', 'Unit weight (kN/m3)', 'mv (m2/MN)'].join(',')}\r\n`

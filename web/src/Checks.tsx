@@ -85,7 +85,9 @@ function Rests({ basis }: { basis: Basis }) {
       <ul className="basis">{shown.map((x) => <li key={x.what}><strong>{x.what}</strong>: {x.value} <span className={`from ${x.from}`}>{SOURCES[x.from]}</span>
         {(x.note || x.ask) && <small>{x.note}{x.ask ? ` To confirm by a ${x.ask}.` : ''}</small>}</li>)}</ul>
       <h4>Standards used</h4>
-      <ul className="basis">{basis.codes.map((x) => <li key={x.what}><strong>{x.what}</strong>: {x.code} <span className={`from ${x.status === 'confirm' ? 'assumed' : 'code'}`}>{STATUS[x.status]}</span>{x.note && <small>{x.note}</small>}</li>)}</ul>
+      <p className="row-note">The app uses selected rules of these standards, not all of them. A design that passes here still needs an engineer.</p>
+      <ul className="basis">{basis.codes.map((x) => <li key={x.what}><strong>{x.what}</strong>: {x.code}, {x.edition} <span className={`from ${x.status === 'confirm' ? 'assumed' : 'code'}`}>{STATUS[x.status]}</span>
+        <small>Used: {x.note} Not covered: {x.left}</small></li>)}</ul>
     </details>
   )
 }
@@ -95,13 +97,17 @@ const range = ([low, high]: number[]) => `${signed(low)} to ${signed(high)}`
 
 /** The app's results beside printed examples and another program. */
 function Proof() {
-  const { examples, frames } = proof, off = (x: typeof examples[number]) => 100 * (x.ours / x.theirs - 1)
+  const { examples, frames, soil } = proof, off = (x: typeof examples[number]) => 100 * (x.ours / x.theirs - 1)
   return (
     <details>
       <summary>How the results compare with published examples</summary>
       <p className="row-note">{examples.length} answers from printed examples, worked out again by this app. The largest difference is {fmt(Math.max(...examples.map((x) => Math.abs(off(x)))), 1)}%. These test the method, not your building.</p>
       <div className="table-wrap tall"><table><thead><tr><th>Example</th><th className="num">Printed</th><th className="num">This app</th><th className="num">Difference</th></tr></thead>
         <tbody>{examples.map((x) => <tr key={x.what + x.source}><td>{x.group}: {x.what}<small className="from-book">{x.source}. {x.note}</small></td><td className="num">{fmt(x.theirs, x.theirs < 100 ? 1 : 0)} {x.unit}</td><td className="num">{fmt(x.ours, x.ours < 100 ? 1 : 0)} {x.unit}</td><td className="num">{signed(off(x))}</td></tr>)}</tbody></table></div>
+      <h4>Safe soil values, beside two real soil reports</h4>
+      <p className="row-note">The layers of the reports went into the app, which worked out the safe values by itself. It gives {fmt(Math.min(...soil.map((x) => 100 - 100 * x.ours / x.theirs)), 0)} to {fmt(Math.max(...soil.map((x) => 100 - 100 * x.ours / x.theirs)), 0)}% less than the reports work out. A soil engineer can still advise less, as one of the two does: a value from your report comes first.</p>
+      <div className="table-wrap tall"><table><thead><tr><th>Site</th><th className="num">Report</th><th className="num">This app</th></tr></thead>
+        <tbody>{soil.map((x) => <tr key={x.site + x.what}><td>{x.what}<small className="from-book">{x.site}. {x.note}</small></td><td className="num">{x.theirs} {x.unit}</td><td className="num">{x.ours} {x.unit}</td></tr>)}</tbody></table></div>
       <h4>Whole buildings, beside {frames.program.split(' ')[0]}</h4>
       <p className="row-note">OpenSees is the open earthquake engineering program of the University of California, Berkeley. It solved the same {frames.rows.length} buildings by itself, with the same loads. The figures are how far this app is from it, at the places with the least and the most.</p>
       <div className="table-wrap"><table><thead><tr><th>Building</th><th className="num">Time of one sway</th><th className="num">Beams, earthquake</th><th className="num">Columns, earthquake</th><th className="num">Beams, weight only</th></tr></thead>

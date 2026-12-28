@@ -21,7 +21,7 @@ def one(name, **more):
 
 
 def test_an_even_house_meets_all():
-    got = D.design(HOUSE)
+    got = D.design({**HOUSE, "zone": "III"})
     assert {x["state"] for x in got["loads"]["whole"]} == {"ok"}
     assert next(t for t in got["todo"] if t["name"].startswith("Shape and stability"))["done"]
 
@@ -46,7 +46,7 @@ def test_corners_and_steps():
     assert corner["state"] == "look" and "33%" in corner["text"]
     assert one("Even plan", off=[[1, 0], [2, 0], [0, 0]])["state"] == "ok"  # a whole row away is a rectangle again
     step = one("Even upwards", off=[[0, 0, 2], [0, 1, 2], [1, 0, 2], [1, 1, 2]])
-    assert step["state"] == "bad" and "3.00 times" in step["text"]
+    assert step["state"] == "ok" and "3.00 times" in step["text"] and "more exact" in step["text"]  # Table 6 (iii) asks for that method
 
 
 def test_an_open_yard_is_not_an_inner_corner():
@@ -102,3 +102,24 @@ def test_uneven_sinking_of_every_pair():
 
 def test_nothing_uneven_without_layers():
     assert loads()["settle"]["pairs"] == []
+
+
+def test_the_two_ways_must_sway_apart():
+    """IS 1893:2016 Table 6 (vii), only in zones IV and V."""
+    ways = lambda x, y: {"directions": {d: {"modes": [{"period": t, "share": 0.8}, {"period": 9, "share": 0.1}]} for d, t in (("x", x), ("y", y))}}  # noqa: E731
+    assert whole._periods(ways(1.0, 0.89))["state"] == "ok"
+    assert whole._periods(ways(1.0, 0.95))["state"] == "look"
+    assert not [x for x in loads(zone="III")["whole"] if x["name"] == "Different sway each way"]
+
+
+def test_a_softer_floor_is_allowed_if_it_hardly_moves():
+    """IS 1893:2016 Table 6 (i): 0.2% of the height."""
+    def way(ratio, exact=True):
+        one = {"stiff": [90, 100], "storeys": [{"ratio": ratio, "shear": 1, "move": 1}, {"ratio": 0.009, "shear": 1, "move": 1}]}
+        return whole._soft({"exact": exact, "directions": {"x": one, "y": one}})["state"]
+    assert [way(0.0019), way(0.0021), way(0.0019, False)] == ["ok", "bad", "look"]
+
+
+def test_m25_over_15_m():
+    assert one("Concrete for a tall building", floors=6, fck=20)["state"] == "bad"
+    assert one("Concrete for a tall building", floors=6, fck=25)["state"] == "ok"

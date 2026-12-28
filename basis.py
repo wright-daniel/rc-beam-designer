@@ -24,18 +24,24 @@ FROM = {"report": "Soil report", "input": "Your input", "worked": "Worked out", 
 SOIL, STRUCTURE = "soil engineer", "structural engineer"
 ZONES = {"II": "II (low)", "III": "III (moderate)", "IV": "IV (high)", "V": "V (very high)"}
 
-# (what is checked, standard and edition, status, note). Read: the clause was read from the printed standard.
+# (what it is used for, standard, edition with amendments, status, what the app takes from it, what it leaves out).
+# checked: the rules used were compared with the printed standard. partly: so were they, but an important part of the
+# rules is not worked out. confirm: something in it still needs an engineer. None of them is followed in full.
 CODES = [
-    ("Strength, cracks, bars and cover of all concrete parts", "IS 456:2000", "checked", "Compared with worked examples and hand sums in the tests."),
-    ("Earthquake push and movement", "IS 1893 (Part 1):2016", "confirm", "Only the 2002 edition was read from the print. The 2016 limits come from secondary sources."),
-    ("Earthquake detailing", "IS 13920:2016", "confirm", "Only the 1993 edition was read from the print. The joints were compared with a worked example of IIT Gandhinagar."),
-    ("Live loads", "IS 875 (Part 2):1987", "confirm", "The values should be compared with the print."),
-    ("Wind", "IS 875 (Part 3):2015", "confirm", "The tables should be compared with the print."),
-    ("Safe pressure and sinking limits of soil", "IS 6403:1981, IS 1904:1986", "checked", "The safety factor and the values between the tables are for a soil engineer."),
-    ("Sinking", "IS 8009 (Parts 1 and 2)", "confirm", "The figures were read from the print. The stiffness of clay and sand from the N value is an estimate."),
-    ("Piles", "IS 2911 (Part 1/Sec 2):2010", "confirm", "The strength was read from the print. A load test on site must confirm it."),
+    ("Concrete parts", "IS 456", "2000, amendments 1 to 5", "partly", "Bending, shear, twist, columns, footings, cracks, movement, bar lengths and spacing, slab table 26.",
+     "BIS lists a sixth amendment (2024) that was not compared. Fire and very harsh surroundings are not worked out."),
+    ("Earthquake forces and movement", "IS 1893 (Part 1)", "2016, amendments 1 and 2", "partly", "Zones, spectra, both methods, load cases with up and down shaking, twisting, movement, uneven shapes.",
+     "Floors that bend in their own plane, brick walls as stiffness, and soil that turns liquid (only a warning)."),
+    ("Earthquake detailing", "IS 13920", "2016, amendments 1 and 2", "checked", "Beams, columns, joints and lift walls of concrete.", "Flat slabs and precast parts."),
+    ("Weights of materials", "IS 875 (Part 1)", "2026", "checked", "Concrete, brick and block walls, plaster.", "Floor finishes are a usual value, not a sum of your layers."),
+    ("People and furniture", "IS 875 (Part 2)", "1987", "checked", "Floors, roofs, stairs and balconies.", "Single heavy loads such as a safe, and a push on the railing. The load on columns is not lowered for many floors, which is on the safe side."),
+    ("Wind", "IS 875 (Part 3)", "2015", "partly", "Speeds of towns, height, ground, cyclone coast, size and the push on the whole building.",
+     "The printed copy held no amendments. Hills, gusts on slender buildings, windows and light roofs are not worked out."),
+    ("Safe pressure of soil", "IS 6403 and IS 1904", "1981 and 1986", "confirm", "Strength of the layers and limits of sinking.", "The safety factor and the values between the tables are for a soil engineer."),
+    ("Sinking", "IS 8009 (Parts 1 and 2)", "1976 and 1980", "confirm", "Sinking of footings, rafts and pile groups.", "The stiffness of clay and sand from the N value is an estimate."),
+    ("Piles", "IS 2911 (Part 1/Sec 2)", "2010", "confirm", "Strength of bored piles in the layers.", "A load test on site must confirm it."),
 ]
-STATUS = {"checked": "Compared", "confirm": "To confirm"}
+STATUS = {"checked": "Compared with the print", "partly": "Compared, partly used", "confirm": "To confirm"}
 
 
 def rows(b: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
@@ -52,7 +58,7 @@ def rows(b: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
     add("Loads", "People and furniture on the floors", f"{live:g} kN/m² ({name.lower()})", "code", "IS 875 (Part 2) Table 1, for the use you chose.")
     add("Loads", "People on the roof", f"{building.ROOF_LIVE:g} kN/m²", "code", "IS 875 (Part 2) Table 2, a roof people can walk on.")
     add("Loads", "Floor finish, and finish with waterproofing on the roof", f"{building.FINISH:g} and {building.ROOF_FINISH:g} kN/m²", "assumed", "Thick stone, or a garden on the roof, weighs more.", STRUCTURE)
-    add("Loads", "Weight of reinforced concrete", f"{building.CONCRETE:g} kN/m³", "code", "IS 456 Cl. 19.2.1.")
+    add("Loads", "Weight of reinforced concrete", f"{building.CONCRETE:g} kN/m³", "code", "IS 456 Cl. 19.2.1, and within the range of IS 875 (Part 1).")
     kind, density, out_mm, in_mm = building.WALLS[b["walls"]]
     if density:
         add("Loads", "Outer walls", f"{kind.lower()}, {b.get('wallOut') or out_mm:g} mm", typed("wallOut"), f"{density:g} kN/m³ and plaster on both faces. Doors and windows are not taken off.")
@@ -61,10 +67,10 @@ def rows(b: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
         add("Loads", "Inner walls", how if inner == "none" else f"{b.get('wallIn') or in_mm:g} mm, {how}", "input" if b.get("inner") else "assumed", "" if inner == "none" else "Weight only. Walls are never counted as strength.")
     add("Loads", "Wall round the roof", f"{r['parapet']:g} m high", "assumed")
     if r["balconies"]:
-        add("Loads", "Balconies", f"{building.BALCONY_LIVE:g} kN/m² and a railing of {building.RAILING:g} kN/m", "code", "IS 875 (Part 2) for the people; the railing is assumed.")
+        add("Loads", "Balconies", f"{building.balcony_live(b, 1.0)[0]:g} kN/m² and a railing of {building.RAILING:g} kN/m", "code", "IS 875 (Part 2) Table 1 for the people, or 1.5 kN/m along the edge if that is worse. The railing is assumed. Each balcony is also shaken up and down (IS 1893 Cl. 7.12.2.2).")
 
     for key, what, usual, mark in (("fck", "Concrete", building.FCK, "M"), ("fy", "Steel", building.FY, "Fe")):
-        add("Materials", what, f"{mark}{b.get(key) or usual:g}", typed(key))
+        add("Materials", what, f"{mark}{b.get(key) or usual:g}", typed(key), "The bars must stretch at least 14.5% before they break: order a grade marked D, such as Fe 500D (IS 13920 Cl. 5.3)." if key == "fy" and b["zone"] != "II" else "")
     add("Materials", "Concrete over the bars", f"slabs 20, beams {joints.BEAM_COVER}, columns {joints.COVER}, footings 50 mm", "assumed", "For ordinary surroundings (IS 456 Table 16). Near the sea or in harsh soil it must be more.", STRUCTURE)
 
     source = {"report": "report", "own": "input", "layers": "worked", "assumed": "assumed"}[ground["source"]]
@@ -103,5 +109,5 @@ def rows(b: dict[str, Any], r: dict[str, Any]) -> list[dict[str, Any]]:
 
 def look(b: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:
     piled = bool(r.get("piles"))
-    codes = [{"what": a, "code": c, "status": s, "note": n} for a, c, s, n in CODES if piled or a != "Piles"]
+    codes = [{"what": a, "code": c, "edition": e, "status": s, "note": n, "left": x} for a, c, e, s, n, x in CODES if piled or a != "Piles"]
     return {"rows": rows(b, r), "codes": codes}

@@ -209,7 +209,7 @@ def _design_one_way_slab(input_dict):
     # Step 8: Distribution Reinforcement
     dist_ast = ast_min
     dist_area_bar = (math.pi / 4) * dist_bar_dia**2
-    max_dist_spacing = min(5 * d, 450)  # IS 456:2000 Cl. 26.3.3(b)
+    max_dist_spacing = min(5 * d, 300)  # IS 456:2000 Cl. 26.3.3(b), Amendment 3
     dist_spacing_adopted = _optimal_spacing(dist_area_bar, dist_ast, max_dist_spacing)
     dist_ast_provided = (dist_area_bar * 1000) / dist_spacing_adopted
 
@@ -596,7 +596,7 @@ def _run_slab_checks(input_dict, result):
 
     dist_label = "Distribution" if result["isOneWay"] else "Secondary (Y-direction)"
     dist_short_label = "Distribution" if result["isOneWay"] else "Secondary"
-    dist_clause = "Cl. 26.3.3(b): lesser of 5d or 450mm" if result["isOneWay"] else "Cl. 26.3.3(a): lesser of 3d or 300mm"
+    dist_clause = "Cl. 26.3.3(b): lesser of 5d or 300mm" if result["isOneWay"] else "Cl. 26.3.3(a): lesser of 3d or 300mm"
     checks["distSteelMaxSpacing"] = {
         "name": f"{dist_label} Steel Max Spacing ({dist_clause})",
         "shortName": f"{dist_short_label} Spacing",

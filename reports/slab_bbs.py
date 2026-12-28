@@ -41,7 +41,7 @@ def build_slab_bbs(i: dict[str, Any], r: dict[str, Any], member: str = "S1") -> 
         """Bars that tie the top bars together."""
         s = strips.get("dist") or strips["longBottom" if over == "short" else "shortBottom"]
         area = math.pi / 4 * s["dia"] ** 2
-        sp = min(math.floor(area * 1000 / r["astMin"] / 10) * 10, 450)
+        sp = min(math.floor(area * 1000 / r["astMin"] / 10) * 10, 300)
         n = count(run_width, sp)
         return s["dia"], n, length, sp
 

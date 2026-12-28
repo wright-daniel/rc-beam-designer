@@ -70,7 +70,7 @@ def test_the_tie_force_is_added_to_the_bending():
 
 def test_tie_force():
     assert tie_beams.tie_force(0.04, 1000) == 50  # never under 5 %
-    assert tie_beams.tie_force(0.18, 1000) == pytest.approx(90)
+    assert tie_beams.tie_force(0.4, 1000) == pytest.approx(100)  # a quarter of the share
 
 
 def test_frame_with_a_beam_at_the_ground_is_in_balance():

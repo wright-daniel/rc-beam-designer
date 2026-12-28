@@ -150,6 +150,7 @@ class SlabInput(BaseModel):
     fy: int
     floorFinish: float = Field(..., ge=0, description="Finishes and partitions (kN/m²); self-weight is added")
     edgeLoad: Optional[float] = Field(None, ge=0, description="Wall or railing along the free edge of a cantilever (kN/m)")
+    shake: Optional[float] = Field(None, ge=0, le=1, description="Share of its weight by which an earthquake shakes a cantilever up and down (IS 1893-1 Cl. 7.12.2.2)")
     liveLoad: float = Field(..., ge=0, description="Live load (kN/m²)")
     cantilever: Optional[bool] = None
     longEdges: Optional[int] = Field(None, ge=0, le=2, description="Long edges that carry on into another slab")

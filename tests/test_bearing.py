@@ -53,6 +53,17 @@ def test_n_value_through_figure_1():
     assert bearing._angle({"phi": 33, "n": 50}, 50.0) == 33  # the measured angle comes first
 
 
+def test_silt_that_sticks_by_hand():
+    # c 40, phi 7, tested without letting the water out. Under 28 degrees only the local formula: 2/3 c and atan(0.67 tan 7) = 4.70 degrees.
+    layers = [[15, "silt", 7, 40, 7, 19, None]]
+    assert borehole.problems(layers) == [] and borehole.problems([[15, "silt", 7, None, 7, 19, None]])  # so little friction only together with c
+    low = math.degrees(math.atan(0.67 * math.tan(math.radians(7))))
+    nc, (nq, ny) = 5.14 + (6.49 - 5.14) * low / 5, bearing.factors(low)
+    got = bearing.strength(rows(layers), 20, 1.5, (2, 2))["net"]
+    assert got == pytest.approx(2 / 3 * 40 * nc * 1.2 + 28.5 * (nq - 1) * 1.2 + 19 * ny * 0.6, rel=0.002)
+    assert got > 5 * bearing.strength(rows([[15, "silt", 7, 0.0, 7, 19, None]]), 20, 1.5, (2, 2))["net"]
+
+
 def test_clay_by_hand():
     got = bearing.one(rows(CLAY), 1.0, 1.5, (3, 2))
     assert got["net"] == pytest.approx(5.14 * 60 * (1 + 0.2 * 2 / 3)) and got["strength"] == pytest.approx(got["net"] / 3)

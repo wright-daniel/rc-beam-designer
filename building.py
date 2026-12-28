@@ -121,7 +121,8 @@ FCK, FY = 25, 500
 CONCRETE = 25.0
 FINISH, ROOF_FINISH, ROOF_LIVE = 1.5, 2.0, 1.5  # kN/m2; the roof has waterproofing and people can walk on it
 PARAPET = 1.0  # m
-BALCONY_LIVE, RAILING = 3.0, 1.0  # kN/m2 (IS 875-2) and kN/m along the edge
+BALCONY_LIVE, RAILING = 3.0, 1.0  # kN/m2 for homes (IS 875-2 Table 1; at least 4 for all other uses) and kN/m along the edge
+BALCONY_EDGE = 1.5  # kN/m, people along the outer edge instead of all over it (IS 875-2 Table 1)
 BALCONY = (0.5, 2.5)  # m; each one may have a lower limit, see _balcony_limit
 BUMP = (0.3, 2.0)  # m, as above, for a slab that carries a wall at its edge
 SPLIT = (0.08, 0.92)
@@ -132,8 +133,8 @@ EARTH = 20.0  # kN/m3, footing and backfill together
 MAX_BAYS = 16  # grid lines need not all carry columns
 USES = {  # kN/m2, IS 875-2 Table 1
     "home": ("Home", 2.0), "office": ("Office", 4.0), "shop": ("Shop", 4.0), "school": ("School", 3.0), "hospital": ("Hospital wards", 2.0)}
-WALLS = {  # name, kN/m3, usual thickness outside and inside (mm)
-    "brick": ("Brick", 20.0, 230, 115), "block": ("Light block", 9.0, 200, 100), "none": ("No", 0.0, 0, 0)}
+WALLS = {  # name, kN/m3 (IS 875-1:2026 has 19.25 for brick and 9.1 to 11.1 for walls of autoclaved blocks), usual thickness outside and inside (mm)
+    "brick": ("Brick", 20.0, 230, 115), "block": ("Light block", 11.0, 200, 100), "none": ("No", 0.0, 0, 0)}
 PLASTER = 0.6  # kN/m2, both faces
 INNER = {"usual": 1 / 3, "many": 0.5}  # m of wall per m2 of floor; a third is the least IS 875-2 Cl. 3.1.2 allows for walls not placed yet
 SAND = ("gravel", "sand", "looseSand", "unknown")  # weaker under water
@@ -175,8 +176,8 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
     if b.get("layers"):
         for message in borehole.problems(b["layers"]):
             err("layers", message)
-    if len(b.get("bores") or []) > 9:
-        err("layers", "Use at most 10 boreholes")
+    if len(b.get("bores") or []) > 19:
+        err("layers", "Use at most 20 boreholes")
     for k, o in enumerate(b.get("bores") or [], 2):
         for message in borehole.problems(o["layers"]):
             err("layers", f"{o.get('name') or f'Borehole {k}'}: {message}")
@@ -221,6 +222,13 @@ def _number(v) -> float | None:
         return v if 0 <= (v := float(v)) <= 2 else None
     except (TypeError, ValueError):
         return None
+
+
+def balcony_live(b, out: float) -> tuple[float, float]:
+    """kN/m2 of people on a balcony: for the beam that holds it, and for its own bending, where a line of
+    people along the edge bends a balcony of less than 1 m more than a full one."""
+    all_over = BALCONY_LIVE if b["use"] == "home" else max(USES[b["use"]][1], 4.0)
+    return all_over, max(all_over, 2 * BALCONY_EDGE / out)
 
 
 def wall_weights(b) -> tuple[float, float]:
@@ -1374,7 +1382,7 @@ def _beam_loads(b, parts, level, shape, area, extra, slab, size, held) -> dict[s
         out_by = shape["balconies"].get((key, level))
         if out_by:
             g = (CONCRETE * _balcony_depth(b, _name(key), out_by) / 1000 + FINISH) * out_by + _at_edge(b, shape, key, level, out_by)
-            q = BALCONY_LIVE * out_by
+            q = balcony_live(b, out_by)[0] * out_by
             pieces.append((begin, span, {"dead": g, "live": q, "count": q, "evenDead": g, "evenLive": q}))
             src.append(("balcony", _name(key), g * long, q * long))
     wall = walls / span
@@ -1709,11 +1717,12 @@ def _beside(b, shape, stair, slab, per_m2) -> dict[str, Any] | None:
 def _balcony(b, shape, key, level, out, name) -> dict[str, Any]:
     depth = _balcony_depth(b, name, out)
     length = b["xs"][key[1]] if key[0] == "x" else b["ys"][key[2]]
-    edge = _at_edge(b, shape, key, level, out)
+    edge, live = _at_edge(b, shape, key, level, out), balcony_live(b, out)[1]
     return {"id": f"{name}/b", "from": _ends(key)[0], "to": _ends(key)[1], "storey": level + 1, "out": out, "length": length, "D": depth, "limit": _balcony_limit(b, shape, key, level),
             "bump": "wall" if (key, level) in shape["bumps"] else "roof" if (key, level) in shape["bumpRoofs"] else None,
-            "dead": CONCRETE * depth / 1000 + FINISH + edge / out, "live": BALCONY_LIVE,
-            "send": {"type": "cantilever", "lx": _r(out), "ly": _r(length), "D": depth, "floorFinish": FINISH, "edgeLoad": _r(edge), "liveLoad": BALCONY_LIVE,
+            "dead": CONCRETE * depth / 1000 + FINISH + edge / out, "live": live,
+            "send": {"type": "cantilever", "lx": _r(out), "ly": _r(length), "D": depth, "floorFinish": FINISH, "edgeLoad": _r(edge), "liveLoad": _r(live),
+                     "shake": _r(quake.STICKS_OUT * quake.vertical(b["zone"], importance(b))),
                      "supportWidth": BEAMS[0][0], "fck": b["fck"], "fy": b["fy"]}}
 
 
@@ -1937,13 +1946,18 @@ def ideas(b: dict[str, Any]) -> list[dict[str, Any]]:
 _WORDS = {"single": 1, "one": 1, "double": 2, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 _NUMBER = r"(\d+(?:\.\d+)?)"
 _FEET = r"(?:feet|foot|ft|'|′)"
-# IS 1893 (Part 1):2016, Annex E
+# IS 1893 (Part 1):2016, Annex E. The last ones of each row are not printed there: they lie in that zone on its map (Fig. 1).
 CITIES = {
-    "II": "bengaluru bangalore hyderabad nagpur jaipur bhopal indore visakhapatnam vizag mysuru mysore ranchi raipur madurai aurangabad jodhpur udaipur",
-    "III": "mumbai pune chennai kolkata ahmedabad surat vadodara kochi lucknow kanpur agra varanasi bhubaneswar coimbatore goa thane nashik vijayawada "
-           "thiruvananthapuram mangaluru mangalore kozhikode",
-    "IV": "delhi noida gurugram gurgaon chandigarh dehradun patna amritsar shimla ludhiana nainital roorkee gangtok darjeeling",
-    "V": "guwahati srinagar bhuj shillong imphal kohima aizawl agartala itanagar",
+    "II": "ajmer allahabad prayagraj aurangabad bangalore bengaluru bhilai bhopal chitradurga cuddalore gulbarga kalaburagi hyderabad jaipur jamshedpur "
+          "jhansi jodhpur kota kurnool madurai mysuru mysore nagpur nagarjunasagar pondicherry puducherry raipur ranchi rourkela sironj thanjavur "
+          "tiruchirappalli trichy udaipur visakhapatnam vishakhapatnam vizag indore",
+    "III": "agra ahmedabad asansol bareilly belgaum belagavi bhatinda bathinda bhubaneswar bhubaneshwar bijapur bikaner bokaro burdwan calicut kozhikode "
+          "chennai coimbatore cuttack dharwad dharmapuri durgapur gaya jabalpur kakrapara kalpakkam kanchipuram kanpur karwar kochi kolkata lucknow "
+          "mangaluru mangalore mumbai nashik nasik nellore osmanabad panjim panaji patiala pune rajkot salem solapur surat tarapur thane "
+          "thiruvananthapuram trivandrum tiruvannamalai vadodara varanasi vellore vijayawada goa",
+    "IV": "almora ambala amritsar bahraich barauni bulandshahr chandigarh darjeeling dehradun delhi gangtok gorakhpur ludhiana moradabad munger mungher "
+          "nainital patna pilibhit roorkee shimla noida gurugram gurgaon",
+    "V": "bhuj darbhanga guwahati imphal jorhat kohima mandi sadiya shillong srinagar tezpur aizawl agartala itanagar",
 }
 _USE_WORDS = {"hospital": "hospital|clinic|nursing", "school": "school|college|classroom|coaching", "office": "office", "shop": "shop|store|showroom|retail|market",
               "home": "house|home|villa|bungalow|flat|apartment|residen"}

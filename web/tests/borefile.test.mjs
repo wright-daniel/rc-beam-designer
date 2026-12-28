@@ -26,12 +26,12 @@ test('a plain table with from and to, its water and its name', () => {
   assert.ok(got[0].notes.some((t) => t.includes('">36"')))
 })
 
-test('sample rows give the smallest N and no made-up depth', () => {
+test('sample rows give the smallest N, and say that the ends of the layers are taken from the samples', () => {
   const [got] = read('Depth (m),Description of strata,N value,Cohesion (kg/cm2)\n1.5,Soft silty clay,4,0.2\n3.0,,3,0.3\n4.5,,5,\n6.0,Stiff clay,R,1\n7.5,,5/8/12,')
-  assert.deepEqual(cells(got), [['', 'softClay', '3', '19.614', '', '', ''], ['', 'stiffClay', '', '98.07', '', '', '']])
-  assert.ok(got.notes.some((t) => t.includes('1.5, 3, 4.5 m') && t.includes('does not say where it ends')))
+  assert.deepEqual(cells(got), [['6', 'softClay', '3', '19.614', '', '', ''], ['7.5', 'stiffClay', '', '98.07', '', '', '']])
+  assert.ok(got.notes.some((t) => t.includes('depths of samples')))
   assert.ok(got.notes.some((t) => t.includes('refused')) && got.notes.some((t) => t.includes('5/8/12')))
-  assert.ok(layers.reviewLayers(layers.layersOf(got.bore.layers)).problems.length >= 2) // cannot be used before the user fills them
+  assert.ok(layers.reviewLayers(layers.layersOf(got.bore.layers)).problems.length === 0) // cannot be used before the user fills them
 })
 
 test('unclear soil is left for the user, and blocks the use', () => {
@@ -78,4 +78,46 @@ test('an Excel file, packed as Excel packs it', async () => {
   assert.equal(none, undefined)
   await assert.rejects(file.readFile(new File(['hello'], 'x.xlsx')), /not an Excel file/)
   await assert.rejects(file.readFile(new File(['a,b\n1,2'], 'x.csv')), /No table of layers/)
+})
+
+// The next tables are made up, but laid out like tables in real reports.
+const flat = (str, x, y, width = str.length * 4.5) => ({ str, x, y, width, height: 9 })
+const upwards = (str, x, y, width = str.length * 4.5) => ({ str, x, y, width, height: 9, turn: 1 })
+
+test('titles written upwards, words in the middle of their rows, and a table that goes on over the page', () => {
+  const titles = (name, extra = []) => [flat(`TEST RESULTS (${name})`, 200, 500), flat('SPT', 232, 470), flat('Soil Description', 110, 440), flat('Density and Moisture', 330, 470, 90),
+    upwards('Bore hole depth', 82, 380), upwards('Soil classification', 195, 380), upwards('Observed', 225, 380), upwards('Corrected', 253, 380), upwards('Moisture', 340, 380), upwards('Content (%)', 351, 380), upwards('Bulk Density', 380, 380), upwards('(gm/cc)', 391, 380), ...extra]
+  const row = (y, depth, symbol, n, corrected, moist, unit) => [flat(depth, 74, y, 17), flat(symbol, 188, y, 10), flat(n, 218, y, 8), flat(corrected, 240, y, 20), flat(`${moist} ${unit}`, 335, y, 55)]
+  const one = [...titles('BH-1'), ...row(350, '1.00', 'CI', '-', '-', '20.1', '1.85'), ...row(327, '1.50', '-', '9', '12.9', '20.3', '1.90'), flat('Silty clay of', 110, 343), flat('medium plasticity', 105, 332),
+    ...row(304, '3.00', '-', '13', '15.5', '23.3', '1.80'), ...row(281, '4.50', 'MI', '17', '16.9', '17.1', '1.92'), ...row(258, '6.00', '-', '19', '16.2', '21.3', '1.95'), flat('Clayey silt', 110, 281), flat('SOIL LAB LTD.', 670, 20)]
+  const two = [...titles('BH-1'), ...row(350, '7.50', 'MI', '22', '16.2', '19.1', '1.96'), ...row(327, '9.00', '-', '33', '19.6', '17.6', '1.97'), flat('Clayey silt', 110, 338)]
+  const water = [flat('BORE HOLE NO.', 200, 700), flat('DEPTH OF WATER TABLE (m)', 330, 700), flat('BH-1', 236, 680), flat('1.60', 380, 680), flat('BH-2', 236, 660), flat('2.40', 380, 660)]
+  const got = file.readBores([water, one, two].map((p) => ({ name: '', rows: file.pageRows(p) })))
+  assert.equal(got.length, 1)
+  assert.deepEqual([got[0].bore.name, got[0].bore.water], ['BH-1', '1.6'])
+  assert.deepEqual(cells(got[0]), [['3', 'clay', '9', '', '', '18.149', ''], ['9', 'silt', '13', '', '', '17.658', '']]) // the N observed, not the corrected one
+  assert.deepEqual(got[0].said, ['Silty clay of medium plasticity', 'Clayey silt'])
+})
+
+test('a sideways page, one title over two depths, and blows of a cone test', () => {
+  const page = (titles) => [flat('Bore Hole', 600, 530), flat('Job No.', 680, 530), flat('4', 625, 512, 5), flat('Water table depth -', 440, 490), flat('2.30 m', 586, 490), ...titles,
+    ...[['0.00', '0.75', '17', 370], ['0.75', '1.50', '22', 330], ['1.50', '3.00', 'N>50', 290], ['3.00', '6.00', 'N>50', 250]].flatMap(([a, b, n, y]) => [flat(a, 92, y, 20), flat(b, 127, y, 20), flat(n, 262, y)]), flat('Soft clay stone', 190, 350), flat('Hard rock', 200, 270)]
+  const upright = page([upwards('DEPTH FROM N.S.L.', 118, 400), upwards('(m)', 129, 400), upwards('DESCRIPTION OF STRATA', 215, 400), upwards('OBSERVED DCPT VALUE', 270, 400)])
+  const down = (str, x) => ({ ...flat(str, x, 480), turn: -1 })
+  const sideways = page([down('DEPTH FROM N.S.L.', 118), down('(m)', 107), down('DESCRIPTION OF STRATA', 215), down('OBSERVED DCPT VALUE', 270)]).map((p) => ({ ...p, x: -p.y, y: p.x, turn: p.turn ? undefined : 1 }))
+  for (const items of [upright, sideways]) {
+    const [got] = file.readBores([{ name: '', rows: file.pageRows(items) }])
+    assert.deepEqual([got.bore.name, got.bore.water], ['BH-4', '2.3'])
+    assert.deepEqual(cells(got).map((r) => r.slice(0, 3)), [['1.5', '', ''], ['6', 'rock', '']]) // clay stone is not clay
+    assert.ok(got.notes.some((t) => t.includes('cone test')))
+  }
+  // Turned pages: a line that runs up the page is read as a flat one.
+  const [piece] = file.piecesOf([{ str: 'N', transform: [0, 9, -9, 0, 100, 50], width: 6, height: 9 }], [0, 1, 1, 0, 0, 0], 600)
+  assert.equal(piece.turn, undefined)
+})
+
+test('prose is no table, and pages are listed shortly', () => {
+  const rows = file.pageRows([flat('The depth of foundation in this soil is taken', 50, 700), flat('1.50', 60, 680), flat('and the bearing capacity is 12.5', 100, 680), flat('0.80', 60, 660), flat('for the shape', 100, 660)])
+  assert.equal(file.readBores([{ name: '', rows }]).length, 0)
+  assert.equal(file.pageList([3, 13, 14, 15, 20, 21]), '3, 13 to 15, 20, 21')
 })

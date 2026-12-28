@@ -135,6 +135,13 @@ def _moment_steps(i, r, w, c, strips) -> list[dict[str, Any]]:
     kind = r["kind"]
     if kind == "cantilever":
         pu = 1.5 * w["edge"]
+        if r["case"] != "1.5 (DL + LL)":
+            fd, fl = (1.2, 1.2) if "LL" in r["case"] else (1.5, 0.0)
+            fd *= 1 + i["shake"]
+            return [_why(_step("Moment at the support", f"Mu = ({_n(fd, 2)} dead + {_n(fl, 2)} live) lx^2 / 2 + {_n(fd, 2)} P lx",
+                               f"({_n(fd, 2)} x {_n(w['dead'], 2)} + {_n(fl, 2)} x {_n(w['live'], 2)}) x {_n(lx, 2)}^2 / 2 + {_n(fd, 2)} x {_n(w['edge'], 2)} x {_n(lx, 2)}",
+                               strips["top"]["mu"], "kN.m/m", "IS 1893-1 Cl. 7.12.2.2", key="mu"),
+                         f"An earthquake also shakes what sticks out up and down, here by {_n(i['shake'], 2)} of its weight. That is worse than 1.5 (dead + live).")]
         return [_why(_step("Moment at the support", "Mu = wu lx^2 / 2" + (" + 1.5 P lx" if pu else ""),
                            f"{wu} x {_n(lx, 2)}^2 / 2" + (f" + {_n(pu, 2)} x {_n(lx, 2)}" if pu else ""), strips["top"]["mu"], "kN.m/m",
                            key="mu"), "All the load hangs off the support, so the bending is largest there.")]

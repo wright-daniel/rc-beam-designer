@@ -21,6 +21,12 @@ def test_a_printed_answer(row):
     assert row["ours"] == pytest.approx(row["theirs"], rel=row["limit"] / 100)
 
 
+@pytest.mark.parametrize("row", proof.soil(), ids=lambda r: r["site"][:12] + r["what"])
+def test_beside_real_soil_reports(row):
+    """Not more than the soil engineer allowed, and not so little that it is of no use."""
+    assert 0.5 * row["theirs"] < row["ours"] <= row["theirs"]
+
+
 def test_the_page_shows_the_results_of_today():
     assert (ROOT / "web" / "src" / "proof.json").read_text(encoding="utf-8") == proof.text(), "run tools/proof.py"
     assert (ROOT / "PROOF.md").read_text(encoding="utf-8") == proof.page(), "run tools/proof.py"

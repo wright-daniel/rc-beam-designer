@@ -338,6 +338,8 @@ export interface SlabInput {
   cantilever?: boolean
   /** Wall or railing along the free edge of a cantilever, kN/m. */
   edgeLoad?: number
+  /** Share of its weight by which an earthquake shakes a cantilever up and down. */
+  shake?: number
   longEdges?: number
   shortEdges?: number
   cornersFree?: boolean
@@ -626,7 +628,7 @@ export interface Joint { id: string; level: number | null; way: 'x' | 'y' | null
 /** What the design rests on (basis.py). ask: who must confirm it. */
 export interface Basis {
   rows: { group: string; what: string; value: string; from: 'report' | 'input' | 'worked' | 'code' | 'assumed'; note: string; ask: string | null }[]
-  codes: { what: string; code: string; status: 'checked' | 'confirm'; note: string }[]
+  codes: { what: string; code: string; edition: string; status: 'checked' | 'partly' | 'confirm'; note: string; left: string }[]
 }
 
 /** Whether a foundation slides, tips or lifts (stand.py). safe: times safe against sliding; with: how many others hold it through beams in the ground. */

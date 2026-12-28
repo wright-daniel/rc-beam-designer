@@ -16,8 +16,7 @@ The joint (IS 13920:2016 Cl. 9.1)
 - The close ties at the ends of the column go on through the joint; the
   design of the column says so.
 Checked against the worked example of an inner joint in IITGN-WB-EQ5 (IIT
-Gandhinagar and the World Bank, example 4). The clause itself was not read from
-the printed 2016 edition, only through that example and its commentary.
+Gandhinagar and the World Bank, example 4) and with the printed clause.
 Only for buildings that need earthquake detailing (zones III to V).
 
 Room for the bars

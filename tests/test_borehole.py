@@ -73,7 +73,7 @@ def test_no_pile_past_the_borehole_or_into_rock():
     ([[5, "clay", None, 40, None, None], [4, "sand", 10, None, None, None]], "deeper"),
     ([[5, "mud", None, None, None, None]], "kind"),
     ([[5, "clay", 300, None, None, None]], "N-value"),
-    ([[5, "sand", None, 40, None, None]], "clay only"),
+    ([[5, "sand", None, 40, None, None]], "clay and silt only"),
     ([[5, "clay", None, None, 30, None]], "sand"),
     ([[5, "clay", None, float("nan"), None, None]], "strength"),
     ([[None, "clay", None, 40, None, None]], "underside"),

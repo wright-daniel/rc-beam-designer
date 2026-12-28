@@ -23,14 +23,14 @@ Strength (IS 13920:2016 Cl. 10, IS 456)
 - Both ways together as for columns (IS 456 Cl. 39.6).
 - Shear: the back wall takes the push along it, the two side walls share the
   other. 0.8 of a wall's length counts, and its concrete is stronger under load.
-- Least steel 0.25% each way, more upright for a stout wall; bars on both faces.
+- Least steel 0.25% each way, upright with the end bars 0.25% + 1.375% of thickness over length (Table 1),
+  more for a stout wall; bars on both faces, none thicker than a tenth of the wall (Cl. 10.1.8).
 - Where the edge is squeezed beyond 0.2 fck, the ends and corners become boundary
   elements with 0.8% steel and close ties.
 
 The beam over the door and the beams that meet the walls are in core_beams.py.
 Not covered: a wall without a raft.
-The clause numbers and limits of IS 13920 come from papers that quote it, not from
-the printed code. An engineer must confirm them.
+The limits were read from the printed IS 13920:2016 with its amendments 1 and 2.
 
 Units: m for the geometry, mm for thickness and bars, kN, kN.m, N/mm2.
 """
@@ -208,14 +208,15 @@ def _area(dia: float) -> float:
     return math.pi / 4 * dia ** 2
 
 
-def cases(force: dict[str, Any], dead: float, live: float, near: float, lean: float) -> list[dict[str, Any]]:
+def cases(force: dict[str, Any], dead: float, live: float, near: float, lean: float, jolt: float = 0.0) -> list[dict[str, Any]]:
     """Factored forces at the foot of one storey. force: its moments and shears from the earthquake and the wind (frame.py).
-    near: load of the floors beside it that may come to the walls. lean: moment of the steady load, across the back wall."""
+    near: load of the floors beside it that may come to the walls. lean: moment of the steady load, across the back wall.
+    jolt: the share of the dead load that an earthquake adds or takes away by shaking up and down."""
     out = [{"name": "1.5 (DL + LL)", "p": 1.5 * (dead + live + near), "mu": 0.0, "mv": 1.5 * lean, "vu": 0.0, "vv": 0.0, "shake": False, "way": "steady"}]
     for name, fd, fl, fe in quake.COMBINATIONS:
         for one in force:
             for more in (0.0, near) if fd > 1 else (0.0,):
-                out.append({"name": name, "p": fd * dead + fl * live + fd * more, "mu": fe * one["mu"], "mv": fe * one["mv"] + fd * lean, "vu": fe * one["vu"], "vv": fe * one["vv"], "shake": True, "way": one.get("way")})
+                out.append({"name": name, "p": (fd + math.copysign(fe * jolt, fd - 1)) * dead + fl * live + fd * more, "mu": fe * one["mu"], "mv": fe * one["mv"] + fd * lean, "vu": fe * one["vu"], "vv": fe * one["vv"], "shake": True, "way": one.get("way")})
     return out
 
 
@@ -224,7 +225,7 @@ def design(i: dict[str, Any]) -> dict[str, Any]:
     fck, fy, ductile, raft (mm, or None), storeys: for each its forces [{mu, mv, vu, vv}], dead, live, near, lean."""
     s = section(i["wide"], i["deep"], i["thick"])
     fck, fy, t, whole = i["fck"], i["fy"], i["thick"], sum(i["tall"])
-    rows = [(k, c) for k, one in enumerate(i["storeys"]) for c in cases(one["forces"], one["dead"], one["live"], one["near"], one["lean"])]
+    rows = [(k, c) for k, one in enumerate(i["storeys"]) for c in cases(one["forces"], one["dead"], one["live"], one["near"], one["lean"], i.get("jolt") or 0.0)]
     curves = {(way, flip): _curves(s, way, flip, whole, fck, fy) for way, flip in (("u", False), ("v", False), ("v", True))}
     area = s["area"] * 1e6
     # How hard the edge is squeezed, as if nothing cracked.
@@ -246,13 +247,14 @@ def design(i: dict[str, Any]) -> dict[str, Any]:
                 worst = (u, {**c, "storey": k + 1, "mostU": most[0], "mostV": most[1]})
         return worst
 
+    net = 0.0025 * area + 3 * 0.01375 * t * t  # mm2, the ends with the rest, over the three walls
     options = []
     for dia, gap in UPRIGHT:
         spread = 2 * _area(dia) / gap / t
         if spread < least or gap > min(1000 * s["H"] / 5, 3 * t, 450) or dia > t / 10:
             continue
         for n, big in ENDS:
-            if n * _area(big) >= (0.008 * zone * t if ringed else 0) and big <= t / 10 + 5 and (big >= dia):
+            if n * _area(big) >= (0.008 * zone * t if ringed else 0) and big <= t / 10 and big >= dia and spread * area + 4 * n * _area(big) >= net:
                 options.append((spread * area + 4 * n * _area(big), spread, dia, gap, n, big))
     options.sort()
     chosen = None

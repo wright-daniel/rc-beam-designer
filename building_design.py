@@ -193,7 +193,7 @@ def request(kind: str, f: dict[str, Any]) -> dict[str, Any]:
         out = {k: f[k] for k in ("lx", "ly", "D", "floorFinish", "liveLoad", "supportWidth")}
         out.update(material, cover=20, barDia=f.get("barDia", 8), distBarDia=f.get("distBarDia", 8))
         if f["type"] == "cantilever":
-            return {**out, "cantilever": True}
+            return {**out, "cantilever": True, "edgeLoad": f["edgeLoad"], "shake": f["shake"]}
         return {**out, "longEdges": int(f["longEdges"]), "shortEdges": int(f["shortEdges"])}
     if kind == "beam":
         loads: dict[str, Any] = {"dead": f["dead"], "live": f["live"], "selfWeight": True}
@@ -898,7 +898,8 @@ def _core_design(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], thic
     storeys = [{"forces": [{"mu": f["m" + u], "mv": f["m" + v], "vu": f["v" + u], "vv": f["v" + v], "way": f.get("way")} for f in r["frame"]["cores"][one["id"]][k]],
                 "dead": sum(core["own"][k:]) + core["hang"], "live": core["live"], "near": near * (count - k), "lean": (core["hang"] + core["live"]) * (s["v"] - s["t"] / 2)} for k in range(count)]
     d = core_wall.design({"wide": one["well"][0], "deep": one["well"][1], "thick": core["thick"], "tall": [r["tall"][0] + r["footDepth"], *r["tall"][1:count]], "up": one["up"], "storeys": storeys,
-                          "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or building.FY, "ductile": b["zone"] != "II", "raft": thick})
+                          "fck": b.get("fck") or building.FCK, "fy": b.get("fy") or building.FY, "ductile": b["zone"] != "II", "raft": thick,
+                          "jolt": quake.OTHER_WAY * quake.vertical(b["zone"], r["importance"])})
     low = r["frame"]["cores"][one["id"]][0]
     fails = _failing({**d["checks"], **joins["checks"]})
     alone = d["verdict"] != "SAFE"  # thicker walls help only then

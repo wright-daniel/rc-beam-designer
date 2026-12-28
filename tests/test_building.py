@@ -272,7 +272,7 @@ def test_one_slab_over_two_rooms():
 
 def test_wall_thickness_and_inner_walls():
     assert B.wall_weights({"walls": "brick"}) == pytest.approx((5.2, 2.9))
-    assert B.wall_weights({"walls": "block", "wallOut": 150, "wallIn": 75}) == pytest.approx((9 * 0.15 + 0.6, 9 * 0.075 + 0.6))
+    assert B.wall_weights({"walls": "block", "wallOut": 150, "wallIn": 75}) == pytest.approx((11 * 0.15 + 0.6, 11 * 0.075 + 0.6))
     _, r = make(floors=2, inner="usual")
     clear = 3 - r["slab"] / 1000
     floor = r["slabs"][0]["floor"]["dead"]
@@ -334,3 +334,17 @@ def test_raised_load_covers_uneven_lines(spans):
                                           "loads": {"dead": up * dead, "live": up * live, "selfWeight": False, "spanPosition": pos}})
             assert f["muSagging"] / 1.5 >= 0.97 * sag, (spans, k, "sag")
             assert f["muHogging"] / 1.5 >= 0.97 * hog, (spans, k, "hog")
+
+
+def test_people_on_a_balcony():
+    """IS 875-2 Table 1: 3 kN/m2 for homes and at least 4 elsewhere, or 1.5 kN/m along the edge."""
+    assert B.balcony_live({"use": "home"}, 1.2) == (3, 3)
+    assert B.balcony_live({"use": "home"}, 0.75) == (3, pytest.approx(4))  # 1.5 x 0.75 = 4 x 0.75² / 2
+    assert B.balcony_live({"use": "school"}, 1.5) == (4, 4)
+
+
+def test_towns_of_annex_e():
+    zone = lambda t: next(z for z, names in B.CITIES.items() if t in names.split())  # noqa: E731
+    assert [zone(t) for t in ("jamshedpur", "cuttack", "patna", "darbhanga")] == ["II", "III", "IV", "V"]
+    every = " ".join(B.CITIES.values()).split()
+    assert len(every) == len(set(every))

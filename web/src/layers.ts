@@ -8,6 +8,8 @@ export const LAYER_KINDS: Record<string, string> = {
 }
 export const isClay = (kind: string) => ['softClay', 'clay', 'stiffClay', 'blackCotton'].includes(kind)
 export const isSand = (kind: string) => ['silt', 'looseSand', 'sand', 'gravel'].includes(kind)
+/** Soil that can stick: clay, and silt with clay in it. */
+export const sticks = (kind: string) => isClay(kind) || kind === 'silt'
 const FIELDS = ['bottom', 'kind', 'n', 'cu', 'phi', 'unit', 'mv'] as const
 
 export const layersOf = (text: string): Layer[] => (text || '').split(';').filter(Boolean).map((row) => {
@@ -18,7 +20,7 @@ export const layersText = (list: Layer[]) => list.map((l) => FIELDS.map((f) => l
 /** For the engine. A strength that does not belong to the kind of soil is left out. */
 export const layersInput = (text: string): LayerInput[] => layersOf(text).map((l) => {
   const n = (v: string) => (v === '' ? null : Number(v))
-  const row: LayerInput = [n(l.bottom), l.kind, n(l.n), isClay(l.kind) ? n(l.cu) : null, isSand(l.kind) ? n(l.phi) : null, n(l.unit)]
+  const row: LayerInput = [n(l.bottom), l.kind, n(l.n), sticks(l.kind) ? n(l.cu) : null, isSand(l.kind) ? n(l.phi) : null, n(l.unit)]
   if (isClay(l.kind) && l.mv) row[6] = n(l.mv)
   return row
 })
@@ -35,13 +37,13 @@ export function reviewLayers(list: Layer[]): { problems: string[]; gaps: string[
     else if (bottom > 80) problems.push(`${name}: at most 80 m.`)
     const range = (v: string, low: number, high: number, what: string) => { if (v !== '' && !(Number(v) >= low && Number(v) <= high)) problems.push(`${name}: ${what} must be ${low} to ${high}.`) }
     range(l.n, 0, 200, 'the N-value')
-    if (isClay(l.kind)) range(l.cu, 5, 500, 'the shear strength')
-    if (isSand(l.kind)) range(l.phi, 20, 45, 'the friction angle')
+    if (sticks(l.kind)) range(l.cu, 5, 500, 'the shear strength')
+    if (isSand(l.kind)) range(l.phi, l.kind === 'silt' && l.cu ? 0 : 20, 45, 'the friction angle')
     range(l.unit, 13, 24, 'the unit weight')
     if (isClay(l.kind)) range(l.mv, 0.01, 5, 'the squeeze mv')
     if (isClay(l.kind) && !l.mv) gaps.push(`${name} has no squeeze value mv, so its slow sinking is not counted.`)
     if (isClay(l.kind) && !l.cu) gaps.push(`${name} has no shear strength, so piles get nothing from it.`)
-    if (isSand(l.kind) && !l.phi && !l.n) gaps.push(`${name} has no N-value or friction angle, so piles get nothing from it.`)
+    if (isSand(l.kind) && !l.phi && !l.n && !(l.kind === 'silt' && l.cu)) gaps.push(`${name} has no N-value or friction angle, so piles get nothing from it.`)
     if (l.kind === 'fill') gaps.push(`${name} is fill, which carries nothing and can drag on piles.`)
     last = Math.max(last, bottom || 0)
   })
@@ -61,7 +63,7 @@ export function boresOf(f: Boxes): Bore[] {
   try { const got: unknown = JSON.parse(f.bores || '[]'); if (Array.isArray(got)) more = got } catch { /* not ours */ }
   const text = (v: unknown) => (typeof v === 'string' ? v : '')
   return [{ name: f.boreName || '', place: f.borePlace || '', date: f.boreDate || '', water: f.water || '', layers: f.layers || '' },
-    ...more.slice(0, 9).map((o) => ({ name: text(o.name), place: text(o.place), date: text(o.date), water: text(o.water), layers: text(o.layers) }))]
+    ...more.slice(0, 19).map((o) => ({ name: text(o.name), place: text(o.place), date: text(o.date), water: text(o.water), layers: text(o.layers) }))]
 }
 export const boresForm = ([first, ...more]: Bore[]): Boxes => ({
   boreName: first.name, borePlace: first.place, boreDate: first.date, water: first.water, layers: first.layers, bores: more.length ? JSON.stringify(more) : '',

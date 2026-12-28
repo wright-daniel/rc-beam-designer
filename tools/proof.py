@@ -17,6 +17,8 @@ import json
 import math
 import pathlib
 
+import bearing
+import borehole
 import joints
 from beam_design import _ast_singly, design_beam
 from column_section import balanced_load, interaction, moment_at, pure_axial
@@ -128,6 +130,32 @@ def frames():
     return {"program": data["program"], "rows": out}
 
 
+# Two soil reports for real sites, without their names: layers down to, kind, N, cohesion, friction angle, unit weight.
+SITES = (
+    {"name": "Clay and plastic silt, five boreholes, water at 1 to 1.6 m", "bores": (
+        (1.6, ((2.5, "clay", 9, 30, None, 18.15), (5, "clay", 13, 40, None, 18.88), (8, "clay", 19, 30, None, 19.71), (20, "silt", 32, 17, 10, 19.03))),
+        (1.0, ((2.5, "silt", 7, 38, 7, 19.7), (5, "clay", 12, 45, None, 20.09), (8, "sand", 10, None, 24, 18.42), (11, "silt", 18, 30, 18, 20.12), (13.5, "silt", 34, 25, 14, 19.95), (20, "silt", 37, 28, 16, 19.67))),
+        (1.0, ((2.5, "silt", 7, 40, 7, 19.12), (8, "silt", 9, 42, 6, 19.42), (20, "silt", 20, 25, 12, 20.88))),
+        (1.2, ((2.5, "clay", 7, 45, None, 18.36), (5, "silt", 10, 41, 9, 18.99), (8, "silt", 15, 45, 11, 18.59), (11, "clay", 20, 40, None, 19.08), (20, "silt", 22, 20, 11, 19.08))),
+        (1.0, ((2.5, "silt", 10, 35, 10, 18.73), (5, "silt", 9, 35, 10, 18.85), (20, "silt", 13, 16, 13, 19.46)))),
+     "says": ((1.5, 80), (2.0, 90), (2.5, 100)), "piles": (300, 380, 405, 335, 335), "note": "The report does not say whether its value is net."},
+    {"name": "Stiff clay on silty sand, water at 8 m", "bores": ((8.0, ((2.5, "clay", 15, 54, None, 16.87), (5.5, "sand", 12, None, 31, 16.97), (10, "sand", 17, None, 33, 17.27))),),
+     "says": ((1.5, 123), (2.0, 125)), "piles": (), "note": "Its sum has a safety factor of 2.5; this app takes 3. From this and the sinking, the report then advises 98 and 108."},
+)
+
+
+def soil() -> list[dict]:
+    """Net safe pressure under a footing 2 m square, and one bored pile, beside what two soil reports give."""
+    out = []
+    for s in SITES:
+        known = [(borehole.rows([[*r, None] for r in layers]), water) for water, layers in s["bores"]]
+        for deep, theirs in s["says"]:
+            out.append({"site": s["name"], "what": f"Footing 2 m square, {deep:g} m down", "theirs": theirs, "ours": round(min(bearing.one(k, w, deep, (2, 2))["allowed"] for k, w in known)), "unit": "kN/m²", "note": s["note"]})
+        for n, ((k, w), theirs) in enumerate(zip(known, s["piles"]), 1):
+            out.append({"site": s["name"], "what": f"Bored pile 450 mm wide and 15 m long, borehole {n}", "theirs": theirs, "ours": round(borehole.one_pile(k, w, 0.45, 2.0, 15.0)["safe"]), "unit": "kN", "note": "The app takes the weakest test of every layer."})
+    return out
+
+
 def page() -> str:
     """The same as a page to read, PROOF.md."""
     sign = lambda v: f"{v:+.1f}%"  # noqa: E731
@@ -141,6 +169,9 @@ def page() -> str:
               "analysis and not the loads. Each range is the least and the most difference over all places with more than a quarter of the largest value. Wind and P-delta are off in both.", "",
               "| Building | Slowest sway, app and OpenSees | Movement of a floor | Beams, earthquake | Columns, earthquake | Beams, weight only | Weight, columns that shorten floor by floor | What the beams are designed for, beside that and a leaning building |", "|---|---|---|---|---|---|---|---|"]
     lines += [f"| {r['name']} | {r['period'][0]:.3f} s, {r['period'][1]:.3f} s | {sign(r['drift'])} | {span(r['beams'])} | {span(r['columns'])} | {span(r['steady'])} | {span(r['shortening'])} | {span(r['designed'])} |" for r in frames()["rows"]]
+    lines += ["", "## Beside two real soil reports", "", "The layers of the report go into the app, which works out the safe values by itself. A report rests on more than its table, so equal numbers are not expected.",
+              "The app stays under what both reports work out, but at 1.5 m it is 13% over the rounder value that the second one then advises: a value from a report comes first.", "", "| Site | What | Report | This app | Difference |", "|---|---|---|---|---|"]
+    lines += [f"| {r['site']} | {r['what']}. {r['note']} | {r['theirs']} {r['unit']} | {r['ours']} {r['unit']} | {sign(100 * (r['ours'] / r['theirs'] - 1))} |" for r in soil()]
     lines += ["", "## What this shows and what it does not", "",
               "- The earthquake forces agree closely. The small differences come from corner columns: the app lets a column shorten apart in its two frames.",
               "- For the weight the app takes one floor at a time with the columns held at their far ends (IS 456 Cl. 22.4.2). The largest shortfalls are at single beams with small moments.",
@@ -154,7 +185,7 @@ def page() -> str:
 
 
 def text() -> str:
-    return json.dumps({"examples": rows(), "frames": frames()}, indent=1, ensure_ascii=False) + "\n"
+    return json.dumps({"examples": rows(), "frames": frames(), "soil": soil()}, indent=1, ensure_ascii=False) + "\n"
 
 
 if __name__ == "__main__":
@@ -162,5 +193,5 @@ if __name__ == "__main__":
     (ROOT / "PROOF.md").write_text(page(), encoding="utf-8")
     for r in rows():
         print(f"{r['what'][:75]:76}{r['theirs']:>9} {r['ours']:>9} {100 * (r['ours'] / r['theirs'] - 1):+6.1f}%  (limit {r['limit']})")
-    for r in frames()["rows"]:
+    for r in frames()["rows"] + soil():
         print(r)

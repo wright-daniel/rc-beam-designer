@@ -192,7 +192,7 @@ def apply_is13920_beam(inputs: dict[str, Any], result: dict[str, Any]) -> dict[s
             "Use ductile reinforcement (IS 1786 'D' grades) and concrete of at least M20 (IS 13920 Cl. 5); "
             "M25 for buildings over 15 m tall in zones III to V.",
             "Stirrups are designed to carry all the shear: IS 13920 Cl. 6.3.4 does not count the concrete.",
-            "Hoops: 135° hooks with 6×dia extension, not less than 65 mm.",
+            "Hoops: 135° hooks with 8×dia extension, not less than 75 mm.",
             "Laps: not within the joint or 2d of its face; hoops @ 150 mm max over the lap; "
             "not more than 50% of bars lapped at one section.",
         ],
