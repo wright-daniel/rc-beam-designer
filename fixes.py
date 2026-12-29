@@ -50,6 +50,7 @@ GRADES = (20, 25, 30, 35, 40)
 MOST = 12  # problems listed one by one
 PLANS = 3  # changes of the whole building offered side by side
 ENOUGH = 2  # changes that make everything pass, after which the search ends
+APART = 2.0  # m; far enough apart for a beam between two columns that passes
 CLOSE = 1.5  # m; columns this close leave a beam too short for any usual size in an earthquake zone
 REHOUSE = 8  # nearest rooms tried for a stair or lift when the columns move
 
@@ -390,6 +391,25 @@ def _gap(m: dict[str, Any]) -> tuple[str, int]:
     return ("x", m["from"][0]) if m["from"][1] == m["to"][1] else ("y", m["from"][1])
 
 
+def _placed(b: dict[str, Any]) -> tuple[int, int, int]:
+    """How many storeys of stairs and lifts, and how many tanks, find their place."""
+    shape = building._shape(building._settle(b))
+    lifts = sum(one["kind"] == "lift" for one in shape["stairs"].values())
+    return len(shape["stairs"]) - lifts, lifts, len(shape["tanks"])
+
+
+def _tanks_kept(b: dict[str, Any]) -> dict[str, Any]:
+    """The tanks, each on another room's roof where a lift or stair now takes its own."""
+    tanks = b.get("tanks") or []
+    if _placed(b)[2] >= len(tanks):
+        return {}
+    kept: list[list] = []
+    for row in tanks:
+        cells = sorted(building._heights(b), key=lambda c: abs(c[0] - row[0]) + abs(c[1] - row[1]))
+        kept.append(next((new for c in cells if _placed({**b, "tanks": [*kept, new := [*c, *row[2:]]]})[2] > len(kept)), row))
+    return {"tanks": kept}
+
+
 def _set_back(b: dict[str, Any], d: str, n: int, shape, past: bool) -> dict[str, Any] | None:
     """
     No columns on the outer side of the narrow gap n (a column of cells for d "x", a row for "y"). The rooms end
@@ -442,33 +462,190 @@ def _leave_out(b: dict[str, Any], short: list[dict[str, Any]], side: int) -> tup
     return ({"goneColumns": gone}, names) if names else None
 
 
-def _apart(b: dict[str, Any], short: list[dict[str, Any]]) -> tuple[list[tuple[dict[str, Any], str, str]], tuple[dict[str, Any], str, str] | None]:
-    """Changes that do away with beams too short to pass, and one that makes the rooms smaller, which is for the user to choose."""
+def _put_back(b: dict[str, Any], short: list[dict[str, Any]], side: int) -> tuple[dict[str, Any], list[str]] | None:
+    """As _leave_out, with the columns left out nearby standing again, for the longer beam to rest on."""
+    near = {(c[0] + i, c[1] + j) for m in short for c in (tuple(m["from"]), tuple(m["to"])) for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+    pairs = {tuple(m[k]) for m in short for k in ("from", "to")}
+    gone = b.get("goneColumns") or []
+    kept = [o for o in gone if tuple(o[:2]) not in near - pairs]
+    return _leave_out({**b, "goneColumns": kept}, short, side) if len(kept) < len(gone) else None
+
+
+def _other(b, d: str, n: int, at: int) -> int | None:
+    """The gap on the other side of line `at`, which bounds the narrow gap n."""
+    o = n + 1 if at == n + 1 else n - 1
+    return o if 0 <= o < len(b["xs" if d == "x" else "ys"]) else None
+
+
+def _cut(b, d: str, place) -> list | None:
+    """The splits whose place across d moves with the grid: place(gap, m from its start) gives the new gap and share."""
+    out = []
+    for i, j, s, way, share in b.get("splits") or []:
+        k = i if d == "x" else j
+        to, part = place(k, share * b["xs" if d == "x" else "ys"][k]) if way != d else (place(k, 0.0)[0], share)
+        if not building.SPLIT[0] <= part <= building.SPLIT[1]:
+            return None
+        out.append([*((to, j) if d == "x" else (i, to)), s, way, round(part, 4)])
+    return out
+
+
+def _shift(b: dict[str, Any], d: str, n: int, at: int, shape) -> dict[str, Any] | None:
+    """Line `at` moved away from the narrow gap n until the columns stand APART. Every wall stays: the floor goes on past the beam to it."""
+    gaps, o = "xs" if d == "x" else "ys", _other(b, d, n, at)
+    by = round(APART - b[gaps][n], 3)
+    if o is None or by < building.BUMP[0] or b[gaps][o] - by <= CLOSE or shape["slants"]:
+        return None
+    cell = lambda a, k: (a, k) if d == "x" else (k, a)  # noqa: E731
+    way = "y" if d == "x" else "x"
+    size = [*b[gaps]]
+    size[n], size[o] = round(size[n] + by, 4), round(size[o] - by, 4)
+    hung = {f: [list(r) for r in b.get(f) or []] for f in ("bumps", "balconies")}
+    for k in range(len(b["ys" if d == "x" else "xs"])):
+        here, there = shape["heights"].get(cell(n, k), 0), shape["heights"].get(cell(o, k), 0)
+        if here > there:
+            return None  # the room at the narrow gap ends at this line, and would grow
+        edge = (way, *cell(at, k))
+        for rows in hung.values():
+            for r in rows:
+                if tuple(r[:3]) == edge:
+                    r[4] = round(r[4] + by, 3)
+        has = {r[3] for r in hung["bumps"] if tuple(r[:3]) == edge}
+        hung["bumps"] += [[*edge, s, by] for s in range(here + 1, there + 1) if s not in has]
+
+    first = min(n, o)
+    # A split stays where it is, so only its share of the gap changes.
+    splits = _cut(b, d, lambda k, m: (k, (m + (b[gaps][first] - size[first] if k == first + 1 else 0.0)) / size[k]))
+    if splits is None:
+        return None
+    return {gaps: size, **hung, "splits": splits}
+
+
+def _merge(b: dict[str, Any], d: str, n: int, at: int, shape) -> tuple[dict[str, Any], bool] | None:
+    """No columns on line `at` at all: the narrow gap n and the one beside it become one. And whether a room grows by it."""
+    gaps, o = "xs" if d == "x" else "ys", _other(b, d, n, at)
+    if o is None or shape["slants"]:
+        return None
+    first = min(n, o)
+    size = [round(b[gaps][first] + b[gaps][first + 1], 4) if k == first else g for k, g in enumerate(b[gaps]) if k != first + 1]
+    to = lambda k: k if k <= first else k - 1  # noqa: E731
+    cell = lambda i, j: [to(i), j] if d == "x" else [i, to(j)]  # noqa: E731
+    way = "y" if d == "x" else "x"
+    k_of = lambda i, j: i if d == "x" else j  # noqa: E731
+    tall = shape["heights"]
+    grid = [(i, j) for i in range(len(b["xs"])) for j in range(len(b["ys"]))]
+    merged: dict[tuple, int] = {}
+    for c in grid:
+        merged[tuple(cell(*c))] = max(merged.get(tuple(cell(*c)), 0), tall.get(c, 0))
+    grows = any(tall.get(c, 0) != merged[tuple(cell(*c))] for c in grid)
+    unique = lambda rows: [list(r) for r in dict.fromkeys(map(tuple, rows))]  # noqa: E731
+    hung = {}
+    for f in ("bumps", "balconies"):
+        rows = b.get(f) or []
+        if any(r[0] == way and k_of(r[1], r[2]) == at for r in rows):
+            return None  # it hangs on the line that goes
+        beside = [{(r[3], r[4], (r[2] if d == "x" else r[1])) for r in rows if r[0] == d and k_of(r[1], r[2]) == k} for k in (first, first + 1)]
+        if beside[0] != beside[1]:
+            return None
+        hung[f] = unique([r[0], *cell(r[1], r[2]), *r[3:]] for r in rows)
+    beams = {tuple(r) for r in b.get("goneBeams") or []}
+    gone = []
+    for way_, i, j, s in beams:
+        if way_ == way and k_of(i, j) == at:
+            continue
+        if way_ == d and k_of(i, j) in (first, first + 1):
+            twin = (way_, *((2 * first + 1 - i, j) if d == "x" else (i, 2 * first + 1 - j)), s)
+            if twin not in beams:
+                continue
+        gone.append([way_, *cell(i, j), s])
+    offset = lambda k: b[gaps][first] if k == first + 1 else 0.0  # noqa: E731
+    splits = _cut(b, d, lambda k, m: (to(k), (m + offset(k)) / size[to(k)]))
+    if splits is None or len({tuple(r[:3]) for r in splits}) < len(splits):
+        return None
+    walls: dict[tuple, float] = {}
+    for i, j, s, m in b.get("partitions") or []:
+        walls[(*cell(i, j), s)] = walls.get((*cell(i, j), s), 0.0) + m
+    top = int(b["floors"])
+    return {gaps: size, "off": [[*c, h] if h else list(c) for c, h in merged.items() if h < top], "open": unique([*cell(i, j), s] for i, j, s in b.get("open") or []), **hung, "splits": splits,
+            "goneColumns": [[*cell(i, j), s] for i, j, s in b.get("goneColumns") or [] if k_of(i, j) != at], "goneBeams": sorted(gone),
+            "partitions": [[*c, m] for c, m in walls.items()], **{f: unique([*cell(r[0], r[1]), *r[2:]] for r in b.get(f) or []) for f in ("stairs", "lifts", "tanks")},
+            "tieSet": [], "sizes": {k: v for k, v in (b.get("sizes") or {}).items() if k == "slab"}}, grows
+
+
+def _apart(b: dict[str, Any], short: list[dict[str, Any]]) -> tuple[list[tuple[dict[str, Any], str, str]], ...]:
+    """Changes that do away with beams too short to pass, those that may leave columns away from a wall, and those that change the rooms, which is for the user to choose."""
     shape = building._shape(building._settle(b))
-    gaps = list(dict.fromkeys(_gap(m) for m in short))
+    # The last gap first, so that the numbers of the others stay when a line goes.
+    gaps = sorted(dict.fromkeys(_gap(m) for m in short), key=lambda g: -g[1])
     size = lambda d, n: b["xs" if d == "x" else "ys"][n]  # noqa: E731
     far = " and ".join(dict.fromkeys(f"{size(*g):g} m" for g in gaps))
-    out, less = [], None
-    for past in (True, False):
-        change: dict[str, Any] | None = {}
+    out: list[tuple[dict[str, Any], str, str]] = []
+    free: list[tuple[dict[str, Any], str, str]] = []
+    less: list[tuple[dict[str, Any], str, str]] = []
+
+    def add(rows, change, title, why):
+        if change and all(change != o[0] for o in [*out, *free, *less]):
+            rows.append((change, title, why))
+
+    def each(make):
+        """The change made at every narrow gap, or None if it is not possible at one of them."""
+        change: dict[str, Any] = {}
         for d, n in gaps:
-            got = _set_back({**b, **change}, d, n, shape, past)
-            change = {**change, **got} if got else None
-            if change is None:
-                break
-        if change and past:
-            out.append((change, "Set the outer columns back in line with the others",
-                        f"The two columns stood only {far} apart. Now one of them carries both, and the floor goes on {far} past it to the wall you drew. The rooms stay as they are."))
-        elif change:
-            less = (change, f"Line the outside wall up with the columns behind it, {far} further in",
-                    f"Then there is no second column so close by. The rooms along that wall get {far} narrower. This changes your building, so it is your choice.")
-    for side in (0, 1):
-        got = _leave_out(b, short, side)
-        if got and all(got[0] != o[0] for o in out):
-            many = len(got[1]) > 1
-            out.append((got[0], f"Leave out column{'s' if many else ''} {', '.join(got[1])}",
-                        f"{'They stand' if many else 'It stands'} only {far} from the next column, which can carry the load of both. One longer beam runs past, and can bend as it should."))
-    return out, less
+            now = {**b, **change}
+            got = make(now, d, n, building._shape(building._settle(now)))
+            if not got:
+                return None
+            change |= got
+        return change
+
+    add(out, each(lambda now, d, n, at: _set_back(now, d, n, at, True)), "Set the outer columns back in line with the others",
+        f"The two columns stood only {far} apart. Now one of them carries both, and the floor goes on {far} past it to the wall you drew. The rooms stay as they are.")
+    for leave in (_leave_out, _put_back):
+        for side in (0, 1):
+            if got := leave(b, short, side):
+                many = len(got[1]) > 1
+                add(out, got[0], f"Leave out column{'s' if many else ''} {', '.join(got[1])}",
+                    f"{'They stand' if many else 'It stands'} only {far} from the next column, which can carry the load of both. One longer beam runs past, and can bend as it should."
+                    + (" Columns left out next to it stand again, for that beam to rest on." if leave is _put_back else ""))
+    for sides in ((1, 0), (0, 1)):
+        add(free, each(lambda now, d, n, at: next((got for e in sides if (got := _shift(now, d, n, n + e, at))), None)), f"Move one line of columns, so that they stand {APART:g} m apart",  # noqa: B023
+            f"The two columns stood only {far} apart. With {APART:g} m between them the beam is long enough to bend in an earthquake. Your walls stay where they are: the floor goes on past the moved columns to the wall, "
+            "and inside the building the columns may now stand free of a wall.")
+    for sides in ((1, 0), (0, 1)):
+        grown = []
+
+        def one(now, d, n, at):
+            got = next((got for e in sides if (got := _merge(now, d, n, n + e, at))), None)  # noqa: B023
+            grown.append(bool(got and got[1]))  # noqa: B023
+            return got and got[0]
+        change = each(one)
+        if any(grown):
+            add(less, change, f"Straighten the outside wall, {far} further out", f"The wall then runs in one line, so there is only one column where two stood {far} apart. The rooms along it get {far} wider. This changes your building, so it is your choice.")
+        else:
+            add(free, change, "Take out the line of columns that stands too close", f"The columns on the line {far} away carry its load, with longer beams. The rooms stay as they are.")
+    if len(gaps) > 1:  # each gap in the way that is possible there
+        used, grown = [], []
+
+        def any_way(now, d, n, at):
+            here = f"{size(d, n):g} m"
+            if got := _set_back(now, d, n, at, True):
+                used.append(f"set the outer columns back where they stand {here} apart")
+                return got
+            if got := _shift(now, d, n, n + 1, at) or _shift(now, d, n, n, at):
+                used.append(f"move the line of columns that stands {here} from the next")
+                return got
+            if got := _merge(now, d, n, n + 1, at) or _merge(now, d, n, n, at):
+                used.append(f"{'straighten the outside wall' if got[1] else 'take out the line of columns'} where columns stand {here} apart")
+                grown.append(got[1])
+                return got[0]
+            return None
+        change = each(any_way)
+        if change:
+            title = "; ".join(dict.fromkeys(used))
+            add(less if any(grown) else free, change, title[0].upper() + title[1:], f"No two columns then stand only {far} apart, so every beam is long enough to bend in an earthquake. "
+                + (f"The rooms along the straightened wall get up to {far} wider. This changes your building, so it is your choice." if any(grown) else "Your walls stay where they are."))
+    add(less, each(lambda now, d, n, at: _set_back(now, d, n, at, False)), f"Line the outside wall up with the columns behind it, {far} further in",
+        f"Then there is no second column so close by. The rooms along that wall get {far} narrower. This changes your building, so it is your choice.")
+    return out, free, less
 
 
 def _layouts(b, tries, now, base: dict[str, Any], steps: list[str]) -> list[tuple[dict[str, Any], str, str]]:
@@ -610,16 +787,55 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
     tries.offer(then, list(steps), list(whys))
     short = _too_short(then["design"], stuck)
     if short:
-        done, less = _apart({**b, **change}, short)
-        good = []
-        for more, title, why in done:
-            if (got := tries({**change, **more})) and got["score"][0] < then["score"][0]:
-                tries.offer(got, [*steps, title], [*whys, why])
-                good.append((got, title, why))
+        done, free, less = _apart({**b, **change}, short)
+        held = _placed({**b, **change})
+        good: list[tuple[dict[str, Any], str, str]] = []
+        own: list[tuple[dict[str, Any], str, str]] = []
+        missed = []
+
+        def take(rows, more, title, why) -> dict[str, Any] | None:
+            """A change that leaves fewer problems, and every stair, lift and tank where it was."""
+            if held[2] and not building.validate({**b, **change, **more}):
+                more = {**more, **_tanks_kept({**b, **change, **more})}
+            got = tries({**change, **more})
+            if not got or any(new < old for new, old in zip(_placed(got["b"]), held)):
+                return None
+            if deep := [p["needs"] for p in got["bad"] if p.get("needs")]:  # a lift pit that the moved footings now touch
+                lower = tries({**change, **more, "footDepth": max(deep)})
+                if lower and lower["score"][0] < got["score"][0]:
+                    got, title, why = lower, f"{title}, with footings {max(deep):g} m deep", f"{why} The footings then lie under the lift pit."
+            if got["score"][0] < then["score"][0]:
+                rows.append((got, title, why))
+            elif not _too_short(got["design"], got["bad"]):
+                missed.append((got, more, title, why))
+            return got
+
+        solved = lambda rows: any(not g[0]["bad"] for g in rows)  # noqa: E731
+        for step in done:
+            if all(step[1] != g[1] for g in good):
+                take(good, *step)
+        for step in free if not solved(good) else ():
+            take(good, *step)
+        for step in less:
+            take(own, *step)
+        if not good and not own:
+            # The close pair is gone, but something else came up: put that right as well.
+            for got, more, title, why in sorted(missed, key=lambda x: x[0]["score"])[:PLANS]:
+                for extra, also, because in _whole(b, got, {**change, **more}, [p for p in got["bad"] if not p.get("needs")]):
+                    if solved(good) or solved(own):
+                        break
+                    if not set(extra) & set(more):
+                        rows = own if any(title == x[1] for x in less) else good
+                        take(rows, {**more, **extra}, f"{title}, and {also[0].lower()}{also[1:]}", f"{why} {because}")
         good.sort(key=lambda g: g[0]["score"])
-        options = [_option(title, why, now, got) for got, title, why in good[:PLANS]]
-        if less and (got := tries({**change, **less[0]})) and got["score"][0] < then["score"][0]:
-            options.append(_option(less[1], less[2], now, got))  # never part of a plan: the rooms are the user's
+        own.sort(key=lambda g: g[0]["score"])
+        for got, title, why in good:
+            tries.offer(got, [*steps, title], [*whys, why])
+        options = [_option(title, why, now, got) for got, title, why in [*good[:PLANS], *own[:2 if good else PLANS]]]
+        if own and not good:  # the only way out, so it is offered, and says that it changes the rooms
+            for got, title, why in own:
+                tries.offer(got, [*steps, title], [*whys, why])
+        good = good or own
         names = {m["id"] for m in short}
         group = [p for p in stuck if p["id"] in names and p["kind"] in ("beam", "tie")]
         near = min(m["span"] for m in short)

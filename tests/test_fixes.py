@@ -212,3 +212,59 @@ def test_a_close_pair_does_not_hide_what_else_is_wrong():
     _honest(b, r)
     assert len(r["issues"]) == 2 and r["issues"][1]["part"]["kind"] == "footing"
     assert len(r["plan"]["steps"]) == 2 and r["plan"]["left"] == 0
+
+
+def _tower(gap=1, **more):
+    """A stair tower of three storeys that stands `gap` m further out than the lower wing beside it."""
+    return dict(xs=[gap, 3, 4, 4], ys=[4, 3, 4, 3.5], off=[[0, 2], [0, 3], [1, 2, 1], [1, 3, 1], [2, 2, 1], [2, 3, 1], [3, 2, 1], [3, 3, 1], [3, 0, 2], [3, 1, 2]], floors=3, storeyHeight=3, use="home",
+                walls="brick", inner="usual", zone="III", soil="medium", sbc=150, footDepth=2.1, fck=25, goneColumns=[[1, 0, 1], [1, 1, 1]], goneBeams=[["y", 1, j, s] for j in (0, 1) for s in (1, 2, 3)],
+                stairs=[[0, 0, s, "dog", "top", 0, 0, 0] for s in (1, 2)], lifts=[[2, 0, "top", 0, 0]], **more)
+
+
+def _ways(b):
+    d = building_design.design(b)
+    return fixes._apart(b, fixes._too_short(d, [p for p in d["parts"] if p["state"] != "ok"]))
+
+
+def test_a_stair_tower_beside_a_lower_wing_gets_a_change_too():
+    """The stair stands in the narrow strip, so the columns of the tower cannot be set back."""
+    b = _tower()
+    r = fixes.fixes(b)
+    _honest(b, r)
+    assert r["before"] == 2 and r["plan"]["left"] == 0 and fixes._placed({**b, **r["plan"]["set"]}) == fixes._placed(b)
+
+
+def test_moving_a_line_of_columns_keeps_every_wall():
+    b = _tower(splits=[[1, 2, 1, "y", 0.5]])
+    change = next(c for c, title, _ in _ways(b)[1] if title.startswith("Move"))
+    then = {**b, **change}
+    assert then["xs"] == [2, 2, 4, 4] and sum(then["xs"]) == sum(b["xs"])
+    assert sorted(then["bumps"]) == [["y", 1, 2, 1, 1.0], ["y", 1, 3, 1, 1.0]]  # the wing goes on to its old wall
+    assert 2 + 2 * then["splits"][0][4] == 1 + 3 * 0.5  # and the inner wall stays where it was
+    assert _bad(then) == 0
+
+
+def test_a_straightened_wall_says_that_it_changes_the_rooms():
+    b = _tower()
+    change, _, why = next(o for o in _ways(b)[2] if o[1].startswith("Straighten"))
+    then = {**b, **change}
+    assert "your choice" in why and then["xs"] == [4, 4, 4] and _bad(then) == 0
+    assert building._heights(then)[(0, 2)] == 1 and then["lifts"][0][:2] == [1, 0]
+    assert fixes._placed(then) == fixes._placed(b)
+
+
+def test_close_columns_both_ways_get_a_change():
+    b = {**HOUSE, "xs": [1, 4, 4], "ys": [0.8, 4, 4], "off": [[0, 1], [0, 2]], "floors": 2}
+    r = fixes.fixes(b)
+    _honest(b, r)
+    assert r["before"] > 0 and r["plan"]["left"] == 0
+
+
+def test_a_beam_that_ends_on_another_beam_beside_concrete_lift_walls():
+    """Such an end has no column, which once stopped the whole design."""
+    b = _tower()
+    b["lifts"] = [[2, 0, "top", 0, 0, "concrete"]]
+    for i in (1, 2, 3):
+        for j in (1, 2):
+            one = {**b, "goneColumns": [*b["goneColumns"], [i, j, 1]]}
+            assert building_design.design(one)["done"]

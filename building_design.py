@@ -960,7 +960,8 @@ def _core_beams(b: dict[str, Any], r: dict[str, Any], one: dict[str, Any], stron
         if d == u and abs(line - front) < 0.3 and a < across < z:
             trim = trim or m
         elif low - half < line < high + half and a < to and z > from_:
-            a, z = a + side[tuple(m["from"])][d] / 2, z - side[tuple(m["to"])][d] / 2
+            # An end without a column rests on another beam.
+            a, z = (at + way * side[tuple(end)][d] / 2 if tuple(end) in side else at for at, way, end in ((a, 1, m["from"]), (z, -1, m["to"])))
             # A wall that only reaches the column leaves the beam its own span, for which it is designed already.
             meets += [(m, round(length, 2)) for length in (from_ - a, z - to) if 0.05 < length < 0.95 * (z - a)]
     if trim:
