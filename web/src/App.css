@@ -365,6 +365,10 @@ kbd { padding: 2px 7px; font: inherit; font-size: 0.82rem; white-space: pre; bac
 .plan .tank-water { fill: color-mix(in srgb, var(--accent) 22%, var(--card)); stroke: var(--accent); stroke-width: 1; }
 .plan .lift-wall { fill: var(--text); opacity: 0.75; }
 .plan .lift-door { fill: var(--accent); }
+.plan .lift-rail { fill: var(--muted); }
+.plan .movable { cursor: grab; touch-action: none; }
+.plan .ghost { fill: var(--accent); fill-opacity: 0.25; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.plan .ghost-text { font-size: 11px; font-weight: 600; fill: var(--text); paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
 .plan .stair-hole { fill: var(--card); fill-opacity: 0.6; stroke: var(--muted); stroke-dasharray: 5 4; pointer-events: none; }
 .plan .beam.deep { stroke-dasharray: 10 4; }
 .plan .was.wanted { stroke: var(--warn); }
@@ -397,6 +401,8 @@ kbd { padding: 2px 7px; font: inherit; font-size: 0.82rem; white-space: pre; bac
 .picks button[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
 button.danger { color: var(--bad); border-color: var(--bad); }
 .part > .size-boxes { margin-top: 12px; }
+.place-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 12px; }
+.place-row button { width: auto; padding: 8px 14px; }
 .number-box { display: block; font-size: 0.85rem; color: var(--muted); }
 .number-box .field-input { width: 130px; margin-top: 4px; color: var(--text); }
 .number-box input { flex: 1; min-width: 0; padding: 8px; border: 0; outline: none; font: inherit; font-size: 16px; color: inherit; background: transparent; }

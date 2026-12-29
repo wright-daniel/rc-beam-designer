@@ -10,6 +10,8 @@ import { StairSection } from './StairSection'
 import { PictureView } from './BarDrawing'
 import { liftPicture, wallPicture } from './liftDrawing'
 import type { Edit } from './Plan'
+import { MOST_LIFTS, keptAt, flat as lying, spotOf } from './placing'
+import type { Standing } from './placing'
 import { fmt } from './shared'
 import type { Form } from './shared'
 import { LOOK_NAMES, lookOf, partKey } from './status'
@@ -217,8 +219,31 @@ function LateBox({ value, onDone, ...box }: { label: string; value: number; low:
   return <div onBlur={done} onKeyDown={(e) => { if (e.key === 'Enter') done() }}><NumberBox {...box} value={value || null} onChange={(v) => setTyped(v ?? 0)} /></div>
 }
 
-function StairCard({ stair, loads, grid, level, part, onStair, onDelete }: {
-  stair: Stair; loads: BuildingLoads; grid: Grid; level: number; part?: Part; onDelete: () => void
+/** Where along its wall a lift or stair stands: against either side wall, in the middle, or at a typed distance. And a quarter turn. */
+function PlaceRow({ s, grid, busy, onAt, onTurn }: { s: Standing; grid: Grid; busy: boolean; onAt: (at: number, label: string) => void; onTurn: () => void }) {
+  const [w, h] = sizeOf(grid, { i: s.room[0][0], j: s.room[0][1], p: s.room[1][0], q: s.room[1][1] })
+  const across = lying(s.end) ? w : h, rest = across - s.zone
+  const [low, high] = lying(s.end) ? ['left', 'right'] : ['upper', 'lower']
+  const go = (to: number, label: string) => { const start = spotOf(to, s.zone, across); onAt(keptAt(start, s.zone, across), label) }
+  return (
+    <>
+      <div className="place-row">
+        {rest > 0.01 && <>
+          <button type="button" className="secondary" disabled={busy || s.start < 0.01} onClick={() => go(0, `against the ${low} wall`)}>To the {low} wall</button>
+          {rest >= 1.6 && <button type="button" className="secondary" disabled={busy || Math.abs(s.start - rest / 2) < 0.01} onClick={() => go(rest / 2, 'in the middle')}>Middle</button>}
+          <button type="button" className="secondary" disabled={busy || s.start > rest - 0.01} onClick={() => go(rest, `against the ${high} wall`)}>To the {high} wall</button>
+        </>}
+        <button type="button" className="secondary" disabled={busy} onClick={onTurn}>Turn</button>
+        {rest >= 1.6 && <LateBox key={s.start} label={`From the ${low} wall`} value={Math.round(s.start * 100) / 100} low={0} high={Math.round(rest * 100) / 100} placeholder="0" onDone={(v) => go(v, `${v} m from the ${low} wall`)} />}
+      </div>
+      <p className="row-note">{rest < 0.01 ? 'It fills this room from wall to wall. A wider room, or a smaller size, leaves space to move it.' : 'You can also drag it on the floor plan, to another room too.'}
+        {rest > 0.01 && ' It stands against a wall, or leaves at least 0.8 m of floor on each side.'}</p>
+    </>
+  )
+}
+
+function StairCard({ stair, loads, grid, level, part, onStair, onDelete, onTurn }: {
+  stair: Stair; loads: BuildingLoads; grid: Grid; level: number; part?: Part; onDelete: () => void; onTurn: (s: Standing) => Promise<boolean>
   onStair: (st: Stair, on: number[], wish: StairWish, label: string) => Promise<boolean>
 }) {
   const [busy, setBusy] = useState(false)
@@ -236,10 +261,13 @@ function StairCard({ stair, loads, grid, level, part, onStair, onDelete }: {
     try { await onStair(stair, on, { ...wish, ...to }, `Stair in ${name}: ${label}`) } finally { setBusy(false); setTries((n) => n + 1) }
   }
   const flat = stair.end === 'top' || stair.end === 'bottom'
+  const [w, h] = sizeOf(grid, { i: stair.room[0][0], j: stair.room[0][1], p: stair.room[1][0], q: stair.room[1][1] })
+  const here = keptAt(stair.start, stair.zone, flat ? w : h) // changing the flights leaves it where it is
   return (
     <section className="card part">
       <h2>{part?.title ?? 'Stair'} in room {name}</h2>
       <p className="row-note">{g.risers} steps of {fmt(g.rise * 1000, 0)} mm up and {fmt(g.tread * 1000, 0)} mm deep, {fmt(g.width, 2)} m wide, {levels.length > 1 ? `from the ${floorName(levels[0]).toLowerCase()} floor up ${levels.length} floors` : `up from the ${floorName(levels[0]).toLowerCase()} floor`}. The floor above has an opening of {fmt(stair.zone, 2)} × {fmt(stair.run, 2)} m.</p>
+      <PlaceRow s={stair} grid={grid} busy={busy} onAt={(at, label) => change({ at }, label)} onTurn={() => { setBusy(true); void onTurn(stair).finally(() => setBusy(false)) }} />
       <Result part={part} />
       <StairSection stair={stair} shape={g} />
       <div className="size-boxes" key={tries}>
@@ -254,12 +282,12 @@ function StairCard({ stair, loads, grid, level, part, onStair, onDelete }: {
             {(Object.keys(WALLS) as Wall[]).map((w) => <option key={w} value={w}>{WALLS[w]} wall</option>)}
           </select>
         </label>
-        <label>{dog ? 'First flight on the' : 'Along the'}
-          <select disabled={busy} value={stair.side} onChange={(e) => change({ side: Number(e.target.value) as 0 | 1 }, 'other side')}>
+        {dog && <label>First flight on the
+          <select disabled={busy} value={stair.side} onChange={(e) => change({ side: Number(e.target.value) as 0 | 1, at: here }, 'other side first')}>
             <option value={0}>{flat ? 'Left' : 'Top'}</option>
             <option value={1}>{flat ? 'Right' : 'Bottom'}</option>
           </select>
-        </label>
+        </label>}
         <LateBox label="Width" value={wish.width} low={0.8} high={4} placeholder={`Auto, ${fmt(g.width, 2)}`} onDone={(v) => change({ width: v }, v ? `${v} m wide` : 'automatic width')} />
         {g.landing > 0 && <LateBox label="Landing" value={wish.landing} low={0.8} high={4} placeholder={`Auto, ${fmt(g.landing, 2)}`} onDone={(v) => change({ landing: v }, v ? `landing ${v} m deep` : 'automatic landing')} />}
         {!roof && levels.includes(high - 1) && <button type="button" className="secondary" disabled={busy} onClick={() => change({}, 'goes on to the roof', [...levels, high])}>Go on to the roof</button>}
@@ -271,23 +299,24 @@ function StairCard({ stair, loads, grid, level, part, onStair, onDelete }: {
   )
 }
 
-function LiftCard({ lift, loads, grid, part, core, onLift, onDeep, onDelete }: {
-  lift: Lift; loads: BuildingLoads; grid: Grid; part?: Part; core?: Part; onDelete: () => void; onDeep: (m: number) => void
+function LiftCard({ lift, loads, grid, part, core, onLift, onDeep, onDelete, onTurn }: {
+  lift: Lift; loads: BuildingLoads; grid: Grid; part?: Part; core?: Part; onDelete: () => void; onDeep: (m: number) => void; onTurn: (s: Standing) => Promise<boolean>
   onLift: (l: Lift, wish: LiftWish, label: string) => Promise<boolean>
 }) {
   const [busy, setBusy] = useState(false)
   const wish = grid.lifts[lift.bay.join(',')]
   if (!wish) return null
   const name = lift.id.replace('/e', '')
-  const flat = lift.end === 'top' || lift.end === 'bottom'
+  const count = lift.count ?? 1
   async function change(to: Partial<LiftWish>, label: string) {
     setBusy(true)
     try { await onLift(lift, { ...wish, ...to }, `Lift in ${name}: ${label}`) } finally { setBusy(false) }
   }
   return (
     <section className="card part">
-      <h2>Lift in room {name}</h2>
-      <p className="row-note">For {lift.people} people or {lift.kg} kg, from the ground to the {floorName(lift.levels.length).toLowerCase()} floor. Every floor has an opening of {fmt(lift.zone, 2)} × {fmt(lift.run, 2)} m.</p>
+      <h2>{count > 1 ? `${count} lifts` : 'Lift'} in room {name}</h2>
+      <p className="row-note">{count > 1 ? `${count} side by side in one well, each for` : 'For'} {lift.people} people or {lift.kg} kg, from the ground to the {floorName(lift.levels.length).toLowerCase()} floor. Every floor has an opening of {fmt(lift.zone, 2)} × {fmt(lift.run, 2)} m.</p>
+      <PlaceRow s={lift} grid={grid} busy={busy} onAt={(at, label) => change({ at }, label)} onTurn={() => { setBusy(true); void onTurn(lift).finally(() => setBusy(false)) }} />
       <Result part={part} />
       {part?.needs && <div className="export-buttons"><button type="button" onClick={() => onDeep(part.needs!)}>Put the footings {part.needs} m deep</button></div>}
       {part && (
@@ -326,17 +355,16 @@ function LiftCard({ lift, loads, grid, part, core, onLift, onDeep, onDelete }: {
             {(Object.keys(WALLS) as Wall[]).map((w) => <option key={w} value={w}>{WALLS[w]} wall</option>)}
           </select>
         </label>
-        <label>Against the
-          <select disabled={busy} value={lift.side} onChange={(e) => change({ side: Number(e.target.value) as 0 | 1 }, 'other side')}>
-            <option value={0}>{flat ? 'Left' : 'Top'}</option>
-            <option value={1}>{flat ? 'Right' : 'Bottom'}</option>
+        <label>Lifts side by side
+          <select disabled={busy} value={count} onChange={(e) => change({ count: Number(e.target.value) }, `${e.target.value} side by side`)}>
+            {Array.from({ length: MOST_LIFTS }, (_, n) => n + 1).map((n) => <option key={n} value={n}>{n === 1 ? 'One lift' : `${n} lifts`}</option>)}
           </select>
         </label>
-        <button type="button" className="secondary danger" disabled={busy} onClick={onDelete}>Remove the lift</button>
+        <button type="button" className="secondary danger" disabled={busy} onClick={onDelete}>Remove the lift{count > 1 && 's'}</button>
       </div>
       {lift.core ? <p className="row-note">The door is opposite the back. The concrete walls take part of the earthquake and the wind off the columns and beams, and stand on one slab under the whole building (raft). They cost more than brick, and most buildings of up to 10 floors do not need them. They work best near the middle of the plan: at a side, the building twists in an earthquake. The beam over the door, the beams that meet the walls and the ties are in the list above; an engineer must check them.</p>
         : <p className="row-note">The door is opposite the back. Its walls stand on the beams of each floor, and the lift hangs from the top. Both go on to the columns and footings. The pit is a concrete box on its own in the ground.</p>}
-      <p className="row-note">These are usual sizes. Every maker needs a little more or less, so get your lift maker’s drawing before you build.</p>
+      <p className="row-note">These are usual sizes. Every maker needs a little more or less, so get your lift maker’s drawing before you build.{count > 1 && ' Side by side they share one well, with a steel beam between them at every floor and no wall. Ask the fire office whether it wants a wall between them.'}</p>
     </section>
   )
 }
@@ -414,13 +442,13 @@ function TankCard({ tank, grid, part, onTank, onDelete }: { tank: Tank; grid: Gr
   )
 }
 
-export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize, onSizes, onUse, onGrid, onTry, onStair, onLift, onDeep, onTank, onDelete }: {
+export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize, onSizes, onUse, onGrid, onTry, onStair, onLift, onDeep, onTank, onDelete, onTurn }: {
   loads: BuildingLoads; grid: Grid; picked: Pick | null; level: number; parts: Parts; pro: boolean; open: (to: Member, send: Changes, name: string) => void
   onSize: (id: string, size: number[] | null) => void; onSizes: (ids: string[], size: number[]) => void
   onUse: (u: { id?: string; size?: number[]; form?: Form }, label: string) => void; onGrid: Edit; onTry: (grid: Grid, label: string) => Promise<Trial>
   onStair: (st: Stair, on: number[], wish: StairWish, label: string) => Promise<boolean>; onDelete: () => void
   onTank: (t: Tank, wish: TankWish, label: string) => Promise<boolean>
-  onLift: (l: Lift, wish: LiftWish, label: string) => Promise<boolean>; onDeep: (m: number) => void
+  onLift: (l: Lift, wish: LiftWish, label: string) => Promise<boolean>; onDeep: (m: number) => void; onTurn: (s: Standing) => Promise<boolean>
 }) {
   const balcony = picked?.kind === 'balcony' ? loads.balconies.find((b) => b.id === picked.id && b.storey === level) ?? loads.balconies.find((b) => b.id === picked.id && b.storey === level + 1 && b.bump) : undefined
   const slab = picked?.kind === 'slab' ? loads.slabs.find((s) => s.id === picked.id) : undefined
@@ -468,9 +496,9 @@ export function PartCard({ loads, grid, picked, level, parts, pro, open, onSize,
     )
   }
   const stair = picked?.kind === 'stair' ? loads.stairs.find((s) => s.id === picked.id) : undefined
-  if (stair) return <StairCard key={stair.id} stair={stair} loads={loads} grid={grid} level={level} part={parts.get(partKey('stair', stair.id))} onStair={onStair} onDelete={onDelete} />
+  if (stair) return <StairCard key={stair.id} stair={stair} loads={loads} grid={grid} level={level} part={parts.get(partKey('stair', stair.id))} onStair={onStair} onDelete={onDelete} onTurn={onTurn} />
   const lift = picked?.kind === 'lift' ? loads.lifts.find((l) => l.id === picked.id) : undefined
-  if (lift) return <LiftCard key={lift.id} lift={lift} loads={loads} grid={grid} part={parts.get(partKey('lift', lift.id))} core={parts.get(partKey('core', lift.id.replace(/e$/, 'w')))} onLift={onLift} onDeep={onDeep} onDelete={onDelete} />
+  if (lift) return <LiftCard key={lift.id} lift={lift} loads={loads} grid={grid} part={parts.get(partKey('lift', lift.id))} core={parts.get(partKey('core', lift.id.replace(/e$/, 'w')))} onLift={onLift} onDeep={onDeep} onDelete={onDelete} onTurn={onTurn} />
   const tank = picked?.kind === 'tank' ? loads.tanks.find((t) => t.id === picked.id) : undefined
   if (tank) return <TankCard key={tank.id} tank={tank} grid={grid} part={parts.get(partKey('tank', tank.id))} onTank={onTank} onDelete={onDelete} />
   const tie = picked?.kind === 'tie' ? loads.ties.find((t) => t.id === picked.id) : undefined

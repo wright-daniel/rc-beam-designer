@@ -3,18 +3,24 @@ import type { Lift, Part } from './api'
 import type { Ink, Picture } from './footingSection'
 import { HALF_WALL, placer } from './stairShape'
 
-/** Clear inside of the well and the car in it, as [left, top, right, bottom] on the plan in m. */
+/** Clear inside of the well and the cars in it, as [left, top, right, bottom] on the plan in m. */
 export function wellLines(l: Lift, X: number[], Y: number[]) {
   const { rect } = placer(l, X, Y)
   const [wide, deep] = l.well, [cw, cd] = l.car
-  const side = HALF_WALL + (wide - cw) / 2
+  const count = l.count ?? 1, step = (wide + 2 * HALF_WALL) / count
+  const all = Array.from({ length: count }, (_, n) => n)
+  const middle = (n: number) => (n + 0.5) * step
   const front = HALF_WALL + deep - 0.12 // the car stands close to the door
   const t = (l.core?.thick ?? 0) / 1000
   /** Concrete walls: at the back, then on both sides. Their inner faces are the clear inside of the well. */
   const walls = t ? [rect(HALF_WALL - t, HALF_WALL, HALF_WALL - t, HALF_WALL + wide + t), rect(HALF_WALL, HALF_WALL + deep, HALF_WALL - t, HALF_WALL), rect(HALF_WALL, HALF_WALL + deep, HALF_WALL + wide, HALF_WALL + wide + t)] : []
   return {
     walls, opening: rect(0, l.run, 0, l.zone), inside: rect(HALF_WALL, HALF_WALL + deep, HALF_WALL, HALF_WALL + wide),
-    car: rect(front - cd, front, side, side + cw), door: rect(l.run - 0.04, l.run + 0.04, HALF_WALL + wide / 2 - 0.4, HALF_WALL + wide / 2 + 0.4),
+    cars: all.map((n) => rect(front - cd, front, middle(n) - cw / 2, middle(n) + cw / 2)), doors: all.map((n) => rect(l.run - 0.04, l.run + 0.04, middle(n) - 0.4, middle(n) + 0.4)),
+    /** The doors again, just inside the well, where the beam in front does not hide them on the plan. */
+    sills: all.map((n) => rect(l.run - 0.26, l.run - 0.13, middle(n) - 0.4, middle(n) + 0.4)),
+    /** Steel beams between lifts that stand side by side. */
+    between: all.slice(1).map((n) => rect(HALF_WALL, HALF_WALL + deep, n * step - 0.04, n * step + 0.04)),
   }
 }
 

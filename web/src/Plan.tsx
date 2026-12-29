@@ -4,6 +4,8 @@ import type { BuildingBeam, BuildingLoads, Stair } from './api'
 import { HIGH, LOW, NEW_BALCONY, SMALLEST, addRooms, beside, canHang, canStickOut, cutRange, floorName, isRoom, joinAt, nodeName, removeRooms, roomName, roomAt, roomSpots, roomsOn, sizeOf, slantsOf, splitOne, splitRoom, liftIn, stairIn, storeys, tankIn, toggleBalcony, usualDir } from './grid'
 import type { Dir, Grid, Pick, Room, Slant } from './grid'
 import { wellLines } from './liftDrawing'
+import { dropAt, flat, nudge, roomOf } from './placing'
+import type { Drop, Standing } from './placing'
 import { fits, planLines, placer } from './stairShape'
 import { edgeOf, footingsOf, liftPart, lookOf, partKey } from './status'
 import type { Parts } from './status'
@@ -20,6 +22,8 @@ type Axis = 'xs' | 'ys'
 export type Edit = (g: Grid, label: string, key?: string) => void
 
 let drags = 0
+/** The last press on a stair or lift was a drag, not a tap. */
+let slid = false
 
 const cm = (v: number) => Math.round(v * 100) / 100
 /** Lines closer than the usual least gap may stay that close. */
@@ -46,7 +50,7 @@ function linesWith(loads: BuildingLoads | null, axis: 0 | 1, count: number): num
 }
 
 /** The plan of one floor: type or drag its sizes, tap a part to see its loads, or change rooms and balconies. */
-export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, wholeLine, cut: want, hangOut, parts, sketch, say, ground, onStair, onLift, onTank }: {
+export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, wholeLine, cut: want, hangOut, parts, sketch, say, ground, onStair, onLift, onTank, onPlace }: {
   grid: Grid; level: number; loads: BuildingLoads | null; picked: Pick | null; onPick: (p: Pick) => void; onGrid: Edit; tool: Tool
   /** Edits reach the other floors too. */
   wide: boolean
@@ -65,9 +69,13 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
   onStair: (r: Room) => void
   onLift: (r: Room) => void
   onTank: (r: Room) => void
+  /** Move a stair or lift that stands already. */
+  onPlace: (s: Standing, to: Drop) => void
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const [drag, setDrag] = useState<{ axis: Axis; line: number; key: string } | null>(null)
+  // A stair or lift under the finger. It only counts as moving after a few pixels, so that a tap still picks it.
+  const [mover, setMover] = useState<{ s: Standing; from: [number, number]; off: [number, number]; to: Drop | string | null } | null>(null)
   const at = (gaps: number[]) => gaps.reduce((out, g) => [...out, out[out.length - 1] + g], [0])
   const X = at(grid.xs), Y = at(grid.ys)
   const W = X[X.length - 1], H = Y[Y.length - 1]
@@ -117,10 +125,50 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
     onGrid({ ...grid, [axis]: gaps }, `Moved line ${lineName(axis, line)}`, key)
   }
 
+  const under = (e: PointerEvent) => new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.current!.getScreenCTM()!.inverse())
+  const metres = (p: { x: number; y: number }) => [(p.x - PAD) / k - ring, (p.y - PAD) / k - ring]
   function onMove(e: PointerEvent) {
+    if (mover && svg.current) {
+      if (!slid && Math.hypot(e.clientX - mover.from[0], e.clientY - mover.from[1]) < 6) return
+      if (!slid) svg.current.setPointerCapture(e.pointerId)
+      slid = true
+      const [u, v] = metres(under(e))
+      return setMover({ ...mover, to: dropAt(grid, mover.s, level, u - mover.off[0], v - mover.off[1]) })
+    }
     if (!drag || !svg.current) return
-    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.current.getScreenCTM()!.inverse())
+    const p = under(e)
     move(drag.axis, drag.line, ((drag.axis === 'xs' ? p.x : p.y) - PAD) / k - ring, drag.key)
+  }
+
+  function letGo() {
+    setDrag(null)
+    setMover(null)
+    if (!mover || !slid || !mover.to) return
+    if (typeof mover.to === 'string') return say(mover.to)
+    onPlace(mover.s, mover.to)
+  }
+  /** Tap to pick a stair or lift, drag it to another place, or move it with the arrow keys. */
+  const movable = (s: Standing, act: () => void) => {
+    const pick = press(() => { if (!slid) act() })
+    const [a, b, c, d] = placer(s, X, Y).rect(0, s.run, 0, s.zone)
+    return {
+      ...pick, className: 'movable',
+      onPointerDown: (e: PointerEvent) => {
+        if (e.button) return
+        slid = false
+        const [u, v] = metres(under(e))
+        setMover({ s, from: [e.clientX, e.clientY], off: [u - (a + c) / 2, v - (b + d) / 2], to: null })
+      },
+      onKeyDown: (e: KeyboardEvent) => {
+        slid = false
+        const way = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 } as const)[e.key]
+        if (!way || flat(s.end) !== (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return pick.onKeyDown(e)
+        e.preventDefault()
+        const r = roomOf(s), [w, h] = sizeOf(grid, r), across = flat(s.end) ? w : h
+        const start = nudge(s.start, way, s.zone, across)
+        if (start !== s.start) onPlace(s, { room: r, end: s.end, start, zone: s.zone, run: s.run, across, joins: false })
+      },
+    }
   }
 
   function split(r: Room, id: string) {
@@ -345,23 +393,28 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
         <path className="stair-up" d={`M${from.join()} L${to.join()} M${tip(0.5)} L${to.join()} L${tip(-0.5)}`} />
       </>
     )
-    return tool === 'loads' ? <g key={st.id} {...press(() => onPick({ kind: 'stair', id: st.id }))} aria-label={`Stair ${st.id}`}>{draw}{flag(x((open[0] + open[2]) / 2), y((open[1] + open[3]) / 2), state)}</g> : <g key={st.id} className="still">{draw}</g>
+    return tool === 'loads' ? <g key={st.id} {...movable(st, () => onPick({ kind: 'stair', id: st.id }))} aria-label={`Stair ${st.id}`}>{draw}{flag(x((open[0] + open[2]) / 2), y((open[1] + open[3]) / 2), state)}</g> : <g key={st.id} className="still">{draw}</g>
   }
 
   const lifts = (loads?.lifts ?? []).filter((l) => fits(l, X, Y) && l.levels.some((v) => v.level === level) && liftIn(grid, { i: l.room[0][0], j: l.room[0][1], p: l.room[1][0], q: l.room[1][1] })).map((l) => {
-    const { opening, inside, car, door, walls } = wellLines(l, X, Y)
+    const { opening, inside, cars, sills, between, walls } = wellLines(l, X, Y)
     const state = lookOf(liftPart(parts, l.id))
-    const c = boxOf(car)
     const draw = (
       <>
         <rect className={`stair ${state} ${is('lift', l.id) ? 'picked' : ''}`} {...boxOf(opening)} />
         {walls.map((w, n) => <rect key={n} className="lift-wall" {...boxOf(w)} />)}
-        <rect className="stair-line" {...boxOf(inside)} /><rect className="lift-car" {...c} />
-        <line className="stair-line" x1={c.x} y1={c.y} x2={c.x + c.width} y2={c.y + c.height} /><line className="stair-line" x1={c.x + c.width} y1={c.y} x2={c.x} y2={c.y + c.height} />
-        <rect className="lift-door" {...boxOf(door)} />
+        <rect className="stair-line" {...boxOf(inside)} />
+        {between.map((b, n) => <rect key={`b${n}`} className="lift-rail" {...boxOf(b)} />)}
+        {cars.map(boxOf).map((c, n) => (
+          <g key={`c${n}`}>
+            <rect className="lift-car" {...c} />
+            <line className="stair-line" x1={c.x} y1={c.y} x2={c.x + c.width} y2={c.y + c.height} /><line className="stair-line" x1={c.x + c.width} y1={c.y} x2={c.x} y2={c.y + c.height} />
+          </g>
+        ))}
+        {sills.map((d, n) => <rect key={`d${n}`} className="lift-door" {...boxOf(d)} />)}
       </>
     )
-    return tool === 'loads' ? <g key={l.id} {...press(() => onPick({ kind: 'lift', id: l.id }))} aria-label={`Lift ${l.id}`}>{draw}{flag(x((opening[0] + opening[2]) / 2), y((opening[1] + opening[3]) / 2), state)}</g> : <g key={l.id} className="still">{draw}</g>
+    return tool === 'loads' ? <g key={l.id} {...movable(l, () => onPick({ kind: 'lift', id: l.id }))} aria-label={`Lift ${l.id}`}>{draw}{flag(x((opening[0] + opening[2]) / 2), y((opening[1] + opening[3]) / 2), state)}</g> : <g key={l.id} className="still">{draw}</g>
   })
 
   const tanks = (loads?.tanks ?? []).filter((t) => t.level === level && fits(t, X, Y) && tankIn(grid, { i: t.room[0][0], j: t.room[0][1], p: t.room[1][0], q: t.room[1][1] })).map((t) => {
@@ -404,11 +457,25 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
     </>
   ) : null
 
+  // Where the stair or lift would stand if it were let go now, with its open side marked.
+  const drop = mover?.to && typeof mover.to !== 'string' ? mover.to : null
+  const ghost = drop && (() => {
+    const p = placer({ room: [[drop.room.i, drop.room.j], [drop.room.p, drop.room.q]], end: drop.end, start: drop.start, zone: drop.zone, run: drop.run }, X, Y)
+    const box = boxOf(p.rect(0, drop.run, 0, drop.zone))
+    const [low, high] = [drop.start, drop.across - drop.start - drop.zone]
+    return (
+      <g className="still">
+        <rect className="ghost" {...box} /><rect className="lift-door" {...boxOf(p.rect(drop.run - 0.06, drop.run + 0.06, 0, drop.zone))} />
+        <text className="ghost-text" x={box.x + box.width / 2} y={box.y + box.height / 2 + 4} textAnchor="middle">{drop.joins ? 'Side by side' : low < 0.01 || high < 0.01 ? 'At the wall' : `${low.toFixed(2)} m | ${high.toFixed(2)} m`}</text>
+      </g>
+    )
+  })()
+
   const pc = (v: number, of: number) => `${(100 * v) / of}%`
   return (
     <div className="plan-box" style={{ aspectRatio: `${width} / ${height}`, maxWidth: Math.min(620, (560 * width) / height) }}>
       <svg ref={svg} className="plan" viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Floor plan"
-        onPointerMove={onMove} onPointerUp={() => setDrag(null)} onPointerCancel={() => setDrag(null)}>
+        onPointerMove={onMove} onPointerUp={letGo} onPointerCancel={() => { setDrag(null); setMover(null) }}>
         {shown.xs.map((i) => <line key={`x${i}`} className="grid-line" x1={x(X[i])} x2={x(X[i])} y1={24} y2={y(H)} />)}
         {shown.ys.map((j) => <line key={`y${j}`} className="grid-line" x1={24} x2={x(W)} y1={y(Y[j])} y2={y(Y[j])} />)}
         {!ground && cells}
@@ -460,6 +527,7 @@ export function Plan({ grid, level, loads, picked, onPick, onGrid, tool, wide, w
             </g>
           ) : <g key={c.id} className="still">{box}</g>
         })}
+        {ghost}
         {shown.xs.map((i) => bubble('xs', i))}
         {shown.ys.map((j) => bubble('ys', j))}
       </svg>

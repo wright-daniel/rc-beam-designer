@@ -62,6 +62,18 @@ def live(use: str) -> float:
     return 3.0 if use == "home" else 5.0
 
 
+def spot(at: float | None, side: int, zone: float, across: float) -> float:
+    """Where an opening starts, m from the left or top wall of its room. at: the place asked for, or None for a corner.
+    It lies against a wall, or leaves a strip of floor on both sides that is wide enough to use; the nearest such place is taken."""
+    rest = across - zone
+    if rest < 1e-6:
+        return 0.0
+    if at is None:
+        return rest if side else 0.0
+    places = [0.0, rest] + ([min(max(at, NARROW), rest - NARROW)] if rest >= 2 * NARROW else [])
+    return round(min(places, key=lambda p: abs(p - at)), 3) if at < rest else rest
+
+
 def _across(kind: str, across: float, use: str, width: float) -> tuple[float, float, float]:
     """Width of a flight, of the well, and of the whole stair, across a room."""
     least, most, _ = RULES["home" if use == "home" else "other"]

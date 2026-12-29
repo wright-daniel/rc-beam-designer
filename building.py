@@ -61,9 +61,11 @@ are lists of what differs from a plain building, with s the storey from 1:
   hand. sizes holds "A1-B1/t".
 - tanks [i, j, litres, kind]: a water tank (tank.py) on the roof of this cell's room, "plastic" or "concrete". litres 0: a day's water.
 - wind (basic speed, m/s), site (wind.SITES), cyclone ("yes" or "no": within 60 km of a cyclone coast): see wind.py.
-- lifts [i, j, end, side, people]: a lift (lift.py) in the room of this cell, from the ground to the
+- lifts [i, j, end, side, people, walls, count, at]: a lift (lift.py) in the room of this cell, from the ground to the
   room's top floor. end: the wall behind it; its door is opposite. people 0: the usual size.
-- stairs [i, j, s, kind, end, side, width, landing]: a stair (stairs.py) from the
+  The last three may be left out: "brick" or "concrete" walls, how many lifts stand side by side in one well,
+  and as for stairs m from the left or top wall of the room to the opening (None: the corner that side says).
+- stairs [i, j, s, kind, end, side, width, landing, at]: a stair (stairs.py) from the
   floor of storey s to the next one, in the room with cell i, j. end: the wall
   with the half-way landing (dog-legged) or the foot (straight), "top", "bottom",
   "left" or "right". side: 0 for the corner nearer the top left, else 1. width
@@ -184,11 +186,15 @@ def validate(b: dict[str, Any]) -> list[dict[str, str]]:
         if o.get("water") is not None and not 0 <= o["water"] <= 50:
             err("layers", f"{o.get('name') or f'Borehole {k}'}: the ground water must be 0 to 50 m down")
     for o in b.get("stairs") or []:
+        if len(o) > 8 and o[8] is not None and not 0 <= o[8] <= 100:
+            err("stairs", "Give the place of the stair as m from the wall of its room")
         if o[3] not in stairs.KINDS or o[4] not in _ENDS or not (o[6] == 0 or 0.6 <= o[6] <= 4) or not (o[7] == 0 or 0.6 <= o[7] <= 4):
             err("stairs", "A stair can be 0.6 to 4 m wide, with a landing of 0.6 to 4 m")
     for o in b.get("lifts") or []:
-        if o[2] not in _ENDS or o[4] not in (0, *lift.WELLS) or (len(o) > 5 and o[5] not in core_wall.KINDS):
-            err("lifts", f"A lift can be for {', '.join(map(str, lift.WELLS))} people, with brick or concrete walls")
+        if o[2] not in _ENDS or o[4] not in (0, *lift.WELLS) or (len(o) > 5 and o[5] not in core_wall.KINDS) or (len(o) > 6 and not 1 <= o[6] <= lift.MOST):
+            err("lifts", f"A lift can be for {', '.join(map(str, lift.WELLS))} people, with brick or concrete walls, and at most {lift.MOST} stand side by side")
+        if len(o) > 7 and o[7] is not None and not 0 <= o[7] <= 100:
+            err("lifts", "Give the place of the lift as m from the wall of its room")
     for o in b.get("tanks") or []:
         if o[3] not in tank.KINDS or o[2] not in (0, *tank.KINDS[o[3]]):
             err("tanks", "Choose the size and kind of the tank from the list")
@@ -512,7 +518,7 @@ def _stairs(b, shape) -> None:
 
 
 def _place(b, shape, bay, stack, how) -> str | None:
-    kind, end, side, wide, landing = how
+    kind, end, side, wide, landing, *place = how
     low, room = stack[0], shape["room"][(bay, stack[0])]
     width, height = _size(b, room)
     down = end in ("top", "bottom")  # the flights run down the plan
@@ -532,7 +538,7 @@ def _place(b, shape, bay, stack, how) -> str | None:
     if got[0]["run"] < 0.5 or across < 1:
         return "the room is too small."
     zone, run, whole = got[0]["zone"], got[0]["run"], got[0]["whole"]
-    start = 0.0 if not side else across - zone
+    start = stairs.spot(place[0] if place else None, side, zone, across)
     if abs(zone - (across - stairs.WALL)) < 1e-6:
         start, zone = 0.0, across  # from wall to wall
     share = run / along if end in ("top", "left") else 1 - run / along
@@ -582,10 +588,10 @@ def _place(b, shape, bay, stack, how) -> str | None:
 def _lifts(b, shape) -> None:
     """Fit the lifts into their rooms, beside or behind the stairs. A lift opens every floor like a stair does,
     so it goes into shape["stairs"] too, with "kind": "lift"."""
-    for i, j, end, side, people, *wall in b.get("lifts") or []:
+    for i, j, end, side, people, *more in b.get("lifts") or []:
         room = shape["room"].get(((i, j), 1))
         if room:
-            why = _place_lift(b, shape, room, end, side, people or lift.usual(b["use"]), wall == ["concrete"])
+            why = _place_lift(b, shape, room, end, side, people or lift.usual(b["use"]), "concrete" in more[:1], *more[1:3])
             if why:
                 shape["back"].append(f"The lift in {_room_name(room)} was left out: {why}")
 
@@ -597,7 +603,7 @@ def _behind(room, edge) -> list[tuple[int, int]]:
             "left": [(i - 1, y) for y in range(j, q + 1)], "right": [(p + 1, y) for y in range(j, q + 1)]}[edge]
 
 
-def _place_lift(b, shape, room, end, side, people, concrete=False) -> str | None:
+def _place_lift(b, shape, room, end, side, people, concrete=False, count=1, at=None) -> str | None:
     bay, storeys = room[0], range(1, shape["heights"][room[0]] + 1)
     top = storeys[-1]
     if top < 2:
@@ -612,17 +618,17 @@ def _place_lift(b, shape, room, end, side, people, concrete=False) -> str | None
     down = end in ("top", "bottom")
     along, across = (height, width) if down else (width, height)
     try:
-        got = lift.layout(people, along, across)
+        got = lift.layout(people, along, across, count)
     except lift.NoRoom as exc:
         return str(exc)
     zone, run, whole, front = got["zone"], got["run"], got["whole"], _OPPOSITE[end]
     if whole and any(shape["heights"].get(c, 0) < s for s in storeys for c in _behind(room, front)):
         return "the lift takes the whole room, and its door would open to the outside."
-    start = 0.0 if not side else across - zone
+    start = stairs.spot(at, side, zone, across)
     first = end in ("top", "left")
     share = run / along if first else 1 - run / along
     beside = {k: e for k, e in ((0, "left" if down else "top"), (1, "right" if down else "bottom")) if (start < 1e-6 if k == 0 else start + zone > across - 1e-6)}
-    weight = lift.weights(got["kg"])
+    weight = lift.weights(got["kg"], count)
     name = f"{_room_name(room)}/e"
     thick = b["least"].get(name[:-1] + "w", core_wall.THICK[:1])[0] if concrete else 0
 
@@ -722,12 +728,12 @@ def _room_name(room) -> str:
     return f"{node(*room[0])}-{node(room[1][0] + 1, room[1][1] + 1)}"
 
 
-def _strip(b, shape, room, level) -> tuple[float, float, float] | None:
-    """The floor beside a stair, which spans along the stair: (from, to) across the room, and its span."""
+def _strips(shape, room, level) -> list[tuple[float, float, float]]:
+    """The floor on either side of a stair or lift, which spans along it: (from, to) across the room, and its span."""
     one = shape["stairs"].get((room[0], level))
     if not one or one["across"] - one["zone"] < 1e-6:
-        return None
-    return (one["zone"], one["across"], one["run"]) if one["start"] == 0 else (0.0, one["start"], one["run"])
+        return []
+    return [(a, z, one["run"]) for a, z in ((0.0, one["start"]), (one["start"] + one["zone"], one["across"])) if z - a > 1e-6]
 
 
 def _on_edges(b, shape, room, level, load) -> list[dict[str, Any]]:
@@ -735,10 +741,8 @@ def _on_edges(b, shape, room, level, load) -> list[dict[str, Any]]:
     here = shape["stairs"].get((room[0], level)) or shape["stairs"].get((room[0], level + 1))
     kind = ("lift" if here["kind"] == "lift" else "stair") if here else "tank"
     out = [{**e, "kind": kind} for e in shape["onEdge"].get((room[0], level), ())]
-    strip = _strip(b, shape, room, level)
-    if strip:
+    for a, z, run in _strips(shape, room, level):
         one = shape["stairs"][(room[0], level)]
-        a, z, run = strip
         half = dict(zip(("dead", "live", "count"), (v * run / 2 for v in load)))
         half["dead"] += one.get("sideWall", 0.0) * run / 2 / (z - a)
         out += [{"edge": e, "from": a, "to": z, "kind": "slab", **half} for e in (one["end"], _OPPOSITE[one["end"]] if one["whole"] else "trim")]
@@ -964,7 +968,7 @@ def _even_gaps(b, frames) -> dict[str, list[float]]:
 
 def _slab_auto(b, shape) -> int:
     short = max([min(p[2], p[3]) for k in shape["plan"] for room in _rooms(shape, k) for p in _panels(b, shape, room, k)]
-                + [strip[2] for k in shape["plan"] for room in _rooms(shape, k) if (strip := _strip(b, shape, room, k))], default=3.0)
+                + [strip[2] for k in shape["plan"] for room in _rooms(shape, k) for strip in _strips(shape, room, k)], default=3.0)
     return max(_up(short * 1000 / 30, 10), 125, *b["least"].get("slab", ()))
 
 
@@ -1538,7 +1542,7 @@ def loads(b: dict[str, Any]) -> dict[str, Any]:
     slabs = [x for bay in first if (x := _slab(b, shape, bay, slab, per_m2))]
     slabs += [_slant_slab(b, one, slab) for one in slants.values()]
     stair_out, lift_out = _stair_parts(shape), _lift_parts(shape)
-    slabs += [x for x in (_beside(b, shape, one, slab, per_m2) for one in (*stair_out, *lift_out)) if x]
+    slabs += [x for one in (*stair_out, *lift_out) for x in _beside(b, shape, one, slab, per_m2)]
     balconies = [_balcony(b, shape, key, level, out, _name(key)) for (key, level), out in sorted(shape["balconies"].items())]
     total = {"dead": sum(c["footing"]["dead"] for c in columns) + sum(sum(c["own"]) + c["hang"] for c in cores),
              "live": sum(c["footing"]["live"] for c in columns) + sum(c["live"] for c in cores)}
@@ -1704,11 +1708,14 @@ def _lift_parts(shape) -> list[dict[str, Any]]:
     return list(out.values())
 
 
-def _beside(b, shape, stair, slab, per_m2) -> dict[str, Any] | None:
-    """The strip of floor beside a stair. It spans along the stair, and carries on only behind the beam at the open side."""
-    strips = [(k["level"], got) for k in stair["levels"] if (got := _strip(b, shape, stair["room"], k["level"]))]
-    if not strips:
-        return None
+def _beside(b, shape, stair, slab, per_m2) -> list[dict[str, Any]]:
+    """The strips of floor on one or both sides of a stair or lift."""
+    found = [_strips(shape, stair["room"], k["level"]) for k in stair["levels"]]
+    return [_strip_part(b, shape, stair, slab, per_m2, [(k["level"], got[n]) for k, got in zip(stair["levels"], found) if len(got) > n], "bc"[n]) for n in range(max(map(len, found)))]
+
+
+def _strip_part(b, shape, stair, slab, per_m2, strips, mark) -> dict[str, Any]:
+    """One strip of floor beside a stair. It spans along the stair, and carries on only behind the beam at the open side."""
     rows = {}
     for k, (a, z, _) in strips:
         g, *rest = _room_load(b, stair["room"], k, per_m2)[1]
@@ -1718,7 +1725,7 @@ def _beside(b, shape, stair, slab, per_m2) -> dict[str, Any] | None:
     roofs = [v for k, v in rows.items() if shape["heights"][stair["bay"]] == k]
     floors = [v for k, v in rows.items() if shape["heights"][stair["bay"]] != k]
     say = lambda v: {"dead": v[0][0], "live": v[0][1]} if v else None  # noqa: E731
-    return {"id": stair["id"][:-1] + "b", "bay": stair["bay"], "areas": [], "strip": [a, z], "levels": [k for k, _ in strips], "lx": run, "ly": z - a, "cut": True, "floor": say(floors), "roof": say(roofs) or say(floors),
+    return {"id": stair["id"][:-1] + mark, "bay": stair["bay"], "areas": [], "strip": [a, z], "levels": [k for k, _ in strips], "lx": run, "ly": z - a, "cut": True, "floor": say(floors), "roof": say(roofs) or say(floors),
             "send": {"type": "panel", "lx": _r(run), "ly": _r(max(2.1 * run, z - a)), "D": slab, "floorFinish": _r(g - CONCRETE * slab / 1000), "liveLoad": q,
                      "longEdges": "0" if stair["whole"] else "1", "shortEdges": "0", "cornersFree": "", "supportWidth": BEAMS[0][0], "fck": b["fck"], "fy": b["fy"]}}
 
@@ -1840,6 +1847,8 @@ def _warnings(b, shape, columns, slab, beams, balconies, untied) -> list[str]:
     if "lift" in kinds:
         out.append("Lift makers differ. Get the maker's drawing with the well, pit and loads before anything is built, and check it against the sizes here."
                    + (" The brick walls of the well above the roof need concrete bands and bars at the corners, so that an earthquake cannot shake them down." if b["zone"] != "II" else ""))
+    if any(one.get("count", 1) > 1 for one in shape["stairs"].values()):
+        out.append("Lifts side by side share one well here, with a steel beam between them at every floor. Ask the fire office and the lift maker before building: some want a wall between them, or a lift for firemen in a well of its own.")
     if shape["tanks"]:
         out.append("Strap the water tank down, and do not put a bigger one there later: the beams and columns under it are designed for this one.")
     if kinds - {"lift"} and b["zone"] != "II":

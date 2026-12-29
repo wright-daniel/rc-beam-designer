@@ -30,12 +30,13 @@ export interface Grid {
 
 export interface Pick { kind: 'slab' | 'beam' | 'column' | 'balcony' | 'stair' | 'lift' | 'tank' | 'tie'; id: string }
 
-/** A lift as the user asked for it. people: 0 for the usual size. */
-export interface LiftWish { end: Wall; side: 0 | 1; people: number; walls?: 'concrete' }
+/** A lift as the user asked for it. people: 0 for the usual size. count: lifts side by side, 1 when left out. at: m from the left or top wall
+ *  of the room to its opening; left out, it stands in the corner that side says. */
+export interface LiftWish { end: Wall; side: 0 | 1; people: number; walls?: 'concrete'; count?: number; at?: number }
 /** A water tank as the user asked for it. litres: 0 for a day's water. */
 export interface TankWish { litres: number; kind: 'plastic' | 'concrete' }
-/** A stair as the user asked for it. width and landing in m, 0 for automatic. */
-export interface StairWish { kind: 'dog' | 'straight'; end: Wall; side: 0 | 1; width: number; landing: number }
+/** A stair as the user asked for it. width and landing in m, 0 for automatic. at: as for a lift; side is also the side of the first flight. */
+export interface StairWish { kind: 'dog' | 'straight'; end: Wall; side: 0 | 1; width: number; landing: number; at?: number }
 
 export const MAX_BAYS = 16
 export const MAX_FLOORS = 10
@@ -130,8 +131,8 @@ export function gridOf(f: Form): Grid {
     heights: Object.fromEntries(rows(f, 'heights').map(([s, m]) => [s, Number(m)])),
     goneColumns: Object.fromEntries(rows(f, 'goneColumns').map(([i, j, s]) => [`${i},${j}`, Number(s)])),
     goneBeams: Object.fromEntries(rows(f, 'goneBeams').map((r) => [r.join(','), true])),
-    stairs: Object.fromEntries(rows(f, 'stairs').map(([i, j, s, kind, end, side, width, landing]) => [`${i},${j},${s}`, { kind, end, side: Number(side), width: Number(width), landing: Number(landing) } as StairWish])),
-    lifts: Object.fromEntries(rows(f, 'lifts').map(([i, j, end, side, people, walls]) => [`${i},${j}`, { end, side: Number(side), people: Number(people), ...(walls === 'concrete' && { walls }) } as LiftWish])),
+    stairs: Object.fromEntries(rows(f, 'stairs').map(([i, j, s, kind, end, side, width, landing, at]) => [`${i},${j},${s}`, { kind, end, side: Number(side), width: Number(width), landing: Number(landing), ...(at && { at: Number(at) }) } as StairWish])),
+    lifts: Object.fromEntries(rows(f, 'lifts').map(([i, j, end, side, people, walls, count, at]) => [`${i},${j}`, { end, side: Number(side), people: Number(people), ...(walls === 'concrete' && { walls }), ...(Number(count) > 1 && { count: Number(count) }), ...(at && { at: Number(at) }) } as LiftWish])),
     tanks: Object.fromEntries(rows(f, 'tanks').map(([i, j, litres, kind]) => [`${i},${j}`, { litres: Number(litres), kind } as TankWish])),
     tieSet: Object.fromEntries(rows(f, 'tieSet').map(([d, i, j, on]) => [`${d},${i},${j}`, Number(on) ? 1 : 0])),
   }
@@ -161,6 +162,9 @@ function clean(g: Grid): Grid {
   }
 }
 
+/** The end of a lift's row: only as long as it has to be, so that plain lifts read as they always did. */
+const liftMore = (v: LiftWish) => (v.at !== undefined ? `,${v.walls ?? 'brick'},${v.count ?? 1},${v.at}` : (v.count ?? 1) > 1 ? `,${v.walls ?? 'brick'},${v.count}` : v.walls ? `,${v.walls}` : '')
+
 export function gridText(raw: Grid): Form {
   const g = clean(raw)
   return {
@@ -170,7 +174,7 @@ export function gridText(raw: Grid): Form {
     partitions: text(g.partitions, (v: number) => `,${v}`), balconies: text(g.balconies, (v: number) => `,${v}`), bumps: text(g.bumps, (v: number) => `,${v}`), slants: Object.keys(g.slants).join(';'),
     sizes: Object.entries(g.sizes).map(([id, v]) => `${id}:${v.join('x')}`).join(';'),
     heights: text(g.heights, (v: number) => `,${v}`), goneColumns: text(g.goneColumns, (v: number) => `,${v}`), goneBeams: Object.keys(g.goneBeams).join(';'),
-    stairs: text(g.stairs, (v: StairWish) => `,${v.kind},${v.end},${v.side},${v.width},${v.landing}`), lifts: text(g.lifts, (v: LiftWish) => `,${v.end},${v.side},${v.people}${v.walls ? `,${v.walls}` : ''}`), tanks: text(g.tanks, (v: TankWish) => `,${v.litres},${v.kind}`), tieSet: text(g.tieSet, (v: number) => `,${v}`),
+    stairs: text(g.stairs, (v: StairWish) => `,${v.kind},${v.end},${v.side},${v.width},${v.landing}${v.at === undefined ? '' : `,${v.at}`}`), lifts: text(g.lifts, (v: LiftWish) => `,${v.end},${v.side},${v.people}${liftMore(v)}`), tanks: text(g.tanks, (v: TankWish) => `,${v.litres},${v.kind}`), tieSet: text(g.tieSet, (v: number) => `,${v}`),
   }
 }
 

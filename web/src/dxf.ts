@@ -412,11 +412,13 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
     for (const l of loads.lifts.filter((l) => l.levels.some((v) => v.level === level))) {
       const p = part('lift', l.id)
       const layer = layerOf(p, 'STAIRS')
-      const { opening, inside, car, walls } = wellLines(l, gridLines(input.xs), gridLines(input.ys))
+      const { opening, inside, cars, between, walls } = wellLines(l, gridLines(input.xs), gridLines(input.ys))
       const box = ([a, b, c, e]: number[]) => d.rect(layer, x + a * 1000, -e * 1000, x + c * 1000, -b * 1000)
-      for (const b of [opening, inside, car, ...walls]) box(b)
-      d.line(layer, [x + car[0] * 1000, -car[1] * 1000], [x + car[2] * 1000, -car[3] * 1000])
-      d.line(layer, [x + car[2] * 1000, -car[1] * 1000], [x + car[0] * 1000, -car[3] * 1000])
+      for (const b of [opening, inside, ...cars, ...between, ...walls]) box(b)
+      for (const car of cars) {
+        d.line(layer, [x + car[0] * 1000, -car[1] * 1000], [x + car[2] * 1000, -car[3] * 1000])
+        d.line(layer, [x + car[2] * 1000, -car[1] * 1000], [x + car[0] * 1000, -car[3] * 1000])
+      }
       d.text(layer, [x + 500 * (inside[0] + inside[2]), -1000 * inside[1] - SMALL * 1.4], SMALL, p ? markOf.get(p) ?? '' : '', 'middle')
     }
     for (const t of loads.tanks.filter((t) => t.level === level)) {
@@ -558,7 +560,7 @@ export function buildingDxf(design: BuildingDesign, input: BuildingInput, meta: 
     d.text('TEXT', [0, y], TITLE, 'LIFT SECTIONS, FULL SIZE')
     y -= 900
     for (const t of wells) {
-      d.text('TEXT', [0, y], TEXT, `${t.mark}: lift for ${t.l.people}, rooms ${t.parts.map((p) => p.id.split('/')[0]).join(', ')}`)
+      d.text('TEXT', [0, y], TEXT, `${t.mark}: ${t.l.count > 1 ? `${t.l.count} lifts side by side, each` : 'lift'} for ${t.l.people}, rooms ${t.parts.map((p) => p.id.split('/')[0]).join(', ')}`)
       const high = loads.tall.slice(0, t.l.levels.length).reduce((a, b) => a + b, 0) + t.l.up
       const base = y - 1100 - high * 1000
       liftSection(d, t.l, t.parts[0], loads.tall, 1800, base)

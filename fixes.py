@@ -160,7 +160,11 @@ def _rehouse(b, shape, lines, out, new) -> tuple[dict[str, Any], int]:
             continue  # it was already left out
         end, side = (how[1], how[2]) if field == "stairs" else (how[0], how[1])
         x, y = _middle(lines, one)
-        row = lambda cell, e, k: ([[*cell, s, how[0], e, k, *how[3:]] for s in on] if field == "stairs" else [[*cell, e, k, *how[2:]]])  # noqa: E731, B023
+        rest = how[3:] if field == "stairs" else how[2:]
+        full = len(rest) > (2 if field == "stairs" else 3)  # the last value is the place along the wall
+        # Where it was asked for, or against a side wall.
+        more = lambda e, k: rest if not full or (e, int(bool(k))) == (end, int(bool(side))) else [*rest[:-1], None]  # noqa: E731, B023
+        row = lambda cell, e, k: ([[*cell, s, how[0], e, k, *more(e, k)] for s in on] if field == "stairs" else [[*cell, e, k, *more(e, k)]])  # noqa: E731, B023
         far = lambda r: sum(max(new[k][r[0][k]] - v, v - new[k][r[1][k] + 1], 0) ** 2 for k, v in ((0, x), (1, y)))  # noqa: E731, B023
         rooms = sorted({r for (_, s), r in empty["room"].items() if s == on[0]}, key=lambda r: (far(r), r))
         turns = sorted(((e, k) for e in ends for k in (0, 1)), key=lambda t: (t[0] != end, ends.index(t[0]) // 2 != ends.index(end) // 2, t[1] != int(bool(side))))
@@ -357,7 +361,7 @@ def _whole(b, now, base: dict[str, Any], stuck: list[dict[str, Any]]) -> list[tu
     if any(f["name"] == stand.NAME for p in ground for f in p["fails"]) and b.get("ties") != "all":
         out.insert(0, ({"ties": "all"}, "Put beams in the ground between all columns", "They tie the footings together, so one that could slide is held by those beside it."))
     lifts = b.get("lifts") or []
-    walls = lambda kind: {"lifts": [[*o[:5], kind] for o in lifts]}  # noqa: E731
+    walls = lambda kind: {"lifts": [[*o[:5], kind, *o[6:]] for o in lifts]}  # noqa: E731
     hard = [o for o in lifts if len(o) > 5 and o[5] == "concrete"]
     if hard and (ground or any(p["kind"] == "core" for p in stuck)):
         out.append((walls("brick"), "Use brick walls round the lift", "The concrete walls draw a large part of the earthquake to one place, and need a raft to stand on. With brick walls the frames carry it all, spread over every column."))
