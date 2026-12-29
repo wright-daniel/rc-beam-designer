@@ -723,3 +723,12 @@ button.link { width: auto; padding: 0; color: var(--accent); background: none; f
 main.building [hidden], .start[hidden] { display: none; }
 .fold { scroll-margin-top: 60px; }
 #design, #explore, #improve, #review, #suggestions, #compare, #range, #foundations, #cost, #versions, #settings, main.building .part { scroll-margin-top: 76px; }
+
+.status { margin: 0 0 14px; padding: 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.status summary { min-height: 44px; padding: 10px 0; cursor: pointer; }
+.status summary span { color: var(--muted); }
+.status ul { margin: 0 0 8px; padding-left: 20px; }
+.status li { margin-bottom: 6px; }
+.aims { flex-wrap: wrap; }
+.aim-table caption { padding: 8px 0; text-align: left; font-weight: 600; }
+.aim-table .chosen { background: color-mix(in srgb, var(--accent) 9%, transparent); }

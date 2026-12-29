@@ -13,6 +13,7 @@ import { typesOf } from './dxf'
 import { cutOf, draw, level } from './footingSection'
 import type { Ink, Picture } from './footingSection'
 import { edgeOf } from './status'
+import { statusOf } from './stage'
 import { floorName } from './grid'
 import { SITES, SOIL_KINDS, USES, WALLS } from './names'
 import { liftPicture, wallPicture, wellLines } from './liftDrawing'
@@ -222,7 +223,9 @@ export async function buildBuildingPdf(design: BuildingDesign, input: BuildingIn
   doc.setFont('helvetica', 'normal').setFontSize(8.5).text('This is a first design. It is not a statement that the building is safe to build.', M + 3, y + 10)
   y += 18
 
+  const status = statusOf(design, { missing: false, wind: !!input.wind })
   heading('1. Still to do before building')
+  list([`Status: ${status.name}. ${status.says}`, ...status.reasons.filter((x) => x.to?.[1] !== 'improve').map((x) => x.text)])
   list(open.map((x) => `${x.name}: ${x.text}`))
 
   heading('2. The building')

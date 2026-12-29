@@ -59,9 +59,9 @@ def fixes_response(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def cheaper_response(request: dict[str, Any]) -> dict[str, Any]:
-    """Versions that cost less and still pass everything. {"done": false} means: ask again to carry on."""
-    seconds = request.pop("seconds", None)
-    return clean(thrift.cheaper(_checked(request), seconds))
+    """Versions that cost less, take less material or are easier to build, and still pass everything. {"done": false} means: ask again to carry on."""
+    seconds, aim = request.pop("seconds", None), request.pop("aim", None) or "cost"
+    return clean(thrift.cheaper(_checked(request), seconds, aim))
 
 
 def rearrange_response(request: dict[str, Any]) -> dict[str, Any]:

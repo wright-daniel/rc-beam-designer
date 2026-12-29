@@ -453,6 +453,7 @@ class BuildingInput(BaseModel):
     heights: list[tuple[int, float]] = Field(default_factory=list, description="[storey, m] where it differs from storeyHeight")
     goneColumns: list[tuple[int, int, int]] = Field(default_factory=list, description="[i, j, s] column stops below storey s; 1 means no column")
     goneBeams: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, storey]")
+    footSizes: Optional[Literal["own", "few"]] = Field(None, description="Separate footings each as small as they can be, or in three sizes at most")
     feet: Optional[Literal["held", "soil"]] = Field(None, description="Column feet in an earthquake: held firmly, or designed for soil that gives way as well")
     ties: Optional[Literal["auto", "all", "own"]] = Field(None, description="Beams in the ground: where needed, everywhere, or only those in tieSet")
     tieSet: list[tuple[str, int, int, int]] = Field(default_factory=list, description="[direction, i, j, 1 added or 0 left out]")
@@ -471,6 +472,10 @@ class BuildingInput(BaseModel):
 
 class BuildingDesign(BuildingInput):
     seconds: Optional[float] = Field(None, gt=0, le=60, description="Stop after this long; ask again to carry on")
+
+
+class BuildingSavings(BuildingDesign):
+    aim: Literal["cost", "material", "build"] = Field("cost", description="Lowest cost, least material, or easiest to build")
 
 
 Metres = Annotated[float, Field(ge=1, le=10)]
@@ -505,7 +510,7 @@ def building_fixes(payload: BuildingDesign) -> dict[str, Any]:
 
 
 @app.post("/api/building/cheaper")
-def building_cheaper(payload: BuildingDesign) -> dict[str, Any]:
+def building_cheaper(payload: BuildingSavings) -> dict[str, Any]:
     return _call(building_service.cheaper_response, payload.model_dump())
 
 
