@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Panel, Row, Tab } from './dashboard'
+import { LAST, type Status } from './stage'
 
 /** The few figures at the top. */
 export function Facts({ rows }: { rows: Row[] }) {
@@ -8,6 +9,17 @@ export function Facts({ rows }: { rows: Row[] }) {
     <dl className="facts" aria-label="At a glance">
       {rows.map((r) => <div key={r.name}><dt>{r.name}</dt><dd className={r.tone && `tone-${r.tone}`}>{r.value}</dd>{r.note && <dd className="note">{r.note}</dd>}</div>)}
     </dl>
+  )
+}
+
+/** One word for the whole building, and what keeps it from the next one. */
+export function StatusLine({ of, onGo }: { of: Status; onGo: (tab: Tab, id: string) => void }) {
+  return (
+    <details className="status" key={of.key}>
+      <summary><strong className={of.tone && `tone-${of.tone}`}>{of.name}</strong> <span>{of.says}</span></summary>
+      {of.reasons.length > 0 && <ul>{of.reasons.map(({ text, to }) => <li key={text}>{text} {to && <button type="button" className="link" onClick={() => onGo(to[0], to[1] ?? to[0])}>Go there</button>}</li>)}</ul>}
+      <p className="row-note">{LAST}</p>
+    </details>
   )
 }
 

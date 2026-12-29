@@ -279,7 +279,8 @@ export function costChanges(now: Estimate, then: Estimate): Change[] {
   return [...rows, { name: 'Overheads, taxes, surprises', now: left(now, 'now'), then: left(then, 'then') }].filter((r) => r.now > 0.5 || r.then > 0.5)
 }
 
-const amounts = (q: Quantities) => ({ m3: sum(q.kinds.map((k) => k.concrete)), kg: sum(q.kinds.flatMap((k) => k.steel.map((s) => s.kg))) })
+/** Concrete and steel of the whole structure. */
+export const amounts = (q: Quantities) => ({ m3: sum(q.kinds.map((k) => k.concrete)), kg: sum(q.kinds.flatMap((k) => k.steel.map((s) => s.kg))) })
 
 /** Why a version costs less although it takes more concrete or steel. Empty if it takes less of both. */
 export function whyCheaper(a: Quantities, z: Quantities, now: Estimate, then: Estimate): string {

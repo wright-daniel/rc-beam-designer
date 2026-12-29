@@ -6,12 +6,13 @@ import type { BuildingDesign, BuildingInput, BuildingLoads, Fixes as Fixed, FixP
 import { Checks, Legend } from './Checks'
 import { Fixes } from './Fixes'
 import { Cheaper } from './Cheaper'
+import { statusOf } from './stage'
 import { ColumnRange } from './ColumnRange'
 import { LayoutPreview } from './LayoutPreview'
 import type { Seen } from './LayoutPreview'
 import { Layouts } from './Layouts'
 import { shownOf, tinted } from './preview'
-import { Downloads, Facts, Fold, PanelHead, Tabs } from './Dash'
+import { Downloads, Facts, Fold, PanelHead, StatusLine, Tabs } from './Dash'
 import { LEVELS, about, facts, heaviest, levelOf, panel } from './dashboard'
 import type { Known, Level, Tab } from './dashboard'
 import { BALCONY_RANGE, MAX_FLOORS, NEW_BALCONY, floorName, gridOf, gridText, piecesOf, heightsOf, isRoom, listOf, removeRooms, repeatUp, roomAt, roomName, liftIn, liftWishes, setFloors, setLift, setStair, setTank, slantsOf, spots, stairIn, stairStoreys, stairWishes, storeys, tankIn } from './grid'
@@ -49,7 +50,7 @@ const ShakeView = lazy(() => import('./ShakeView'))
 
 const DEFAULTS: Form = {
   text: '', xs: '4,3.5,4', ys: '4,4.5', off: '', open: '', splits: '', partitions: '', balconies: '', bumps: '', slants: '', sizes: '', sketch: '', sketchFloors: '', sketchAt: '', sketchUsed: '', footDepth: '1.5', floors: '2', storeyHeight: '3', use: 'home', walls: 'brick', zone: 'III', soil: 'auto', sbc: '',
-  heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', feet: 'held', tieSet: '', foot: 'auto', pileDia: '', pileLength: '', pileSafe: '', pilePull: '', pilePush: '', layers: '', bores: '', boreName: '', borePlace: '', boreDate: '', boreFile: '', boreRead: '', layersOk: '', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
+  heights: '', goneColumns: '', goneBeams: '', stairs: '', lifts: '', tanks: '', wind: '', site: 'few', cyclone: 'no', ties: 'auto', feet: 'held', footSizes: 'own', tieSet: '', foot: 'auto', pileDia: '', pileLength: '', pileSafe: '', pilePull: '', pilePush: '', layers: '', bores: '', boreName: '', borePlace: '', boreDate: '', boreFile: '', boreRead: '', layersOk: '', wallOut: '', wallIn: '', inner: 'usual', fck: '25', fy: '500', mode: 'guided',
   edgeLeft: '', edgeTop: '', edgeRight: '', edgeBottom: '',
   soilKind: 'unknown', sbcSource: 'report', sbcNet: '', water: '', settlement: '', salts: '', slope: '', soilRef: '', soilNotes: '',
   rateConcrete: '', rateSteel: '', rateForm: '', rateSpill: '', rateLaps: '',
@@ -64,6 +65,7 @@ const SOURCES: Record<string, string> = { report: 'A soil report', own: 'My own 
 /** Free ground up to the plot line, in the order the engine wants. */
 const EDGES = [['edgeLeft', 'Left side'], ['edgeTop', 'Top side'], ['edgeRight', 'Right side'], ['edgeBottom', 'Bottom side']] as const
 const FEET_HELD: Record<string, string> = { held: 'Held firmly', soil: 'Also on soil that gives way' }
+const FOOT_SIZES: Record<string, string> = { own: 'Each as small as it can be', few: 'Three sizes at most: easier to build' }
 const NETS: Record<string, string> = { yes: 'Net: on top of the soil’s own weight', no: 'Gross: everything together' }
 const FEET: Record<string, string> = { auto: 'Automatic: join them, or a raft if needed', raft: 'Raft: one slab under everything', pile: 'Piles: deep posts, for very weak soil', aim: 'Piles to firmer ground: an estimate to prove', x: 'Join across the plan only', y: 'Join down the plan only', single: 'Keep one under each column' }
 const TIES: Record<string, string> = { auto: 'Where they are needed', all: 'Between all columns', own: 'Only the ones I place' }
@@ -83,7 +85,7 @@ function toInput(f: Form): BuildingInput {
     xs: g.xs, ys: g.ys, sizes: g.sizes, off: list('off'), open: list('open'), splits: listOf(t, 'splits'), partitions: list('partitions'), balconies: listOf(t, 'balconies'), bumps: listOf(t, 'bumps'), slants: listOf(t, 'slants'),
     footDepth: n('footDepth'), floors: n('floors'), storeyHeight: n('storeyHeight'), use: f.use, walls: f.walls, zone: f.zone, soil: f.soil,
     sbc: maybe('sbc'), sbcSource: f.sbcSource || null, sbcNet: f.sbcNet || null, soilKind: f.soilKind || null, water: maybe('water'), settlement: maybe('settlement'), salts: f.salts || null, slope: f.slope || null,
-    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), lifts: listOf(t, 'lifts'), tanks: listOf(t, 'tanks'), wind: maybe('wind'), site: f.site || null, cyclone: f.cyclone || null, ties: f.ties || 'auto', feet: f.feet === 'soil' ? 'soil' : null, tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', pileDia: maybe('pileDia'), pileLength: maybe('pileLength'), pileSafe: maybe('pileSafe'), pilePull: maybe('pilePull'), pilePush: maybe('pilePush'), layers: f.layersOk === 'yes' ? layersInput(f.layers) : [], boreName: f.layersOk === 'yes' ? f.boreName || null : null, borePlace: f.layersOk === 'yes' ? f.borePlace || null : null, bores: f.layersOk === 'yes' ? boresInput(f) : [], edges: EDGES.map(([k]) => maybe(k)),
+    heights: list('heights'), goneColumns: list('goneColumns'), goneBeams: listOf(t, 'goneBeams'), stairs: listOf(t, 'stairs'), lifts: listOf(t, 'lifts'), tanks: listOf(t, 'tanks'), wind: maybe('wind'), site: f.site || null, cyclone: f.cyclone || null, ties: f.ties || 'auto', feet: f.feet === 'soil' ? 'soil' : null, footSizes: f.footSizes === 'few' ? 'few' : null, tieSet: listOf(t, 'tieSet'), wallOut: maybe('wallOut'), wallIn: maybe('wallIn'), inner: f.inner, fck: n('fck'), fy: n('fy'), foot: f.foot || 'auto', pileDia: maybe('pileDia'), pileLength: maybe('pileLength'), pileSafe: maybe('pileSafe'), pilePull: maybe('pilePull'), pilePush: maybe('pilePush'), layers: f.layersOk === 'yes' ? layersInput(f.layers) : [], boreName: f.layersOk === 'yes' ? f.boreName || null : null, borePlace: f.layersOk === 'yes' ? f.borePlace || null : null, bores: f.layersOk === 'yes' ? boresInput(f) : [], edges: EDGES.map(([k]) => maybe(k)),
   }
 }
 
@@ -119,7 +121,7 @@ const REACH: Record<Exclude<Tool, 'loads'>, string> = { rooms: 'With floors belo
 const FIELD: Record<string, string> = {
   storeyHeight: 'Usual floor height', footDepth: 'Footing depth', sbc: 'Safe bearing capacity', use: 'Used as', walls: 'Walls', zone: 'Earthquake zone', wind: 'Wind speed', site: 'Around the building', cyclone: 'Cyclone coast', soil: 'Soil for earthquakes',
   wallOut: 'Outer walls', wallIn: 'Inner walls', inner: 'Inner walls', fck: 'Concrete', fy: 'Steel', mode: 'Way of working', soilKind: 'Kind of soil', sbcSource: 'Soil strength from', sbcNet: 'What the soil strength counts', water: 'Ground water',
-  settlement: 'Settlement', foot: 'Kind of footings', pileDia: 'Pile width', pileLength: 'Pile length', pileSafe: 'Safe load of a pile', pilePull: 'Safe pull on a pile', pilePush: 'Safe sideways push on a pile', layersOk: 'Borehole layers used', ties: 'Beams in the ground', feet: 'Column feet in an earthquake', ...Object.fromEntries(EDGES.map(([k, name]) => [k, `Room outside, ${name.toLowerCase()}`])), salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
+  settlement: 'Settlement', foot: 'Kind of footings', pileDia: 'Pile width', pileLength: 'Pile length', pileSafe: 'Safe load of a pile', pilePull: 'Safe pull on a pile', pilePush: 'Safe sideways push on a pile', layersOk: 'Borehole layers used', ties: 'Beams in the ground', feet: 'Column feet in an earthquake', footSizes: 'Sizes of the footings', ...Object.fromEntries(EDGES.map(([k, name]) => [k, `Room outside, ${name.toLowerCase()}`])), salts: 'Salts in the soil', slope: 'Slope', soilRef: 'Soil report', soilNotes: 'Soil notes',
   ...Object.fromEntries([...Object.values(ALL_IN), ...Object.values(PERCENTS)].map((r) => [r.field, r.label])),
   quotes: 'My prices', city: 'Where you build', town: 'Your town', nearCity: 'Nearest price list', mix: 'How concrete is made', delivery: 'Delivery',
 }
@@ -133,7 +135,7 @@ function says(k: string, v: string): [string, string] | null {
   if (LISTS[k]) return [LISTS[k], v ? `${v.split(';').filter(Boolean).length}` : 'none']
   return FIELD[k] && !NO_SAY.includes(k) ? [FIELD[k], SHOWN[k]?.[v] ?? v] : null
 }
-const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, sbcNet: NETS, foot: FEET, ties: TIES, feet: FEET_HELD, mode: LEVELS }
+const SHOWN: Record<string, Record<string, string>> = { use: USES, walls: WALLS, soil: SOIL, inner: INNER, soilKind: SOIL_KINDS, sbcSource: SOURCES, sbcNet: NETS, foot: FEET, ties: TIES, feet: FEET_HELD, footSizes: FOOT_SIZES, mode: LEVELS }
 
 /** Everything done so far, newest first. Tapping one goes back, or forward again, to just after it. */
 function Steps({ steps, at, go }: { steps: Step[]; at: number; go: (k: number) => void }) {
@@ -401,7 +403,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   const priced = (d: BuildingDesign) => estimate(d.loads.quantities!, form, todayText()).total
   const drawnPlans = () => Array.from({ length: grid.floors }, (_, k) => wallsOf(planFor(k + 1)))
   // Everything but the layout that decides how the choices compare.
-  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.wind, form.site, form.cyclone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.lifts, form.stairs, form.tanks, form.foot, form.feet, form.pileDia, form.pileLength, form.pileSafe, form.pilePull, form.pilePush, form.layersOk && [form.layers, form.bores], ...EDGES.map(([k]) => form[k])])
+  const basis = JSON.stringify([form.storeyHeight, form.heights, form.footDepth, form.use, form.walls, form.wallOut, form.wallIn, form.zone, form.wind, form.site, form.cyclone, form.soil, form.sbc, form.soilKind, form.water, form.fck, form.fy, form.lifts, form.stairs, form.tanks, form.foot, form.feet, form.footSizes, form.pileDia, form.pileLength, form.pileSafe, form.pilePull, form.pilePush, form.layersOk && [form.layers, form.bores], ...EDGES.map(([k]) => form[k])])
   async function make(spacing: Spacing) {
     setSpacing(spacing)
     try {
@@ -694,6 +696,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
   }
   const costs = useMemo(() => (design?.loads.quantities ? estimate(design.loads.quantities, form, todayText()) : null), [design, form])
   const known: Known = { form, loads, design, cost: costs }
+  const status = statusOf(design, { missing: !!general || Object.keys(errors).length > 0, wind: !!form.wind })
   // A box with a mistake is never left inside a closed fold.
   useEffect(() => {
     for (const box of document.querySelectorAll('.fold .has-error')) for (let e = box.closest('details'); e; e = e.parentElement?.closest('details') ?? null) e.open = true
@@ -774,6 +777,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
         </div>
       </div>
       <Facts rows={facts(who, known)} />
+      <StatusLine of={status} onGo={(t, id) => goTo(t, id)} />
       <Tabs tab={tab} onTab={openTab} bad={bad} />
       <section className="card start" ref={startCard} hidden={tab !== 'design'}>
         <div className="view-switch small" role="group" aria-label="How to start">
@@ -1062,6 +1066,7 @@ export function BuildingPage({ saved, onChange, note, active, onSave, onSend }: 
                 <SelectField name="soilKind" label="Kind of soil" options={Object.keys(SOIL_KINDS)} render={(o) => SOIL_KINDS[o]} {...p} {...(form.soilKind ? {} : { allowBlank: 'Not given' })} />
                 <NumberField name="sbc" label="Safe bearing capacity" unit="kN/m²" optional hint={form.sbcSource === 'layers' ? 'Kept, but not used now' : 'Empty: a careful value is assumed'} error={errors.sbc} {...p} />
                 <SelectField name="foot" label="Footings" options={Object.keys(FEET)} render={(o) => FEET[o]} {...p} />
+                {!['raft', 'pile', 'aim'].includes(form.foot) && <SelectField name="footSizes" label="Sizes of separate footings" options={Object.keys(FOOT_SIZES)} render={(o) => FOOT_SIZES[o]} {...p} />}
                 {(form.foot === 'pile' || form.foot === 'aim') && <>
                   <NumberField name="pileDia" label="Pile width" unit="mm" optional hint="Empty: chosen for you" error={errors.pileDia} {...p} />
                   <NumberField name="pileLength" label="Pile length" unit="m" optional hint="Below the cap. Empty: chosen" error={errors.pileLength} {...p} />

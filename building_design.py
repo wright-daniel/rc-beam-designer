@@ -226,7 +226,7 @@ def request(kind: str, f: dict[str, Any]) -> dict[str, Any]:
             out["earthquake"] = _quake(f, True)
         return _some(out)
     out = {**material, "colShape": "rect", **{k: f[k] for k in ("colB", "colD", "colFck", "colBarDia", "colBars", "pDead", "pLive", "sbc", "depth")}, "cover": 50, **moments}
-    out.update({k: f[k] for k in ("L", "B", "offL", "offB") if f.get(k)})
+    out.update({k: f[k] for k in ("L", "B", "D", "offL", "offB") if f.get(k)})
     if f.get("quake"):
         out["earthquake"] = _some({"axial": _n(f, "eqAxial"), "mx": _n(f, "eqMx"), "my": _n(f, "eqMy"), "mxWith": _n(f, "eqMxWith"), "myWith": _n(f, "eqMyWith"), "both": bool(f.get("eqBoth"))})
     return _some(out)
@@ -1273,6 +1273,41 @@ def _aim(r: dict[str, Any], bases: list[dict[str, Any]]) -> int:
     return 10 * math.ceil(max(x["design"]["pile"]["most"] for x in bases) / 10)
 
 
+FEW = 3
+
+
+def _few_sizes(bases: list[dict[str, Any]], forms, limits, clock: Clock) -> list[dict[str, Any]]:
+    """The square pads in FEW sizes at most, each designed again at the size of the largest in its group.
+    A group whose pads would then touch others, pass the plot line or not pass their checks keeps its sizes."""
+    pads = [k for k, x in enumerate(bases) if x["way"] is None and len(x["columns"]) == 1 and x["design"].get("line") in (None, "lean") and x["design"].get("base") and x["design"]["verdict"] == "SAFE"]
+    sizes = sorted({tuple(bases[k]["design"]["base"]) for k in pads}, key=lambda s: (s[0] * s[1], s))
+    if len(sizes) <= FEW:
+        return bases
+    count = {s: sum(tuple(bases[k]["design"]["base"]) == s for k in pads) for s in sizes}
+    big = lambda i, j: tuple(max(s[d] for s in sizes[i:j]) for d in (0, 1))  # noqa: E731
+    extra = lambda i, j: sum(count[s] * (big(i, j)[0] * big(i, j)[1] - s[0] * s[1]) for s in sizes[i:j])  # noqa: E731
+    best: dict[tuple[int, int], tuple[float, list[int]]] = {(0, 0): (0.0, [])}  # (sizes covered, groups): least added area, where the groups end
+    for n in range(1, FEW + 1):
+        for j in range(n, len(sizes) + 1):
+            best[j, n] = min((best[i, n - 1][0] + extra(i, j), [*best[i, n - 1][1], j]) for i in range(n - 1, j) if (i, n - 1) in best)
+    out, start = list(bases), 0
+    for end in best[len(sizes), FEW][1]:
+        group, size = [k for k in pads if tuple(bases[k]["design"]["base"]) in sizes[start:end]], big(start, end)
+        start = end
+        make = lambda k, thick: (form := {**forms[out[k]["columns"][0]], **(out[k]["design"].get("send") or {}), "L": size[0], "B": size[1], "D": thick}, _design("footing", form, clock))  # noqa: B023, E731
+        made = {k: make(k, "") for k in group}
+        if any(d["verdict"] != "SAFE" for _, d in made.values()):
+            continue
+        thick = max(d["thick"] for _, d in made.values())
+        made = {k: v if v[1]["thick"] == thick else make(k, thick) for k, v in made.items()}
+        then = list(out)
+        for k, (form, d) in made.items():
+            then[k] = {**out[k], "rect": _rect(((out[k]["rect"][0] + out[k]["rect"][2]) / 2, (out[k]["rect"][1] + out[k]["rect"][3]) / 2), size), "design": {**out[k]["design"], **d, "send": {**form, "D": thick}}}
+        if all(d["verdict"] == "SAFE" and not _over(then[k]["rect"], limits) for k, (_, d) in made.items()) and len(foundations.clashes(then)) <= len(foundations.clashes(out)):
+            out = then
+    return out
+
+
 def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]], clock: Clock, joins: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """The footings side by side: shared ones where single ones would touch, and what still clashes. Fills r["bases"] and r["clashes"]."""
     lines = [[sum(gaps[:k]) for k in range(len(gaps) + 1)] for gaps in (b["xs"], b["ys"])]
@@ -1302,6 +1337,8 @@ def _footings(b: dict[str, Any], r: dict[str, Any], parts: list[dict[str, Any]],
     bases = bored["bases"] if bored else foundations.arrange(columns, lambda ids, way, widest: _shared_design(ids, way, widest, forms, at, clock), asked,
                                                                         lambda ids, stop: _block_design(b, r, ids, forms, at, limits, clock, stop), r["footDepth"]) if columns and asked not in ("raft", "slab") else [c["base"] for c in columns.values()]
     bases = [*bases, *(() if bored else edge)]
+    if b.get("footSizes") == "few" and not bored:
+        bases = _few_sizes(bases, forms, limits, clock)
     r["raft"] = None
     r["piles"] = bored and bored["said"]
     if r["piles"] and b.get("foot") == "aim":

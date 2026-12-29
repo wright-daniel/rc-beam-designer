@@ -8,6 +8,7 @@ import { drawPlan } from './buildingReport'
 import type { Estimate } from './cost'
 import { about, facts, panel } from './dashboard'
 import type { Known, Row, Tone } from './dashboard'
+import { statusOf } from './stage'
 
 type Rgb = [number, number, number]
 const NAVY: Rgb = [30, 58, 95]
@@ -46,7 +47,8 @@ export async function buildSummaryPdf(design: BuildingDesign, input: BuildingInp
   doc.setFont('helvetica', 'normal').setFontSize(10).setTextColor(90).text(pdfText(`${about(known, cost.place)}. Summary of ${today()}`), M, y + 11)
   y += 18
   // The page points at its own steps; on paper those words mean nothing.
-  rows([...facts('home', known).map((r) => (r.name === 'Strong enough?' && r.tone === 'bad' ? { ...r, note: 'See the next page' } : r)), ...panel('home', 'explore', known).rows])
+  const status = statusOf(design, { missing: false, wind: !!known.form.wind })
+  rows([{ name: 'Status', value: status.name, note: status.says, tone: status.tone }, ...facts('home', known).map((r) => (r.name === 'Strong enough?' && r.tone === 'bad' ? { ...r, note: 'See the next page' } : r)), ...panel('home', 'explore', known).rows])
   heading('Ground floor plan')
   y += Math.min(drawPlan(doc, design, input, 1, M, y, W - 2 * M, 120), 135)
 

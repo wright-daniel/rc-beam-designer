@@ -439,7 +439,7 @@ export interface BuildingInput {
   sizes: Record<string, number[]>; floors: number; storeyHeight: number; use: string; walls: string; zone: string; soil: string; sbc: number | null
   sbcSource: string | null; sbcNet: string | null; soilKind: string | null; water: number | null; settlement: number | null; salts: string | null; slope: string | null
   heights: number[][]; goneColumns: number[][]; goneBeams: (number | string)[][]
-  stairs: (number | string)[][]; lifts: (number | string)[][]; tanks: (number | string)[][]; ties: string; feet?: 'soil' | null; tieSet: (number | string)[][]
+  stairs: (number | string)[][]; lifts: (number | string)[][]; tanks: (number | string)[][]; ties: string; feet?: 'soil' | null; footSizes?: 'few' | null; tieSet: (number | string)[][]
   wallOut: number | null; wallIn: number | null; inner: string; fck: number; fy: number; foot: string
   /** Wind (wind.py): basic speed in m/s or null, what stands around, and "yes" near a cyclone coast. */
   wind: number | null; site: string | null; cyclone: string | null
@@ -555,8 +555,10 @@ export interface Fixes {
   plans: FixPlan[]
 }
 
-/** Versions of a building that cost less and pass every check (thrift.py), cheapest first. passes: false if the building needs fixing first. */
-export interface Cheaper { tried: number; passes: boolean; plans: (FixPlan & { saved: number; quantities: Quantities })[] }
+/** Versions of a building that cost less, take less material or are easier to build, and pass every check (thrift.py), best first. passes: false if the building needs fixing first. */
+export interface Cheaper { tried: number; passes: boolean; plans: (FixPlan & { saved: number; quantities: Quantities; ease: Ease })[]; /** Of the building as it is. */ ease: Ease | null }
+/** How many different sizes there are of each kind of part, thicknesses of bars, and columns with crowded bars. */
+export interface Ease { column: number; beam: number; tie: number; footing: number; bar: number; crowded: number }
 
 export interface BuildingDesign { loads: BuildingLoads; parts: Part[]; todo: { name: string; done: boolean; text: string }[] }
 
@@ -803,8 +805,8 @@ export const isDesigned = (input: BuildingInput) => designs.has(JSON.stringify(i
 export interface FixProgress { tried: number; plan: Fixes['plan'] }
 export const findFixes = (input: BuildingInput, live: () => boolean, onTurn?: (p: FixProgress) => void) =>
   inSlices<Fixes, FixProgress>('building/fixes', 'rc_fixes', input, live, 'ahead', onTurn)
-export const findCheaper = (input: BuildingInput, live: () => boolean, onTurn?: (p: Cheaper) => void) =>
-  inSlices<Cheaper, Cheaper>('building/cheaper', 'rc_cheaper', input, live, 'ahead', onTurn)
+export const findCheaper = (input: BuildingInput, aim: 'cost' | 'material' | 'build', live: () => boolean, onTurn?: (p: Cheaper) => void) =>
+  inSlices<Cheaper, Cheaper>('building/cheaper', 'rc_cheaper', { ...input, aim }, live, 'ahead', onTurn)
 /** The stairs and lifts of one plan, in the nearest rooms of another that they fit; lost counts those that fit nowhere. */
 export const rehouse = (from: BuildingInput, to: Partial<BuildingInput>, shift: [number, number]) => ask<{ set: Partial<BuildingInput>; lost: number }>('building/rehouse', 'rc_rehouse', { from, to, shift })
 /** The same rooms with their columns set out again; null where that cannot be done. */
@@ -813,7 +815,7 @@ export const rearrangeBuilding = async (input: BuildingInput, spacing: Spacing |
 export const columnChoices = (input: BuildingInput) => ask<ColumnChoice[]>('building/columns', 'rc_columns', input, 'ahead')
 
 /** Work that is done a little at a time, so that the page stays alive. Null once it is no longer wanted. */
-async function inSlices<T, P = object>(path: string, fn: EngineCall, input: BuildingInput, live: () => boolean, lane: Lane, onTurn?: (p: P) => void): Promise<T | null> {
+async function inSlices<T, P = object>(path: string, fn: EngineCall, input: BuildingInput & { aim?: string }, live: () => boolean, lane: Lane, onTurn?: (p: P) => void): Promise<T | null> {
   while (live()) {
     const r = await ask<({ done: true } & T) | ({ done: false } & P)>(path, fn, { ...input, seconds: lane === 'ahead' ? 0.5 : 0.2 }, lane)
     if (r.done) return live() ? r : null
