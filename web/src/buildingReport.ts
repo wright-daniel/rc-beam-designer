@@ -96,11 +96,11 @@ export function drawPlan(doc: AnyLib, design: BuildingDesign, input: BuildingInp
     label('UP', X((lines.opening[0] + lines.opening[2]) / 2), Y((lines.opening[1] + lines.opening[3]) / 2))
   }
   for (const l of design.loads.lifts.filter((l) => l.levels.some((v) => v.level === storey))) {
-    const { opening, inside, car, walls } = wellLines(l, gridLines(input.xs), gridLines(input.ys))
+    const { opening, inside, cars, between, walls } = wellLines(l, gridLines(input.xs), gridLines(input.ys))
     doc.setDrawColor(...colour(`lift ${l.id}`)).setLineWidth(0.15)
-    for (const [a, b, c, d] of [opening, inside, car, ...walls]) doc.rect(X(a), Y(b), (c - a) * scale, (d - b) * scale)
+    for (const [a, b, c, d] of [opening, inside, ...cars, ...between, ...walls]) doc.rect(X(a), Y(b), (c - a) * scale, (d - b) * scale)
     doc.setFontSize(5.5).setTextColor(60)
-    label('LIFT', X((car[0] + car[2]) / 2), Y((car[1] + car[3]) / 2))
+    for (const car of cars) label('LIFT', X((car[0] + car[2]) / 2), Y((car[1] + car[3]) / 2))
   }
   for (const t of design.loads.tanks.filter((t) => t.level === storey)) {
     const [a, b, c, d] = t.rect

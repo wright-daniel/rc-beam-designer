@@ -524,6 +524,8 @@ export interface Stair {
 /** A lift (lift.py). end: the wall behind it, opposite the door. car and well: across x front to back, clear, in m. over: from the top floor to the slab over the well. up: how far the well sticks out of the roof. */
 export interface Lift {
   id: string; bay: Spot; room: [Spot, Spot]; end: Wall; side: 0 | 1; start: number; zone: number; run: number; whole: boolean
+  /** Lifts side by side in the one well, and the least opening for them: across, and front to back. people, kg and car are of each. */
+  count: number; need: [number, number]
   people: number; kg: number; car: [number, number]; well: [number, number]; pit: number; over: number; up: number; levels: { level: number }[]
   /** Concrete walls (core_wall.py), or null for brick. thick: mm. */
   core?: { thick: number } | null

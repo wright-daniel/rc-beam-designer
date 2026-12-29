@@ -34,19 +34,22 @@ def test_weights_by_hand():
     assert w["fall"] == pytest.approx(4 * (car + 544) * 9.81 / 1000)
 
 
-@pytest.mark.parametrize("place", [["top", 0], ["bottom", 1], ["left", 0], ["right", 1]])
+@pytest.mark.parametrize("place", [["top", 0], ["bottom", 1], ["left", 0], ["right", 1], ["top", 0, 8, "brick", 1, 0.9], ["right", 0, 8, "brick", 1, 1.3],
+                                   ["left", 1, 8, "brick", 2, None], ["left", 0, 4, "brick", 2, 0.0], ["bottom", 0, 6, "brick", 1, 1.2]])
 def test_all_of_the_lift_reaches_the_beams(place):
     # Room C1-D2, 4 m x 5 m, at the corner of the building. No walls anywhere but round the well.
     beams = {f"{a}/s" if a == "C1-D2" else a: [230, 400] for a in ("C1-D2",)}
     b = {**BASE, "sizes": {**BASE["sizes"], **beams}}
     before, dead0, live0 = floors(b)
-    after, dead1, live1 = floors({**b, "lifts": [[2, 0, *place, 8]]})
+    after, dead1, live1 = floors({**b, "lifts": [[2, 0, *(place if len(place) > 2 else [*place, 8])]]})
     assert not after["back"]
     one, = after["lifts"]
-    w, hole = lift.weights(544), 2.13 * 2.13
-    assert one["zone"] * one["run"] == pytest.approx(hole)
-    high = 3 + 3 + 1.25  # storeys 2 and 3, and what sticks out above the roof
-    walls = 5.2 * high * 4 * 2.13
+    count = place[4] if len(place) > 2 else 1
+    w, hole = lift.weights(one["kg"], count), one["zone"] * one["run"]
+    if count == 1 and one["people"] == 8:
+        assert hole == pytest.approx(2.13 * 2.13)
+    high = 3 + 3 + one["over"] - 3  # storeys 2 and 3, and what sticks out above the roof
+    walls = 5.2 * high * 2 * (one["zone"] + one["run"])
     floor, roof = (sum(v["dead"] for v in [before["slabs"][0][k]]) for k in ("floor", "roof"))
     down = {m["id"]: m for m in after["beams"]}
     # The new beam at the door weighs something too, and other beams may have another size.
@@ -98,3 +101,46 @@ def test_ground_water_can_lift_the_pit():
     assert dry["verdict"] == "SAFE" and "float" not in dry["checks"]
     up = 1.2 * 10 * (1.5 + wet["floor"] / 1000) * 2.3 * 2.3
     assert wet["checks"]["float"]["required"] == pytest.approx(up)
+
+
+def test_a_lift_stands_where_it_is_asked_for():
+    start = lambda *how, **k: building.loads({**BASE, "xs": [4, 3.5, 6], "lifts": [[2, 0, "top", *how]], **k})["lifts"][0]["start"]  # noqa: E731
+    assert start(0, 6) == 0 and start(1, 6) == pytest.approx(6 - 2.13)  # corners, as before
+    assert start(0, 6, "brick", 1, 1.7) == pytest.approx(1.7)
+    assert start(1, 6, "brick", 1, 0.3) == 0 and start(0, 6, "brick", 1, 0.6) == pytest.approx(0.8)  # no floor under 0.8 m wide
+    assert start(0, 6, "brick", 1, 3.5) == pytest.approx(6 - 2.13) and start(0, 6, "brick", 1, 99) == pytest.approx(6 - 2.13)
+    r = building.loads({**BASE, "xs": [4, 3.5, 6], "lifts": [[2, 0, "top", 0, 6, "brick", 1, 1.7]]})
+    beside = [s for s in r["slabs"] if s.get("strip")]
+    assert [s["id"][-2:] for s in beside] == ["/b", "/c"] and [s["ly"] for s in beside] == pytest.approx([1.7, 6 - 2.13 - 1.7])
+
+
+def test_lifts_side_by_side_share_one_well():
+    b = {**BASE, "xs": [4, 3.5, 7], "walls": "brick", "zone": "IV", "sizes": {}, "ties": "auto", "footDepth": 2.6}
+    d = building_design.design({**b, "lifts": [[2, 0, "top", 0, 6, "brick", 3, None]]})
+    one, = d["loads"]["lifts"]
+    assert one["count"] == 3 and one["zone"] == pytest.approx(7) and one["well"][0] == pytest.approx(7 - 0.23)  # 0.61 m beside would be no use
+    part = next(p for p in d["parts"] if p["kind"] == "lift")
+    assert part["state"] == "ok" and all(p["state"] == "ok" for p in d["parts"])
+    assert "3 lifts side by side" in part["bars"][0]["text"] and any("fire office" in w for w in d["loads"]["warnings"])
+    too_many = building.loads({**BASE, "lifts": [[2, 0, "top", 0, 6, "brick", 3, None]]})["back"][0]
+    assert "3 lifts for 6 side by side need 6.39 m across, and the room is 4.00 m" in too_many
+    assert "lifts" in str(building.validate({**BASE, "lifts": [[2, 0, "top", 0, 6, "brick", 5, None]]}))
+    assert "lifts" in str(building.validate({**BASE, "lifts": [[2, 0, "top", 0, 6, "brick", 1, -1]]}))
+
+
+def test_pit_of_several_lifts_by_hand():
+    one = {**lift.layout(6, 5, 7, 2), "core": None}
+    d = lift.design(one, 3, 25, 500, 200, None)
+    # The long pit wall stands up from the floor: earth at rest and 10 kN/m2 on the ground, 1.35 m high.
+    assert d["checks"]["wall"]["required"] == pytest.approx(1.5 * 0.5 * (18 * 1.35 ** 3 / 6 + 10 * 1.35 ** 2 / 2))
+    assert d["loads"]["fall"] == pytest.approx(2 * lift.weights(408)["fall"])
+    alone = lift.design(lift.layout(6, 5, 7), 3, 25, 500, 200, None)
+    assert d["checks"]["punch"]["provided" if d["floor"] == alone["floor"] else "required"] == alone["checks"]["punch"]["provided" if d["floor"] == alone["floor"] else "required"]
+
+
+def test_concrete_walls_go_round_several_lifts():
+    b = {**BASE, "xs": [5.5, 3.5, 5.5], "floors": 5, "walls": "brick", "zone": "IV", "sizes": {}, "ties": "auto", "footDepth": 3}
+    d = building_design.design({**b, "lifts": [[0, 0, "top", 0, 6, "concrete", 2, None]]})
+    core = next(p for p in d["parts"] if p["kind"] == "core")
+    assert d["loads"]["lifts"][0]["core"]["hang"] > 2 * 0.5 * lift.weights(408)["still"]
+    assert core["state"] == "ok"

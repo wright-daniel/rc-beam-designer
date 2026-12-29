@@ -13,7 +13,7 @@ import type { Line } from './preview'
 import { LOOK_COLOURS, footingsOf, lookOf, liftPart, partKey } from './status'
 import type { Parts } from './status'
 
-const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, extra: 0xc9a13b, balcony: 0xb9a7e0, slab: 0xd7dce3, floor: 0x9cc3ff, footing: 0x9a7b55, tie: 0x7d8794, stair: 0xc7b299, bed: 0xc9c4b8, earth: 0x9c7a4d, wall: 0xd9a27c, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff, ghost: 0x7a8699, push: 0xd9480f }
+const COLOURS = { column: 0x8a94a3, beam: 0xaab3c0, extra: 0xc9a13b, balcony: 0xb9a7e0, slab: 0xd7dce3, floor: 0x9cc3ff, footing: 0x9a7b55, tie: 0x7d8794, stair: 0xc7b299, bed: 0xc9c4b8, earth: 0x9c7a4d, wall: 0xd9a27c, door: 0x5b6b80, light: 0x4f8f6a, heavy: 0xc0392b, picked: 0x2f7bff, ghost: 0x7a8699, push: 0xd9480f }
 
 /** What the 3D view shows: everything, the frame, what is in the ground, or only what needs attention. */
 export type View3d = 'all' | 'frame' | 'ground' | 'problems'
@@ -356,7 +356,7 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
     const lifts = (loads.lifts ?? []).filter((l) => fits(l, X, Y))
     for (const l of lifts) {
       const part: Pick = { kind: 'lift', id: l.id }
-      const { opening: [a, b, c, d], inside: [e, f, g, h], walls: hard } = wellLines(l, X, Y)
+      const { opening: [a, b, c, d], inside: [e, f, g, h], walls: hard, doors } = wellLines(l, X, Y)
       const worst = liftPart(parts, l.id)
       const colour = worst?.kind === 'core' ? tint(COLOURS.stair, 'core', worst.id) : tint(COLOURS.stair, 'lift', l.id)
       /** Four walls between a clear inside and an outer edge. */
@@ -367,7 +367,10 @@ export default function Scene({ grid, heights, footDepth, level, hidden, parts, 
       const raft = parts?.get(partKey('footing', `${loads.columns[0]?.id}/f`))?.levels?.top ?? -loads.footDepth
       const stand = (low: number, high: number, on: number, buried = false) => { for (const [x1, z1, x2, z2] of hard) if (high > low) add([x2 - x1, high - low, z2 - z1], [(x1 + x2) / 2, (low + high) / 2, (z1 + z2) / 2], colour, on, part, 1, buried) }
       const round = (low: number, high: number, on: number) => (hard.length ? stand(low, high, on) : walls4([a, b, c, d], low, high, on, 0.55))
-      for (const { level: on } of l.levels) if (on < tops.length) round(tops[on - 1], tops[on] - 0.01, on)
+      for (const { level: on } of l.levels) if (on < tops.length) {
+        round(tops[on - 1], tops[on] - 0.01, on)
+        for (const [x1, z1, x2, z2] of doors) add([x2 - x1, 2, z2 - z1], [(x1 + x2) / 2, tops[on - 1] + 1, (z1 + z2) / 2], COLOURS.door, on, part)
+      }
       stand(raft, -0.01, 1, true)
       const top = Math.min(l.levels.length, tops.length - 1)
       round(tops[top], tops[top] + l.up, top)

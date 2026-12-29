@@ -64,7 +64,8 @@ def test_a_thin_slab_fails_and_a_low_storey_has_no_headroom():
 
 CASES = [dict(stairs=at(1, 0, "dog", "top", 0, 0, 0)), dict(stairs=at(1, 1, "dog", "bottom", 0, 0, 0)), dict(xs=[5, 3, 4], stairs=at(0, 0, "dog", "top", 1, 0, 0)),
          dict(xs=[6, 3, 4], stairs=at(0, 1, "dog", "left", 1, 1.0, 0)), dict(xs=[6, 3, 4], stairs=at(0, 1, "dog", "right", 0, 1.0, 1.4)), dict(ys=[7, 4], stairs=at(1, 0, "straight", "top", 0, 0, 0)),
-         dict(stairs=at(0, 0, "straight", "bottom", 1, 1.1, 0)), dict(stairs=at(1, 0, "dog", "top", 0, 0, 0, storeys=(2, 3))), dict(stairs=at(0, 0, "dog", "top", 0, 0, 0, storeys=(1, 3)))]
+         dict(stairs=at(0, 0, "straight", "bottom", 1, 1.1, 0)), dict(stairs=at(1, 0, "dog", "top", 0, 0, 0, storeys=(2, 3))), dict(xs=[7, 3, 4], stairs=at(0, 0, "dog", "top", 1, 1.0, 0, 1.4)), dict(xs=[7, 3, 4], stairs=at(0, 1, "dog", "bottom", 0, 1.0, 0, 9.0)), dict(ys=[7, 4], xs=[4, 5, 4], stairs=at(1, 0, "straight", "top", 0, 1.0, 0, 2.0)),
+         dict(stairs=at(0, 0, "dog", "top", 0, 0, 0, storeys=(1, 3)))]
 
 
 @pytest.mark.parametrize("change", CASES)
@@ -146,3 +147,19 @@ def test_a_stair_stays_in_its_room_when_the_columns_are_set_out_again():
 def test_older_buildings_open_as_before():
     r = B.loads(BASE)
     assert r["stairs"] == [] and r["back"] == []
+
+
+def test_a_stair_stands_where_it_is_asked_for():
+    wide = {**BASE, "xs": [7, 3, 4]}
+    one = lambda *how: B.loads({**wide, "stairs": at(0, 0, *how)})["stairs"][0]  # noqa: E731
+    corner, middle, hand = one("dog", "top", 0, 1.0, 0), one("dog", "top", 0, 1.0, 0, 2.0), one("dog", "top", 1, 1.0, 0, 2.0)
+    assert corner["start"] == 0 and middle["start"] == hand["start"] == pytest.approx(2.0)
+    assert (middle["side"], hand["side"]) == (0, 1)  # which flight goes up first is a choice of its own
+    r = B.loads({**wide, "stairs": at(0, 0, "dog", "top", 0, 1.0, 0, 2.0)})
+    assert len([s for s in r["slabs"] if s.get("strip")]) == 2
+
+
+def test_a_moved_stair_keeps_its_place_when_the_columns_are_set_out_again():
+    b = {**BASE, "xs": [6, 3, 4], "stairs": at(0, 0, "dog", "top", 0, 1.0, 0, 1.2)}
+    change = fixes.rearranged(b, "usual")
+    assert len(change["stairs"]) == 2 and all(len(o) == 9 for o in change["stairs"]) and B.loads({**b, **change})["stairs"]

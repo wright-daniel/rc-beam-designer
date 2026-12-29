@@ -20,6 +20,12 @@ Loads
   full car (EN 81-20; IS 14665 leaves it to the maker).
 - The walls round the well are 230 mm brick, whatever the other walls are.
 
+Lifts side by side
+- Up to MOST lifts stand in one well, with one pit, and a steel beam between them at every floor that
+  carries the rails. There is no wall between them. Room for that beam: WALL.
+- Every car may drop on its buffer at the same time. The pit walls span between the corners
+  or stand up from the floor, whichever needs less.
+
 The pit is a concrete box of its own on the soil, apart from the footings, which
 must lie deeper than it where they would be in its way.
 
@@ -42,6 +48,7 @@ WELLS = {  # people: (kg, car, clear well, pit, from the top floor to the slab o
     13: (884, (2.0, 1.1), (2.5, 2.0), 1.5, 4.25)}
 WALL = 0.23  # m, brick
 WALL_WEIGHT = 5.2  # kN/m2 with plaster
+MOST = 4  # lifts side by side in one well
 NARROW, BEYOND = 0.8, 1.0  # m: as for stairs
 COVER_SLAB = 150  # mm, over the well
 COVER_DEAD, COVER_LIVE, HOOK = 25 * COVER_SLAB / 1000 + 1.5, 1.5, 10.0  # kN/m2, kN/m2, kN to hang the machine from
@@ -58,24 +65,26 @@ def usual(use: str) -> int:
     return 6 if use == "home" else 8
 
 
-def layout(people: int, along: float, across: float) -> dict[str, Any]:
+def layout(people: int, along: float, across: float, count: int = 1) -> dict[str, Any]:
     """The opening for a lift in a room of this size, m between grid lines. along: from the back of the well to its door."""
     kg, car, (wide, deep), pit, over = WELLS[people]
-    zone, run = wide + WALL, deep + WALL
+    zone, run = count * (wide + WALL), deep + WALL
+    what = f"{count} lifts for {people} side by side need" if count > 1 else f"a lift for {people} needs"
     if zone > across + 1e-9:
-        raise NoRoom(f"a lift for {people} needs {zone:.2f} m across, and the room is {across:.2f} m.")
+        raise NoRoom(f"{what} {zone:.2f} m across, and the room is {across:.2f} m.")
     if run > along + 1e-9:
-        raise NoRoom(f"a lift for {people} needs {run:.2f} m from back to front, and the room is {along:.2f} m.")
+        raise NoRoom(f"{what} {run:.2f} m from back to front, and the room is {along:.2f} m.")
     whole = along - run < BEYOND
     zone, run = across if across - zone < NARROW else zone, along if whole else run
-    return {"people": people, "kg": kg, "car": list(car), "well": [round(zone - WALL, 3), round(run - WALL, 3)], "pit": pit, "over": over, "zone": zone, "run": run, "whole": whole}
+    return {"count": count, "need": [round(count * (wide + WALL), 3), round(deep + WALL, 3)], "people": people, "kg": kg, "car": list(car), "well": [round(zone - WALL, 3), round(run - WALL, 3)], "pit": pit, "over": over, "zone": zone, "run": run, "whole": whole}
 
 
-def weights(kg: float) -> dict[str, float]:
-    """kN. still: everything that hangs at the top without people; load: the people; fall: on the pit floor if the car drops."""
+def weights(kg: float, count: int = 1) -> dict[str, float]:
+    """kN, of all the lifts in the well. still: everything that hangs at the top without people; load: the people; fall: on the pit floor if the car drops."""
     car = kg + 500
     still, load = (car + car + kg / 2 + 1000) * G / 1000, kg * G / 1000
-    return {"car": car * G / 1000, "still": still, "load": load, "fall": 4 * (car + kg) * G / 1000}
+    one = {"car": car * G / 1000, "still": still, "load": load, "fall": 4 * (car + kg) * G / 1000}
+    return {k: count * v for k, v in one.items()}
 
 
 def well(b, one) -> tuple[float, float, float, float]:
@@ -105,27 +114,35 @@ def _slab(name: str, mu: float, thick: int, cover: int, fck: float, fy: float) -
 def design(one: dict[str, Any], ground_storey: float, fck: float, fy: float, sbc: float, water: float | None) -> dict[str, Any]:
     """The pit floor and walls, and the slab over the well."""
     wide, deep = one["well"]
-    pit, load = one["pit"], weights(one["kg"])
+    count = one.get("count", 1)
+    pit, load = one["pit"], weights(one["kg"], count)
     outer = (wide + 2 * PIT_WALL / 1000, deep + 2 * PIT_WALL / 1000)
     round_, area = 2 * (wide + deep + 2 * PIT_WALL / 1000), outer[0] * outer[1]
     short = min(wide, deep) + PIT_WALL / 1000
     long = max(wide, deep) + PIT_WALL / 1000
     c: dict[str, Any] = {}
+
+    def lean(low: float, wet: float) -> float:
+        """Moment at the foot of a pit wall that stands up from the floor, kN.m/m."""
+        return REST * (SOIL * pit ** 3 / 6 + TRAFFIC * pit ** 2 / 2) + 10 * wet ** 3 / 6
+
     for floor in FLOORS:
         down = WALL_WEIGHT * ground_storey * round_ + 25 * PIT_WALL / 1000 * pit * round_ + load["fall"]
         pressure = down / area + 25 * floor / 1000
-        mu = 1.5 * down / area * short ** 2 / 8
+        low = pit + floor / 1000
+        wet = max(low - water, 0.0) if water is not None else 0.0
+        push = REST * (SOIL * pit + TRAFFIC) + 10 * wet
+        stand = count > 1 and lean(low, wet) < push * long ** 2 / 10  # a long wall stands up from the floor
+        side = 1.5 * (lean(low, wet) if stand else push * long ** 2 / 10)
+        mu = max(1.5 * down / area * short ** 2 / 8, side if stand else 0.0)
         c["floor"], dia, gap = _slab("pit floor", mu, floor, 50, fck, fy)
         d = floor - 50 - dia / 2
-        tau, allowed = 1.5 * load["fall"] * 1000 / (4 * (300 + d) * d), 0.25 * math.sqrt(fck)
+        tau, allowed = 1.5 * load["fall"] / count * 1000 / (4 * (300 + d) * d), 0.25 * math.sqrt(fck)
         c["punch"] = _check("Punching of the buffer through the pit floor (Cl. 31.6.3)", "Punching at the buffer", allowed, tau, tau <= allowed, "N/mm²", "≤")
         if all(x["status"] == "SAFE" for x in c.values()):
             break
     c["soil"] = _check("Pressure on the soil under the pit", "Soil pressure under the pit", sbc, pressure, pressure <= sbc, "kN/m²", "≤")
-    low = pit + floor / 1000
-    wet = max(low - water, 0.0) if water is not None else 0.0
-    push = REST * (SOIL * pit + TRAFFIC) + 10 * wet
-    c["wall"], wall_dia, wall_gap = _slab("pit walls", 1.5 * push * long ** 2 / 10, PIT_WALL, 40, fck, fy)
+    c["wall"], wall_dia, wall_gap = _slab("pit walls", side, PIT_WALL, 40, fck, fy)
     if wet:
         weight = 25 * (area * floor / 1000 + PIT_WALL / 1000 * pit * round_) + WALL_WEIGHT * ground_storey * round_
         up = 10 * wet * area
@@ -143,18 +160,19 @@ def design(one: dict[str, Any], ground_storey: float, fck: float, fy: float, sbc
     for a, z in (outer, outer[::-1]):
         put("Pit floor, top and bottom", "Turned up into the walls", dia, gap, a + 2 * floor / 1000, z, 2)
         put("Slab over the well", "Straight", top_dia, top_gap, a + 0.1, z)
-    put("Pit walls, level", "Round the corners", wall_dia, wall_gap, round_ + 1.6, pit, 2)
-    put("Pit walls, upright", "Bent into the floor", 8, cross, pit + 0.6, round_, 2)
+    level, up_ = ((8, cross), (wall_dia, wall_gap)) if stand else ((wall_dia, wall_gap), (8, cross))
+    put("Pit walls, level", "Round the corners", *level, round_ + 1.6, pit, 2)
+    put("Pit walls, upright", "Bent into the floor", *up_, pit + 0.6, round_, 2)
     lid = (wide + 2 * WALL) * (deep + 2 * WALL)
     concrete = {"pit": area * floor / 1000 + round_ * PIT_WALL / 1000 * pit, "top": lid * COVER_SLAB / 1000}
     form = 2 * round_ * pit + 2 * (outer[0] + outer[1]) * floor / 1000 + lid + 2 * (wide + deep + 4 * WALL) * COVER_SLAB / 1000
     return {"verdict": "UNSAFE" if bad else "SAFE", "reason": "All checks satisfied." if not bad else f"The lift does not pass: {', '.join(x['shortName'].lower() for x in bad)}.",
             "checks": c, "use": max((r / p if sign == "≥" else p / r) if r and p else 0.0 for r, p, sign in pairs), "floor": floor, "low": round(low + BED, 3), "outer": outer, "pressure": pressure,
             "concrete": concrete, "form": form, "kg": weigh(steel), "cuts": steel, "loads": load,
-            "bars": [("Car and well", f"{one['people']} people or {one['kg']} kg. Car {one['car'][0]:g} × {one['car'][1]:g} m, well {wide:.2f} × {deep:.2f} m clear inside"),
+            "bars": [("Cars and well" if count > 1 else "Car and well", (f"{count} lifts side by side, each for " if count > 1 else "") + f"{one['people']} people or {one['kg']} kg. Car {one['car'][0]:g} × {one['car'][1]:g} m, well {wide:.2f} × {deep:.2f} m clear inside" + (", with a steel beam between the lifts at every floor for their rails" if count > 1 else "")),
                      ("Pit", f"{pit:g} m deep below the ground floor, with a {floor} mm floor and {PIT_WALL} mm walls of waterproof concrete"),
                      ("Bars in the pit floor", f"{dia} mm @ {gap} mm c/c both ways, top and bottom, turned up into the walls"),
-                     ("Bars in the pit walls", f"{wall_dia} mm @ {wall_gap} mm c/c level and 8 mm @ {cross} mm c/c upright, on both faces"),
-                     ("Slab over the well", f"{COVER_SLAB} mm, {top_dia} mm @ {top_gap} mm c/c both ways at the bottom, with a hook for {HOOK:g} kN"),
+                     ("Bars in the pit walls", f"{level[0]} mm @ {level[1]} mm c/c level and {up_[0]} mm @ {up_[1]} mm c/c upright, on both faces"),
+                     ("Slab over the well", f"{COVER_SLAB} mm, {top_dia} mm @ {top_gap} mm c/c both ways at the bottom, with a hook for {HOOK:g} kN{' over each lift' if count > 1 else ''}"),
                      ("Walls round the well", "230 mm brick, with a concrete band at every floor and half-way between floors to fix the rails to"),
                      ("Weight counted", f"{load['still'] + load['load']:.0f} kN hangs at the top, counted twice for the jolts (IS 875-2 Cl. 6.1)")]}
