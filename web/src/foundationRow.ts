@@ -5,7 +5,7 @@ export type Kind = 'auto' | 'single' | 'x' | 'y' | 'raft' | 'pile'
 export const NAMES: Record<Kind, string> = { auto: 'Shared footings only where they touch', single: 'One footing under each column', x: 'Shared footings across the plan', y: 'Shared footings down the plan', raft: 'Raft, one slab under everything', pile: 'Piles' }
 
 /** One kind of foundation, summed up from the design of the whole building with it. */
-export interface Row { kind: Kind; units: string; size: string; concrete: number; steel: number; press: string; count: number; bad: number; touch: number; soft: number; cost: number; estimate: boolean; limits: string[]; open: string[]; sinks: string; settle: 'none' | 'over' | 'open' | 'ok' }
+export interface Row { kind: Kind; units: string; size: string; concrete: number; steel: number; press: string; count: number; bad: number; touch: number; soft: number; cost: number; estimate: boolean; limits: string[]; open: string[]; sinks: string; /** Clay that was not tested could sink it past the limit. */ doubt: boolean; settle: 'none' | 'over' | 'open' | 'ok' }
 
 export function rowOf(kind: Kind, d: BuildingDesign, cost: number): Row {
   const feet = d.parts.filter((p) => p.kind === 'footing'), q = d.loads.quantities!, piles = d.loads.piles, sbc = d.loads.ground.sbc
@@ -22,7 +22,7 @@ export function rowOf(kind: Kind, d: BuildingDesign, cost: number): Row {
     units: piles ? `${piles.count} piles${slab ? ', 1 slab' : `, ${feet.length} caps`}` : slab ? '1 slab' : `${feet.length}${shared ? `, ${shared} shared` : ''}${straps ? `, ${straps} with a strap beam` : ''}`,
     size: `${piles ? `${piles.dia} mm wide, ${fmt(piles.length, 1)} m long; ` : ''}${slab ? `${fmt(slab.area ?? 0, 0)} m², ` : ''}${range(thick, 'mm')} thick`,
     concrete: parts.reduce((t, k) => t + k.concrete, 0), steel: parts.reduce((t, k) => t + k.steel.reduce((s, x) => s + x.kg, 0), 0),
-    open: sink?.missing ?? [], settle: sink?.state ?? 'none',
+    open: sink?.missing ?? [], settle: sink?.state ?? 'none', doubt: !!sink?.doubt && sink.state !== 'over',
     sinks: sink?.high === undefined ? 'not known' : `${sink.short ? 'at least ' : ''}${sink.low! < sink.high ? `${sink.low} to ` : ''}${sink.high} mm, ${sink.limit} allowed${sink.apart && !sink.apart.ok && sink.apart.sure ? `; ${sink.apart.a} and ${sink.apart.b} too unevenly` : ''}`,
     press: piles ? `${fmt(Math.max(...feet.map((p) => p.pile?.most ?? 0)), 0)} of ${fmt(piles.safe, 0)} kN` : `${fmt(sbc * Math.max(...feet.map((p) => p.use ?? 0)), 0)} of ${fmt(sbc, 0)} kN/m²`,
     limits: piles ? [piles.given ? 'The load of one pile is the one you typed.' : piles.bored ? 'The load of one pile is worked out from your borehole.' : 'The load of one pile is only estimated from the soil at the surface. It is not a tested value.', 'Test-load a pile before the rest are made.']
@@ -31,8 +31,8 @@ export function rowOf(kind: Kind, d: BuildingDesign, cost: number): Row {
 }
 
 export const passes = (r: Row) => !r.bad && r.settle !== 'over'
-/** The cheapest kind that passes. */
-export const bestOf = (rows: Row[]) => rows.filter(passes).reduce<Row | null>((a, b) => (!a || b.cost < a.cost ? b : a), null)
+/** The cheapest kind that passes. One that untested clay could sink too far only counts where there is no other. */
+export const bestOf = (rows: Row[]) => rows.filter(passes).reduce<Row | null>((a, b) => (!a || (a.doubt !== b.doubt ? a.doubt : b.cost < a.cost) ? b : a), null)
 
 /** Why a kind is first choice here, or why it is not. */
 export function verdict(r: Row, best: Row | null): string {
@@ -41,6 +41,7 @@ export function verdict(r: Row, best: Row | null): string {
       r.bad && !r.touch && !r.soft ? `${r.bad} of ${r.count} do not pass their checks` : ''].filter(Boolean)
     return `Not possible as it is: ${why.join(', and ')}.`
   }
+  if (r.doubt) return `Strong enough, but the clay below could sink it too much over the years. Have the clay tested before you choose it.${best && r !== best && best.cost < r.cost ? ` It also costs ₹${Math.round(r.cost - best.cost).toLocaleString('en-IN')} more.` : ''}`
   const unsure = r.settle === 'ok' ? '' : r.settle === 'none' ? ' How much it sinks is not known.' : ' How much it sinks is not certain.'
   if (r === best || !best) return `Passes all its checks and costs the least of the kinds that do.${unsure}`
   return `Passes too, but costs ₹${Math.round(r.cost - best.cost).toLocaleString('en-IN')} more.${unsure}`
@@ -71,7 +72,7 @@ export async function compareKinds({ now, chosen, settlement, design, cost, step
   await run('raft')
   const pile = now?.loads.groundView?.options.find((o) => o.kind === 'pile')
   if (pile?.why.startsWith('Rock')) left.push('Piles are left out: rock carries footings well.')
-  else if (pile?.look || Number(settlement) > 50 || chosen === 'pile' || chosen === 'aim' || !rows.some(passes)) await run('pile')
+  else if (pile?.look || Number(settlement) > 50 || chosen === 'pile' || chosen === 'aim' || !rows.some((r) => passes(r) && !r.doubt)) await run('pile')
   else left.push('Piles are left out: a cheaper foundation passes on this soil.')
   return { rows, left }
 }

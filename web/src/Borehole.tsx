@@ -275,7 +275,7 @@ export function Borehole({ form, set, loads }: { form: Form; set: (changes: Form
           </div>
         </div>
       ))}
-      <button type="button" className="secondary add-layer" disabled={list.length >= 20} onClick={() => save([...list, { bottom: '', kind: 'clay', n: '', cu: '', phi: '', unit: '', mv: '' }])}>{list.length ? 'Add the next layer' : 'Add the first layer'}</button>
+      <button type="button" className="secondary add-layer" disabled={list.length >= 40} onClick={() => save([...list, { bottom: '', kind: 'clay', n: '', cu: '', phi: '', unit: '', mv: '' }])}>{list.length ? 'Add the next layer' : 'Add the first layer'}</button>
       {now > 0 && <button type="button" className="link" onClick={() => { saveBores(bores.filter((_, k) => k !== now)); setPick(now - 1) }}>Remove this borehole</button>}
       {list.length > 0 && (
         <>

@@ -169,7 +169,7 @@ def _options(b, r, bores, differ) -> list[dict[str, Any]]:
     firm = [f for o in bores if (f := _firm(o["rows"], deep))]
     deeper = len(firm) == len(bores) and bool(bores) and all(f["top"] > deep + 1 for f in firm)
     walls = any(one.get("core") for one in r["lifts"])
-    sinks = r.get("settle", {}).get("state") == "over"
+    sinks, doubt = r.get("settle", {}).get("state") == "over", bool(r.get("settle", {}).get("doubt"))
     share = f"At {sbc:g} kN/m² the footings need about {100 * part:.0f}% of the ground under the building"
     out = []
     if walls:
@@ -188,7 +188,7 @@ def _options(b, r, bores, differ) -> list[dict[str, Any]]:
         out.append(("pile", False, "Rock carries footings well."))
     else:
         top = max((f["top"] for f in firm), default=0)
-        need = [t for t, on in (("there is filled ground under the footings", fill), ("the footings need most of the ground", part > 0.8), ("the footings chosen now sink too much", sinks), ("weaker soil lies under the footings", bool(weak))) if on]
+        need = [t for t, on in (("there is filled ground under the footings", fill), ("the footings need most of the ground", part > 0.8), ("the footings chosen now sink too much", sinks), ("clay under the foundation could sink too much over the years", doubt and not sinks), ("weaker soil lies under the footings", bool(weak))) if on]
         why = f"Look at them because {'; '.join(need)}." if need else "Shallow foundations look possible here, and piles usually cost more."
         why += f" Firm soil starts at about {top:g} m." if deeper else " The boreholes found no firm soil deeper down, so the piles would work mostly by friction." if bores and need and not firm else " No borehole shows what lies deeper." if not bores and need else ""
         out.append(("pile", bool(need), why))

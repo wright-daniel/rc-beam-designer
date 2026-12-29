@@ -58,3 +58,13 @@ test('more boreholes are kept beside the first, and old buildings still open', (
   assert.deepEqual(layers.boresInput(form), [{ name: 'BH-2', place: 'tl', water: null, layers: [[6, 'clay', 4, 30, null, 18, 0.4]] }])
   assert.equal(layers.boresOf({ bores: 'not json' }).length, 1)
 })
+
+test('a kind that untested clay could sink too far is no first choice', () => {
+  const kind = (k, cost, more) => ({ kind: k, cost, bad: 0, touch: 0, soft: 0, count: 1, settle: 'open', doubt: false, ...more })
+  const raft = kind('raft', 100, { doubt: true }), pile = kind('pile', 150, { settle: 'ok' })
+  assert.equal(row.bestOf([raft, pile]), pile)
+  assert.equal(row.bestOf([pile, raft]), pile)
+  assert.equal(row.bestOf([raft]), raft) // nothing else passes, but it says so
+  assert.match(row.verdict(raft, raft), /Have the clay tested/)
+  assert.match(row.verdict(pile, pile), /costs the least/)
+})

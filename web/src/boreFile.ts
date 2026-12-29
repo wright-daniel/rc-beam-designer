@@ -14,7 +14,7 @@ export interface Page { name: string; rows: Cell[][] }
 export interface Read { bore: Bore; said: string[]; notes: string[]; /** Pages of the file with its table, from 1, or the name of the sheet. */ pages?: number[]; sheet?: string }
 
 type Field = 'bore' | 'from' | 'to' | 'depth' | 'thick' | 'soil' | 'symbol' | 'n' | 'cu' | 'phi' | 'unit' | 'mv'
-const MOST_LAYERS = 20, MOST_BORES = 20, HEADER_ROWS = 6
+const MOST_LAYERS = 40, MOST_BORES = 20, HEADER_ROWS = 6
 
 /** What a column holds, by its title. The first that fits counts. */
 const TITLES: [Field, RegExp][] = [
@@ -159,7 +159,7 @@ function middles(rows: number[], words: number[]): number[] | null {
 const DEEP: Field[] = ['from', 'to', 'depth', 'thick']
 /** Words that only say how a soil looks or feels, without naming it. */
 const HOW = /^(?:(?:light|dark|yellow|brown|red|grey|gray|black|white|pale|whit)(?:d?ish)?|hard|(?:very )?(?:stiff|dense|loose|soft)|medium|very|fine|coarse|to|and|[\s,/&-])+$/i
-const END = /\b(bore ?hole|boring|bh)\b.{0,20}\bterminated\b|\bend of (the )?(bore|log)/i
+const END = /\b(bore ?hole|boring|bh)\b.{0,20}\bterminat(ed|ion)\b|\bend of (the )?(bore|log)/i
 const FOOTER = /^(note|remark|end of|termination|terminated|checked|prepared)/i
 /** On a page the words for one layer can take several lines, above and below its numbers. Lines that stand close together are one text. */
 function joinWords(columns: Column[], given: Cell[][]): Cell[][] {
@@ -359,9 +359,24 @@ function real(rows: Row[], page: boolean): boolean {
     && rows.some((r) => kindOf(r.said) || kindOf(r.symbol) || /rock|soil|strata|murr?um/i.test(r.said)) && rows.every((r) => r.said.length < 200)
 }
 
+/** The rest of a table on the next page, which often has no titles of its own. Null if the page shows something else. */
+function goesOn(of: { columns: Column[]; rows: Row[] }, rows: Cell[][]): { rows: Row[]; ended: boolean } | null {
+  const depth = (r: Row) => r.to ?? r.depth, last = of.rows.findLast((r) => depth(r) !== null)
+  if (!last || rows.some((r) => r[0]?.y === undefined)) return null
+  const stop = rows.findIndex((r) => END.test(r.map((c) => c.text).join(' '))), body = stop < 0 ? rows : rows.slice(0, stop)
+  const whole = (cells: Cell[]) => { const r = rowOf(of.columns, cells), d = depth(r); return d !== null && d > (depth(last) ?? 0) && (r.said !== '' || r.symbol !== '') }
+  const first = body.findIndex(whole)
+  if (first < 0) return null
+  const next = depth(rowOf(of.columns, body[first]))!
+  const mine = joinWords(of.columns, body.slice(first)).map((cells) => rowOf(of.columns, cells))
+  // The next layer follows on closely. A new list, say of tests, starts at the top again or jumps.
+  return next - depth(last)! <= 6 && mine.filter((r) => depth(r) !== null).length > 1 && real(mine, true) ? { rows: mine, ended: stop >= 0 } : null
+}
+
 /** Every borehole that the pages of a file show. */
 export function readBores(pages: Page[]): Read[] {
   const found: { name: string; water: string; columns: Column[]; rows: Row[]; pages: number[]; sheet: string }[] = []
+  let open = null as { of: (typeof found)[number]; page: number } | null // the table that the last page ended with
   for (const [at0, { name: sheet, rows }] of pages.entries()) {
     const tables: { at: number; next: number; columns: Column[] }[] = []
     for (let k = 0; k < rows.length; k++) {
@@ -371,6 +386,10 @@ export function readBores(pages: Page[]): Read[] {
       const starts = Array.from({ length: Math.min(HEADER_ROWS, rows.length - k) }, (_, n) => ({ at: k + n, h: header(rows, k + n) }))
       const { at, h } = starts.reduce((a, b) => (count(b.h) > count(a.h) || (count(b.h) === count(a.h) && titled(b.h) > titled(a.h)) ? b : a))
       if (h && starts[0].h) { const whole = unitRow(h, rows); tables.push({ at, ...whole }); k = whole.next - 1 }
+    }
+    if (!tables.length && open?.page === at0 - 1) {
+      const more = goesOn(open.of, rows)
+      if (more) { open.of.rows.push({ ...more.rows[0], go: true }, ...more.rows.slice(1)); open.of.pages.push(at0 + 1); open = more.ended ? null : { ...open, page: at0 } }
     }
     tables.forEach((t, n) => {
       const before = rows.slice(n ? tables[n - 1].next : 0, t.at + 1), below = rows.slice(t.next, tables[n + 1]?.at)
@@ -388,8 +407,10 @@ export function readBores(pages: Page[]): Read[] {
         const water = groups.size > 1 ? '' : waterIn(before) || waterIn(below)
         const last = found.find((f) => page && title && f.name === title), depth = (r: Row | undefined) => r?.to ?? r?.depth ?? null
         const [end, first] = [depth(last?.rows.findLast((r) => depth(r) !== null)), depth(mine.find((r) => depth(r) !== null))]
-        if (last && end !== null && first !== null && first > end) { last.rows.push({ ...mine[0], go: true }, ...mine.slice(1)); last.water ||= water; last.pages.push(at0 + 1) }
+        const goes = last && end !== null && first !== null && first > end
+        if (goes) { last.rows.push({ ...mine[0], go: true }, ...mine.slice(1)); last.water ||= water; last.pages.push(at0 + 1) }
         else found.push({ name: title, water, columns: t.columns, rows: mine, pages: [at0 + 1], sheet })
+        open = page && groups.size === 1 && n === tables.length - 1 && after === below ? { of: goes ? last : found.at(-1)!, page: at0 } : null
       }
     })
   }

@@ -10,8 +10,9 @@ windows are drawn through. Drawings are read the way a person would read them:
 
 1. Walls that nearly meet are joined, and gaps such as doors are closed.
 2. Rooms: every area the walls close off from the outside.
-3. Columns that stand less than 1 m apart cannot be built, so beams and
-   columns do not follow a step in the outside wall that is smaller than that.
+3. A beam between columns less than 1.4 m apart is too short for an earthquake,
+   so beams and columns do not follow a step in the outside wall that is smaller
+   than that, or a notch smaller than 1 m.
    No floor is lost: where the wall stands outside the beam, the slab sticks
    out to it ("bumps" in building.py), and only a narrow notch is closed.
    Upper floors that miss the wall below by less than 1 m stand on it.
@@ -43,6 +44,7 @@ import layout
 SNAPPED = layout.SNAP + 0.01
 NEAR = 0.3   # m, walls closer than this are taken as one line
 LEAST = 1.0  # m, smallest step in an outside wall that beams and columns follow
+STEP = 1.4   # m, the same where the floor can stick out instead: a beam shorter than this passes no earthquake check
 FILL = 3.0   # how much worse it is to close a notch than to let the slab stick out, per m2
 OUT = 1.2    # m, how far the slab may stick out behind a slanted wall before the beams take one more step
 LEG = 1.5    # m, least size each way of the triangle behind a slanted beam
@@ -246,8 +248,8 @@ class _Plan:
         return {e for e in self.drawn if not self._sides(e) & self.cells}
 
 
-def _straighten(xs, ys, cells: set[Cell]) -> tuple[set[Cell], list[tuple[float, float]], float]:
-    """Take steps shorter than LEAST out of an outline. The cells now, the middles
+def _straighten(xs, ys, cells: set[Cell], step: float = STEP) -> tuple[set[Cell], list[tuple[float, float]], float]:
+    """Take steps shorter than `step` out of an outline. The cells now, the middles
     of the walls that moved, and how far the furthest one moved."""
     cells, marks, most = set(cells), [], 0.0
     for _ in range(60):
@@ -276,11 +278,13 @@ def _straighten(xs, ys, cells: set[Cell]) -> tuple[set[Cell], list[tuple[float, 
                                     m += way
                                     if (d, corner, m) in edges or (d, corner - 1, m) in edges if d == "x" else (d, m, corner) in edges or (d, m, corner - 1) in edges:
                                         break
-                                if not 0 < long < LEAST - 1e-9:
+                                if not 0 < long < step - 1e-9:
                                     continue
                                 strip = {(k, q) if d == "x" else (q, k) for k in piece for q in range(min(n, m), max(n, m))}
                                 width = along[piece[-1] + 1] - along[piece[0]]
                                 cut = strip <= cells
+                                if not cut and long > LEAST - 1e-9:
+                                    continue
                                 new = cells - strip if cut else cells | strip
                                 worth = round(width * long * (1.0 if cut else FILL), 6)
                                 if len(layout._areas(new, set())) == 1 and (best is None or (worth, long) < best[0]):
@@ -328,7 +332,7 @@ def _bumps(xs, ys, drawn: set[Cell], kept: set[Cell]) -> list[tuple[str, int, in
                     while cell(k, q) in lost:
                         q += way
                     end = q if way > 0 else q + 1
-                    if end != n and building.BUMP[0] - 1e-9 <= abs(at[end] - at[n]) < LEAST - 1e-9:
+                    if end != n and building.BUMP[0] - 1e-9 <= abs(at[end] - at[n]) < STEP - 1e-9:
                         far[k] = end
                 for k in sorted(far):
                     if out and out[-1][:2] == (d, n) and out[-1][3] == k and out[-1][4] == far[k]:
@@ -433,10 +437,11 @@ def _structure(plans, spacing, longest: float) -> dict[str, Any]:
             corner = {(i, j) for i, j in behind if xs_to[x1] <= xs[i] < xs_to[x2] and ys_to[y1] <= ys[j] < ys_to[y2]}
             if building.BUMP[0] <= _depth(x2 - x1, y2 - y1) and len(layout._areas(behind - corner, set())) == 1:
                 behind -= corner
-        cells, moved, most = _straighten(xs, ys, behind)
+        least = LEAST if slants[s - 1][0] else STEP  # behind a slanted wall the steps are its own
+        cells, moved, most = _straighten(xs, ys, behind, least)
         if rooms and many:
             cells, onto = _stand_on(xs, ys, cells, rooms[-1])
-            cells = _straighten(xs, ys, cells)[0]
+            cells = _straighten(xs, ys, cells, least)[0]
             most = max(most, LEAST / 2 if onto else 0.0)
         i, j, p, q = layout._bounds(cells) if cells else (0, 0, 0, 0)
         if not cells or min(xs[p] - xs[i], ys[q] - ys[j]) < LEAST - 1e-9:

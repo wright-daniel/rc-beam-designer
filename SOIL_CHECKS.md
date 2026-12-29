@@ -14,6 +14,8 @@ Checked on 25 December 2026 against the printed standards at law.resource.org, a
 | Corrected N | `ground_view.py` | IS 2131:1981 | Checked |
 | Sinking, sand | `settle.py` | IS 8009 (Part 1):1976 Fig. 9; Bowles; Burland and Burbidge | Fig. 9 checked, the other two to confirm |
 | Sinking, clay | `settle.py` | IS 8009 (Part 1):1976 Cl. 9.2.2.3; at once with E = 300 cu | The second part to confirm |
+| Clay without a consolidation test | `settle.py` | mv = 1 / (0.45 N) m²/MN (Stroud 1974), only to warn where a foundation could sink past the limit | To confirm. It never makes a foundation pass |
+| Piles that stand on rock | `settle.py` | Only the pile itself is squeezed | To confirm. The hole must be cleaned out; what sinking clay hangs on the piles is not counted |
 | Limits of sinking | `settle.py` | IS 1904:2021 Table 1, concrete structures: separate footings 50 mm on sand and hard clay, 75 mm on plastic clay; rafts 75 and 125 mm | Checked. For many-storey frames with infill walls the table allows 60 mm and 1 in 500; the app keeps the stricter 50 mm and 1 in 667 |
 | Load for sinking | `settle.py` | The steady dead and live load. IS 1904:2021 Cl. 15.3.3 can be read as asking for wind or earthquake too on sand | To confirm |
 | How many boreholes and how deep | `ground_view.py` | IS 1892:2021 Table 2 and Cl. 5.6.3.2, the lower end of each range | Checked |
@@ -54,6 +56,23 @@ The safe strength from the layers was set beside what the engineers worked out i
 | Very stiff clay, footing 1 to 2 m | 374 (factor 2.5) | 288 (factor 3) | 220 |
 
 So the app stays under the worked strength of the reports, but an engineer can still advise less than both, for reasons that the layers do not show.
+
+## From the report to the foundation
+
+Six reports were taken all the way: the layers read from the file, a building of the same number of floors on columns 4 m apart, every kind of foundation designed, and the first choice of the app set beside the engineer's.
+
+| Ground | The engineer chose | App's first choice |
+|---|---|---|
+| Hard clay, 1 floor | Separate footings | The same |
+| Weathered rock at 5 m, 7 floors | Separate footings | The same |
+| Sand over clay, 4 floors | Separate footings at 2 m | The same |
+| Hard silty clay, 6 floors | Combined footings or a raft | Separate footings; both others pass and cost more |
+| 3 to 4 m of medium clay on dense sand, 5 floors | Piles of 15 m, because a strip of footings is not enough | A raft; separate footings overlap. Piles pass and cost more |
+| Sand with soft clay from 13 to 21 m, rock at 29 m, 6 floors | Piles down to rock | The same, after the changes below |
+
+The last one was wrong before. The page left out the end of the table, which stood on the next page without titles, so the app never saw the rock. The soft clay was named as not counted, but the raft was still put first. Both are put right, and each has a test.
+
+The strength of the clay was taken as 6 times N where the report gave none, and layers that the page could not name were typed as rock from the words of the report. The buildings are not those of the reports, so this compares the choice and not the sizes.
 
 ## Tests that are still wanted
 

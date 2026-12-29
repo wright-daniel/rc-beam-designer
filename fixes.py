@@ -7,6 +7,8 @@ and it is only offered if fewer parts need attention afterwards.
 
 1. The plain answer to each problem: the automatic size for a part sized by
    hand, one shared footing where footings touch, deeper footings under a pit.
+   Then beams too short for any size, between two columns close together: the
+   columns set back with the floor going on past them, or one of the two left out.
 2. For what is left, one change to the whole building: stronger concrete,
    walls of light blocks, a raft, or piles.
 3. Two of those together.
@@ -48,6 +50,7 @@ GRADES = (20, 25, 30, 35, 40)
 MOST = 12  # problems listed one by one
 PLANS = 3  # changes of the whole building offered side by side
 ENOUGH = 2  # changes that make everything pass, after which the search ends
+CLOSE = 1.5  # m; columns this close leave a beam too short for any usual size in an earthquake zone
 REHOUSE = 8  # nearest rooms tried for a stair or lift when the columns move
 
 
@@ -374,6 +377,100 @@ def _lower(b) -> dict[str, Any]:
     return {"floors": n, "off": [o for o in b.get("off") or [] if o[2] < n], "stairs": [x for x in b.get("stairs") or [] if x[2] < n]}
 
 
+def _too_short(d: dict[str, Any], stuck: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The beams among the stuck parts that stand between two columns too close together."""
+    r = d["loads"]
+    at = {("beam", m["id"]): m for m in r["beams"]} | {("tie", t["id"]): t for t in r["ties"]}
+    found = (at.get((p["kind"], p["id"])) for p in stuck if p["kind"] in ("beam", "tie"))
+    return [m for m in found if m and m.get("from") and not m.get("slant") and m["span"] <= CLOSE]
+
+
+def _gap(m: dict[str, Any]) -> tuple[str, int]:
+    """The way a short beam runs, and the number of the narrow gap on the grid that it crosses."""
+    return ("x", m["from"][0]) if m["from"][1] == m["to"][1] else ("y", m["from"][1])
+
+
+def _set_back(b: dict[str, Any], d: str, n: int, shape, past: bool) -> dict[str, Any] | None:
+    """
+    No columns on the outer side of the narrow gap n (a column of cells for d "x", a row for "y"). The rooms end
+    at the line behind it, or go on past it as before where past is set. None where the gap lies inside the building.
+    """
+    size = b["xs" if d == "x" else "ys"][n]
+    cell = lambda a, k: (a, k) if d == "x" else (k, a)  # noqa: E731
+    tall = lambda a, k: shape["heights"].get(cell(a, k), 0)  # noqa: E731
+    rows = [k for k in range(len(b["ys" if d == "x" else "xs"])) if tall(n, k)]
+    way = "y" if d == "x" else "x"
+    off, hung, line = list(b.get("off") or []), [], []
+    for k in rows:
+        # The building goes on behind the gap on one side only.
+        inner = [a for a in (n - 1, n + 1) if tall(a, k) >= tall(n, k)]
+        if len(inner) != 1 or tall(2 * n - inner[0], k):
+            return None
+        at = n + 1 if inner[0] > n else n  # the grid line behind the gap
+        line.append((at, k))
+        i, j = cell(at, k)
+        off = [o for o in off if tuple(o[:2]) != cell(n, k)] + [list(cell(n, k))]
+        hung += [[way, i, j, s, size] for s in range(1, tall(n, k) + 1)] if past else []
+    ends = {cell(at, k + e) for at, k in line for e in (0, 1)}
+    outer = {cell(n if at == n + 1 else n + 1, k + e) for at, k in line for e in (0, 1)}
+    beams = {(way, *cell(at, k)) for at, k in line}
+    crossing = {(d, *cell(n, k + e)) for _, k in line for e in (0, 1)} | {(way, *cell(n if at == n + 1 else n + 1, k)) for at, k in line}
+    if any(tuple(o[:3]) in crossing | beams for f in ("balconies", "bumps") for o in b.get(f) or []):
+        return None  # something hangs there already
+    if any(tuple(o[:2]) in {cell(n, k) for _, k in line} for f in ("splits", "stairs", "lifts", "tanks") for o in b.get(f) or []):
+        return None
+    return {"off": off, "bumps": [*(b.get("bumps") or []), *hung],
+            "goneColumns": [o for o in b.get("goneColumns") or [] if tuple(o[:2]) not in ends | outer],
+            "goneBeams": [o for o in b.get("goneBeams") or [] if tuple(o[:3]) not in beams | crossing],
+            "tieSet": [o for o in b.get("tieSet") or [] if tuple(o[:3]) not in beams | crossing],
+            "partitions": [o for o in b.get("partitions") or [] if tuple(o[:2]) not in {cell(n, k) for _, k in line}]}
+
+
+def _leave_out(b: dict[str, Any], short: list[dict[str, Any]], side: int) -> tuple[dict[str, Any], list[str]] | None:
+    """One column of each close pair left out, the first (side 0) or the second, or the other where that one has to stay."""
+    gone, names = list(b.get("goneColumns") or []), []
+    for m in short:
+        pair = [tuple(m["from"]), tuple(m["to"])]
+        if any(tuple(o[:2]) in pair and o[2] == 1 for o in gone):
+            continue
+        shape = building._shape(building._settle({**b, "goneColumns": gone}))
+        free = [c for c in (pair[side], pair[1 - side]) if building._column_reason(b, shape, *c, 1)[0] is None]
+        if not free:
+            return None
+        gone = [o for o in gone if tuple(o[:2]) != free[0]] + [[*free[0], 1]]
+        names.append(building.node(*free[0]))
+    return ({"goneColumns": gone}, names) if names else None
+
+
+def _apart(b: dict[str, Any], short: list[dict[str, Any]]) -> tuple[list[tuple[dict[str, Any], str, str]], tuple[dict[str, Any], str, str] | None]:
+    """Changes that do away with beams too short to pass, and one that makes the rooms smaller, which is for the user to choose."""
+    shape = building._shape(building._settle(b))
+    gaps = list(dict.fromkeys(_gap(m) for m in short))
+    size = lambda d, n: b["xs" if d == "x" else "ys"][n]  # noqa: E731
+    far = " and ".join(dict.fromkeys(f"{size(*g):g} m" for g in gaps))
+    out, less = [], None
+    for past in (True, False):
+        change: dict[str, Any] | None = {}
+        for d, n in gaps:
+            got = _set_back({**b, **change}, d, n, shape, past)
+            change = {**change, **got} if got else None
+            if change is None:
+                break
+        if change and past:
+            out.append((change, "Set the outer columns back in line with the others",
+                        f"The two columns stood only {far} apart. Now one of them carries both, and the floor goes on {far} past it to the wall you drew. The rooms stay as they are."))
+        elif change:
+            less = (change, f"Line the outside wall up with the columns behind it, {far} further in",
+                    f"Then there is no second column so close by. The rooms along that wall get {far} narrower. This changes your building, so it is your choice.")
+    for side in (0, 1):
+        got = _leave_out(b, short, side)
+        if got and all(got[0] != o[0] for o in out):
+            many = len(got[1]) > 1
+            out.append((got[0], f"Leave out column{'s' if many else ''} {', '.join(got[1])}",
+                        f"{'They stand' if many else 'It stands'} only {far} from the next column, which can carry the load of both. One longer beam runs past, and can bend as it should."))
+    return out, less
+
+
 def _layouts(b, tries, now, base: dict[str, Any], steps: list[str]) -> list[tuple[dict[str, Any], str, str]]:
     """Other layouts that leave fewer problems, the best first."""
     out = []
@@ -416,6 +513,8 @@ def _outcome(b, group: list[dict[str, Any]], then) -> dict[str, str]:
         if r["ground"]["source"] == "assumed":
             return {"kind": "missing", "text": f"The strength of the soil is only assumed ({r['ground']['sbc']:g} kN/m²). Have it tested and type the value from the soil report: firmer soil may be all it takes."}
         return {"kind": "unsupported", "text": "Separate footings, one slab under everything and piles were all worked out, and none is enough for this weight on this ground. A smaller or lighter building helps most. A soil engineer can test the ground deeper down: piles that reach firm soil carry much more."}
+    if group[0].get("close"):
+        return {"kind": "limit", "text": f"No size and no stronger concrete can put this right, because the two columns stand only {group[0]['close']:g} m apart. Move the wall so that the columns stand in one line or at least 2 m apart, or leave one of the two out."}
     if kind == "lift":
         return {"kind": "judgement", "text": "Move the lift to a room with lighter columns around it, or let an engineer work out the pit and the footings together."}
     if kind == "core":
@@ -506,9 +605,37 @@ def _find(b: dict[str, Any], tries: _Tries) -> dict[str, Any]:
         else:
             issue["why"] += f" Footings {deep:g} m deep would lie under it, but then more parts would not pass on this soil. Move the lift to a room with lighter columns around it, or ask an engineer."
         issues.append(issue)
-    # 4. What no size can put right
+    # Beams between two columns so close together that no size passes
     stuck = [p for p in then["bad"] if not p.get("needs")]  # other columns do not move a lift pit out of the way
     tries.offer(then, list(steps), list(whys))
+    short = _too_short(then["design"], stuck)
+    if short:
+        done, less = _apart({**b, **change}, short)
+        good = []
+        for more, title, why in done:
+            if (got := tries({**change, **more})) and got["score"][0] < then["score"][0]:
+                tries.offer(got, [*steps, title], [*whys, why])
+                good.append((got, title, why))
+        good.sort(key=lambda g: g[0]["score"])
+        options = [_option(title, why, now, got) for got, title, why in good[:PLANS]]
+        if less and (got := tries({**change, **less[0]})) and got["score"][0] < then["score"][0]:
+            options.append(_option(less[1], less[2], now, got))  # never part of a plan: the rooms are the user's
+        names = {m["id"] for m in short}
+        group = [p for p in stuck if p["id"] in names and p["kind"] in ("beam", "tie")]
+        near = min(m["span"] for m in short)
+        issue = {"title": f"{'Two columns stand' if len({frozenset((tuple(m['from']), tuple(m['to']))) for m in short}) == 1 else 'Some columns stand'} too close together", "part": {"kind": group[0]["kind"], "id": group[0]["id"]}, "options": options,
+                 "why": f"They are only {near:g} m apart, so the beam between them ({', '.join(_name(p) for p in group[:4])}{' and more' if len(group) > 4 else ''}) is too short to bend. In an earthquake such a beam cracks through before it can bend. A bigger beam or stronger concrete does not help."}
+        if not options:
+            issue["outcome"] = _outcome(b, [{**group[0], "close": near}], then)
+        issues.append(issue)
+        if good:
+            then, title, why = good[0]
+            change = then["set"]
+            steps, whys = [*steps, title], [*whys, why]
+            stuck = [p for p in then["bad"] if not p.get("needs")]
+        else:
+            stuck = [p for p in stuck if p not in group]
+    # 4. What no size can put right
     if stuck:
         def attempt(changes, title, why):
             got = tries({**change, **changes})

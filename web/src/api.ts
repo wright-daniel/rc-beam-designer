@@ -616,6 +616,8 @@ export interface BuildingLoads {
 export interface Settle {
   state: 'none' | 'over' | 'open' | 'ok'; text: string; given: number | null; missing: string[]; /** Part of the ground is not counted. */ short: boolean
   low?: number; high?: number; limit?: number; bore?: string; worst?: string
+  /** What clay without a test for it could come to, mm, where that is more than allowed. */
+  doubt?: { mm: number; limit: number; bore: string } | null
   /** later: the part of high that comes in the years after, in clay. */
   feet: { id: string; low: number; high: number; limit: number; bore: string; later: number }[]
   /** Columns beside each other, the most uneven first. gap: m; mm: how much more one sinks; part: one in so many of the gap. */

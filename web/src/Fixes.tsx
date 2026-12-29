@@ -3,8 +3,9 @@ import type { BuildingInput, FixOption, FixPlan, FixProgress, Fixes as Found, Pa
 import { CompareBuilding, NoAnswer, StillOpen } from './Compare'
 import { costChange } from './shared'
 
-/** Seconds after which the search ends with the best it has. */
+/** Seconds after which the search ends with the best it has, or, while nothing has helped yet, goes on to. */
 const LONGEST = 120
+const NOTHING_YET = 240
 
 /** What needs attention, and changes that put it right: all together, or one problem at a time. */
 export function Fixes({ bad, find, onApply, onPick }: {
@@ -30,14 +31,15 @@ export function Fixes({ bad, find, onApply, onPick }: {
     return () => { live = false; clearTimeout(wait) }
   }, [find, again, stopped])
   const busy = !!want && !found && !stopped
+  const limit = soFar.plan ? LONGEST : NOTHING_YET
   useEffect(() => {
     if (!busy) return
     const tick = setInterval(() => {
       setNow(Date.now())
-      if (Date.now() - asked > LONGEST * 1000) setStopped(true)
+      if (Date.now() - asked > limit * 1000) setStopped(true)
     }, 1000)
     return () => clearInterval(tick)
-  }, [busy, asked])
+  }, [busy, asked, limit])
   const ask = (what: 'all' | 'each') => { if (!busy) { setAsked(Date.now()); setNow(Date.now()) } setWant(what) }
   const retry = () => { setFound(null); setStopped(false); setAsked(Date.now()); setNow(Date.now()); setAgain(again + 1) }
   const plans: FixPlan[] = found && found !== 'failed' ? found.plans : !found && soFar.plan ? [soFar.plan] : []
@@ -63,7 +65,7 @@ export function Fixes({ bad, find, onApply, onPick }: {
       </div>
       {busy && (
         <div className="searching">
-          <p>Trying changes on the whole building: {soFar.tried} tried in {waited} second{waited === 1 ? '' : 's'}. It stops by itself after {LONGEST / 60} minutes at most.</p>
+          <p>Trying changes on the whole building: {soFar.tried} tried in {waited} second{waited === 1 ? '' : 's'}. It stops by itself after {limit / 60} minutes at most.</p>
           <progress aria-label="Trying changes" />
           <button type="button" className="secondary" onClick={() => setStopped(true)}>Stop</button>
         </div>

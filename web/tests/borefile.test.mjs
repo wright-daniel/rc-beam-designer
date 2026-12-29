@@ -156,3 +156,17 @@ test('sideways titles, and the bottom of a layer on its own line', () => {
   assert.equal(got.bore.name, 'BH-5')
   assert.deepEqual(cells(got).map((r) => r.slice(0, 3)), [['3.2', 'stiffClay', '24']])
 })
+
+test('a table that goes on over the page without its titles', () => {
+  const row = (y, depth, words, n) => [flat(depth, 60, y, 18), flat(words, 150, y), flat(n, 320, y, 12)]
+  const one = [flat('Log of BH-1', 60, 760), flat('Depth (m)', 50, 720), flat('Description of soil', 150, 720), flat('N', 320, 720, 8), ...row(690, '1.5', 'Brown clay', '9'), ...row(660, '3.0', 'Brown clay', '8'), ...row(630, '6.0', 'Grey sand', '14')]
+  const next = [flat('Report 12 of the soil laboratory', 60, 800), ...row(720, '9.0', 'Dense grey sand', '35'), ...row(690, '12.0', 'Very dense grey sand', '52'), flat('Borehole termination depth 12 m', 150, 660), flat('13', 300, 40, 9)]
+  const pages = (...list) => list.map((p) => ({ name: '', rows: file.pageRows(p) }))
+  const [got] = file.readBores(pages(one, next))
+  assert.equal(got.bore.layers, '1.5,clay,9,,,;3,clay,8,,,;6,sand,14,,,;9,sand,35,,,;12,sand,52,,,')
+  assert.deepEqual(got.pages, [1, 2])
+  assert.doesNotMatch(got.said.join(), /laboratory|termination/i)
+  const other = [flat('Results of the other tests', 60, 800), ...row(720, '1.5', 'Brown clay', '22'), ...row(690, '3.0', 'Brown clay', '24')]
+  assert.equal(file.readBores(pages(one, other))[0].bore.layers, '1.5,clay,9,,,;3,clay,8,,,;6,sand,14,,,') // starts at the top again
+  assert.equal(file.readBores(pages(one, other, next))[0].bore.layers, '1.5,clay,9,,,;3,clay,8,,,;6,sand,14,,,') // not the next page
+})

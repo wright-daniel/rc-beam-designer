@@ -58,6 +58,7 @@ from footing_pad import CONCRETE_COST, CONCRETE_UNIT, MIN_SPACING, SOIL_UNIT, ST
 from footing_shared import _bars, _closer
 
 DIAMETERS = (450, 500, 600, 750)  # mm, those with a CPWD rate
+NEAR_ROCK = 1.5  # m
 LENGTHS = (6, 8, 10, 12, 15, 18, 21, 24, 27, 30)  # m below the cap
 APART = 3.0  # middle to middle, in diameters (Cl. 6.6.2)
 EDGE = 150  # mm of cap past the outer piles (Cl. 6.12)
@@ -112,7 +113,9 @@ def lengths(s: dict[str, Any], dia: float, top: float, asked: float | None) -> l
         return list(LENGTHS)
     ends = [next((r["top"] for r in known if r["kind"] == "rock"), known[-1]["bottom"] - borehole.BELOW * dia / 1000) for known in s["bores"]]
     deepest = math.floor(10 * (min(ends) - top) + 1e-6) / 10
-    return [n for n in LENGTHS if n < deepest] + ([deepest] if deepest >= 4 else []) or [LENGTHS[0]]
+    rock = any(known[-1]["kind"] == "rock" and known[-1]["top"] == min(ends) for known in s["bores"])
+    # A pile that ends just above rock is worth taking down to it, where it hardly sinks.
+    return [n for n in LENGTHS if n < deepest - (NEAR_ROCK if rock else 0)] + ([deepest] if deepest >= 4 else []) or [LENGTHS[0]]
 
 
 def volume(dia: float, length: float) -> float:

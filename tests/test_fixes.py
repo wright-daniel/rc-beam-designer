@@ -164,3 +164,51 @@ def test_walls_past_the_beams_stay_when_the_columns_move():
         change = fixes.rearranged(b, spacing)
         r = building.loads({**b, **change})
         assert sum(x["length"] for x in r["balconies"] if x["storey"] == 2) == pytest.approx(4)
+
+
+def _stepped(gap, **more):
+    """Two storeys with a ground floor room along the front that stands `gap` m further out."""
+    return dict(xs=[gap, 4, 4], ys=[4, 4, 3.5], off=[[0, 0], [0, 1], [0, 2, 1], [1, 2, 1], [2, 2, 1]], floors=2, storeyHeight=3, use="home", walls="brick", inner="usual", zone="III", soil="medium",
+                sbc=150, footDepth=1.5, fck=25, goneColumns=[[1, 3, 1]], goneBeams=[["y", 1, 2, 1]], **more)
+
+
+@pytest.mark.parametrize("gap", [0.6, 0.8, 1.2])
+def test_columns_that_stand_too_close_are_set_back(gap):
+    """No size passes for the beam between them, so the search must not end there."""
+    b = _stepped(gap)
+    assert not building.validate(b)
+    r = fixes.fixes(b)
+    _honest(b, r)
+    assert r["before"] == 2 and r["plan"]["left"] == 0 and r["plan"]["more"] < 0
+    assert "too close" in r["issues"][0]["title"] and "stronger concrete does not help" in r["issues"][0]["why"]
+    then = {**b, **r["plan"]["set"]}
+    assert {(s, out) for _, _, _, s, out in then["bumps"]} == {(1, gap)}  # the room is as large as before
+    assert then["xs"] == b["xs"] and (then["fck"], then["sbc"], then["walls"]) == (25, 150, "brick")
+    narrower = [o for o in r["issues"][0]["options"] if "narrower" in o["why"]]
+    assert narrower and "your choice" in narrower[0]["why"] and all(p["set"] != narrower[0]["set"] for p in r["plans"])
+
+
+def test_the_same_step_on_every_side():
+    b = _stepped(0.8)
+    turned = {**b, "xs": b["ys"], "ys": b["xs"], "off": [[o[1], o[0], *o[2:]] for o in b["off"]], "goneColumns": [[3, 1, 1]], "goneBeams": [["x", 2, 1, 1]]}
+    mirrored = {**b, "xs": [4, 4, 0.8], "off": [[2 - o[0], *o[1:]] for o in b["off"]], "goneColumns": [[2, 3, 1]], "goneBeams": [["y", 2, 2, 1]]}
+    for one in (turned, mirrored):
+        assert not building.validate(one)
+        r = fixes.fixes(one)
+        assert r["before"] == 2 and r["plan"]["left"] == 0 and _bad({**one, **r["plan"]["set"]}) == 0
+
+
+def test_one_column_of_a_close_pair_can_go():
+    b = {**HOUSE, "xs": [4, 0.9, 4], "ys": [4, 4]}
+    r = fixes.fixes(b)
+    _honest(b, r)
+    assert r["plan"]["left"] == 0 and "Leave out columns" in r["plan"]["steps"][0]
+
+
+def test_a_close_pair_does_not_hide_what_else_is_wrong():
+    b = _stepped(0.8)
+    b = {**b, "floors": 4, "sbc": 60}
+    r = fixes.fixes(b)
+    _honest(b, r)
+    assert len(r["issues"]) == 2 and r["issues"][1]["part"]["kind"] == "footing"
+    assert len(r["plan"]["steps"]) == 2 and r["plan"]["left"] == 0
